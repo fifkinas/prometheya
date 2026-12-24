@@ -1070,8 +1070,9 @@ password with it. A refusal stays in the dialog as the server's sentence.
 
 The third card is `HikConnectPanel` («ХК-3», 18.10.2026) over `/api/v1/director/hik/*`
 (`api/routers/hik.py`; the card's questions are `services/hik_card.py`, the work is
-`services/hik_sync.py`). No door of its own: the section's MANAGE_SYSTEM is the right every route
-checks (design §6). It is `validateStrict` like the retention card, with the same version state.
+`services/hik_sync.py`). Every route checks the section's MANAGE_SYSTEM (design §6) and the shift
+lead's rank beside it («Ж-15c», 24.12.2026): the lists name everybody the door should know, the
+people hidden below that rank too, so `SecurityTab` draws the card on both. It is `validateStrict` like the retention card, with the same version state.
 The card computes no figure: the counts, both lists, the plan's cap and the link candidates all
 come down with `GET /state`, which says whether the two keys are present and never what they are.
 

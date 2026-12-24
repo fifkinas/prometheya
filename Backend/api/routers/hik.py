@@ -1,8 +1,10 @@
 """The «Hik-Connect» card in «Система»: the routes behind it («ХК-3»).
 
 Every route is behind MANAGE_SYSTEM, the right every card in «Система» sits
-behind (design §6: no right of its own -- nobody below the director's rung runs
-the integration). The work is the reconciler's (`services/hik_sync.py`); the
+behind (design §6: no right of its own), and behind the shift lead's rank beside
+it («Ж-15c», 24.12.2026): the counts, the lists and the dry run name everybody
+the door should know, the people hidden below that rank too, so a personal grant
+of the right must not open them. The work is the reconciler's (`services/hik_sync.py`); the
 card's questions are `services/hik_card.py`; this file only opens the doors and
 commits.
 
@@ -35,12 +37,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import DomainError, ValidationError
 from core.ratelimit import RateLimit
 from core.redis_client import redis_client
-from core.security import Permission, RequirePermission
+from core.role_registry import SUPERVISOR_RANK
+from core.security import Permission, RequirePermission, RequireRank
 from database.config import get_db
 from database.models import HikPerson, Worker
 from services import hik_card, hik_settings, hik_sync
 
-router = APIRouter(prefix="/api/v1/director/hik", tags=["hik-connect"])
+HIK_REFUSAL = "Hik-Connect відкривають лише керівник зміни, директор і програміст."
+
+router = APIRouter(
+    prefix="/api/v1/director/hik",
+    tags=["hik-connect"],
+    dependencies=[Depends(RequireRank(SUPERVISOR_RANK, HIK_REFUSAL))],
+)
 
 _may_run = RequirePermission(Permission.MANAGE_SYSTEM)
 

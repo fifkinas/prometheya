@@ -39,6 +39,7 @@ from core.printer_registry import (
     printer_for,
     printer_for_kind,
 )
+from core.stealth import stealth_mask
 from core.timeutils import to_kyiv, today_kyiv
 from database.models import AdminActionLog, LabelLayout, Printer, Worker, Workplace
 from services import printer_service
@@ -380,12 +381,16 @@ async def _lock_key(db: AsyncSession, kind: str, width: int, height: int) -> Non
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
 
 
-def _stale(row: LabelLayout) -> ConflictError:
+async def _stale(db: AsyncSession, actor: Worker, row: LabelLayout) -> ConflictError:
+    """The 409 over a newer layout. A saver hidden from `actor` is left out of the sentence."""
+    mask = await stealth_mask(db, actor)
+    saver = mask.author(row.created_by_name)
+    named = bool(saver) and saver != mask.word
     stamp = to_kyiv(row.created_at)
     time = stamp.strftime("%H:%M %d.%m") if stamp else "-"
-    template = STALE_VERSION if row.created_by_name else STALE_VERSION_NAMELESS
+    template = STALE_VERSION if named else STALE_VERSION_NAMELESS
     return ConflictError(
-        template.format(name=row.created_by_name, version=row.version, time=time),
+        template.format(name=saver, version=row.version, time=time),
         code="stale_version",
     )
 
@@ -461,7 +466,7 @@ async def save_layout(
     newest = versions[0].version if versions else 0
     if over_version != newest:
         if versions:
-            raise _stale(versions[0])
+            raise await _stale(db, actor, versions[0])
         raise ConflictError(
             "Збережених версій цього макета вже немає. Ваші зміни не записано - "
             "відкрийте макет заново",

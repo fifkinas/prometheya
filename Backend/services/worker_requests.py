@@ -35,7 +35,8 @@ from core.logger import logger
 from core.permissions import Permission
 from core.role_registry import role_label
 from core.schemas import post_label
-from core.stealth import stealth_mask
+from core.security import permissions_for
+from core.stealth import StealthMask, mask_authors, stealth_mask
 from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import AdminActionLog, Worker, WorkerRequest
 from services import request_files, worker_journal
@@ -127,7 +128,7 @@ def _stamp(value: Any) -> str | None:
 
 
 def _row(req: WorkerRequest, files: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """The office's view of a row — everything, files included."""
+    """Everything a row holds, files included. The office reads it through `_office_view`."""
     return {
         "id": req.id,
         "worker_id": req.worker_id,
@@ -149,6 +150,31 @@ def _row(req: WorkerRequest, files: list[dict[str, Any]] | None = None) -> dict[
         "handed_from": req.handed_from,
         "files": files or [],
     }
+
+
+def _office_view(
+    req: WorkerRequest,
+    files: list[dict[str, Any]] | None,
+    reader: Worker,
+    mask: StealthMask,
+) -> dict[str, Any]:
+    """The one drawing of a row for a reader of the office: the list and every write answer it.
+
+    «Ж-15c»: an ask about pay names a hidden asker to whoever may read what
+    people are paid (`export_salary`); any other ask stays on the worklist,
+    because dropping it would lose a worker's request, and names nobody. The
+    kind and the right are both asked here, not once per list: a row handed to
+    another part changes its kind and not its reader.
+    """
+    row: dict[str, Any] = mask_authors(_row(req, files), mask)
+    about_pay = KIND_RIGHT[req.kind] is Permission.EXPORT_SALARY
+    if about_pay and Permission.EXPORT_SALARY in permissions_for(reader):
+        return row
+    asker, name = mask.person(req.worker_id, req.worker_name)
+    row.update(worker_id=asker, worker_name=name)
+    if name == mask.word:
+        row.update(worker_id=None, worker_post=None)
+    return row
 
 
 def _own_row(req: WorkerRequest, files: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -357,7 +383,9 @@ async def readers_of(db: AsyncSession) -> dict[str, list[str]]:
     return out
 
 
-async def list_requests(db: AsyncSession, kinds: tuple[str, ...] | None = None) -> dict[str, Any]:
+async def list_requests(
+    db: AsyncSession, reader: Worker, kinds: tuple[str, ...] | None = None
+) -> dict[str, Any]:
     """The office worklist (D11a): everything open, the OLDEST ask on top (the
     person who has waited longest is answered first), then a short tail of answered ones, newest answer first, so «а що з учорашнім?» is
     answerable from the same card.
@@ -394,9 +422,10 @@ async def list_requests(db: AsyncSession, kinds: tuple[str, ...] | None = None) 
         .all()
     )
     files = await request_files.files_of(db, [r.id for r in (*open_rows, *closed_rows)])
+    mask = await stealth_mask(db, reader)
     return {
-        "open": [_row(r, files.get(r.id)) for r in open_rows],
-        "closed": [_row(r, files.get(r.id)) for r in closed_rows],
+        "open": [_office_view(r, files.get(r.id), reader, mask) for r in open_rows],
+        "closed": [_office_view(r, files.get(r.id), reader, mask) for r in closed_rows],
     }
 
 
@@ -416,9 +445,9 @@ async def _office_row(db: AsyncSession, request_id: int, kinds: tuple[str, ...])
     return req
 
 
-async def _with_files(db: AsyncSession, req: WorkerRequest) -> dict[str, Any]:
+async def _with_files(db: AsyncSession, req: WorkerRequest, reader: Worker) -> dict[str, Any]:
     files = await request_files.files_of(db, [req.id])
-    return _row(req, files.get(req.id))
+    return _office_view(req, files.get(req.id), reader, await stealth_mask(db, reader))
 
 
 async def mark_seen(
@@ -445,7 +474,7 @@ async def mark_seen(
         )
         await db.commit()
         await db.refresh(req)
-    return await _with_files(db, req)
+    return await _with_files(db, req, actor)
 
 
 async def hand_over(
@@ -496,7 +525,7 @@ async def hand_over(
     photos = sum(1 for f in mine if f["kind"] == "photo")
     videos = sum(1 for f in mine if f["kind"] == "video")
     await _tell_the_office(db, req, photos=photos, videos=videos)
-    return _row(req, mine)
+    return _office_view(req, mine, actor, await stealth_mask(db, actor))
 
 
 async def resolve_request(
@@ -575,7 +604,7 @@ async def resolve_request(
     await db.commit()
 
     await _tell_the_worker(db, req)
-    return await _with_files(db, req)
+    return await _with_files(db, req, actor)
 
 
 def _verdict(req: WorkerRequest) -> str:

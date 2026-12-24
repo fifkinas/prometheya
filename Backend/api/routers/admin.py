@@ -41,7 +41,7 @@ from core.security import (
     session_expire_minutes,
     session_id_of,
 )
-from core.stealth import authors_for
+from core.stealth import authors_for, stealth_mask
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import PayRate, Worker
@@ -2560,7 +2560,9 @@ async def export_logs(
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 
-    df = await admin_service.get_logs_dataframe(db, start_date, end_date)
+    df = await admin_service.get_logs_dataframe(
+        db, start_date, end_date, mask=await stealth_mask(db, current_user)
+    )
     return await create_excel_response(df, "factory_logs")
 
 
@@ -2583,7 +2585,9 @@ async def export_workers(
     The same EXPORT_SALARY line «До заповнення» draws two hundred lines above.
     """
     office = Permission.EXPORT_SALARY in permissions_for(current_user)
-    df = await admin_service.get_workers_dataframe(db, office=office)
+    df = await admin_service.get_workers_dataframe(
+        db, office=office, mask=await stealth_mask(db, current_user)
+    )
     return await create_excel_response(df, "all_staff")
 
 
@@ -2592,7 +2596,7 @@ async def export_stats(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
-    df = await admin_service.get_stats_dataframe(db)
+    df = await admin_service.get_stats_dataframe(db, await stealth_mask(db, current_user))
     return await create_excel_response(df, "factory_stats")
 
 
@@ -2602,7 +2606,9 @@ async def export_daily_shift(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
-    att_data, log_data = await admin_service.get_daily_shift_data(db, target_date)
+    att_data, log_data = await admin_service.get_daily_shift_data(
+        db, target_date, mask=await stealth_mask(db, current_user)
+    )
     spec_priority = await spec_priority_map(db)
     output_buffer = await asyncio.to_thread(
         generate_shift_report_buffer, att_data, log_data, target_date, spec_priority

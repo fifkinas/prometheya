@@ -93,6 +93,7 @@ from core.logger import logger
 from core.plural import plural
 from core.redis_client import redis_client
 from core.schemas import post_label
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -978,15 +979,24 @@ async def _notify(reason: str) -> None:
         logger.warning("[HALL] Topic signal failed: %s", exc)
 
 
-def _stale(document: CanvasDocument, profile: CanvasProfile | None = None) -> ConflictError:
+async def _stale(
+    db: AsyncSession,
+    actor: Worker,
+    document: CanvasDocument,
+    profile: CanvasProfile | None = None,
+) -> ConflictError:
+    """The 409 over a newer drawing. A saver hidden from `actor` is left out of the sentence."""
     profile = profile or PROFILES[HALL]
+    mask = await stealth_mask(db, actor)
+    saver = mask.author(document.updated_by_name)
+    named = bool(saver) and saver != mask.word
     stamp = to_kyiv(document.updated_at)
     time = stamp.strftime("%H:%M %d.%m") if stamp else "-"
-    template = STALE_VERSION if document.updated_by_name else STALE_VERSION_NAMELESS
+    template = STALE_VERSION if named else STALE_VERSION_NAMELESS
     return ConflictError(
         template.format(
             acc=profile.words.acc,
-            name=document.updated_by_name,
+            name=saver,
             time=time,
             version=document.version,
         ),
@@ -1061,7 +1071,7 @@ async def _first_save(
     ).scalar_one_or_none()
     document = await _document(db, profile.key, lock=True)
     if inserted is None:
-        raise _stale(document, profile)
+        raise await _stale(db, actor, document, profile)
     return document
 
 
@@ -1089,7 +1099,7 @@ async def save_document(
         document = await _first_save(db, profile, actor, items)
     else:
         if version != document.version:
-            raise _stale(document, profile)
+            raise await _stale(db, actor, document, profile)
         before = list(document.items or [])
         items = await clean_items(db, raw_items, profile, before)
         if day_plan.is_board_key(key):
@@ -1196,7 +1206,7 @@ async def seed_hall(
         items_word = plural(count, "елемент", "елементи", "елементів")
         raise ConflictError(HALL_NOT_EMPTY.format(count=count, items=items_word))
     if replace and version != document.version:
-        raise _stale(document)
+        raise await _stale(db, actor, document)
     before = list(document.items or [])
 
     layout = load_hall_layout()
@@ -1279,7 +1289,7 @@ async def mint_paper_tables(db: AsyncSession, actor: Worker, *, version: int) ->
     """
     document = await _document(db, HALL)
     if version != document.version:
-        raise _stale(document)
+        raise await _stale(db, actor, document)
     view = document_dict(document)
     view["minted"] = {"created": 0, "linked": 0, "skipped": []}
     return view
@@ -1367,7 +1377,7 @@ async def create_table(
     """
     document = await _document(db, HALL, lock=True)
     if version is not None and version != document.version:
-        raise _stale(document)
+        raise await _stale(db, actor, document)
     before = list(document.items or [])
 
     typed = (code or "").strip()
@@ -1626,7 +1636,7 @@ async def place_table(
         raise NotFoundError(NO_SUCH_TABLE.format(workplace_id=workplace_id))
     document = await _document(db, HALL, lock=True)
     if version is not None and version != document.version:
-        raise _stale(document)
+        raise await _stale(db, actor, document)
     before = list(document.items or [])
     if any(
         isinstance(entry, dict)

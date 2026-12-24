@@ -2127,9 +2127,10 @@ export const PrintedByBatterySchema = z.object({
 });
 
 /** One person's share. A label minted at a free table belongs to nobody and is
-    counted in `unattributed` instead, never spread over these rows. */
+    counted in `unattributed` instead, never spread over these rows. The people
+    hidden from the reader are one row, «приховано», with no id («Ж-15c»). */
 export const PrintedByWorkerSchema = z.object({
-    worker_id: z.number().int(),
+    worker_id: z.number().int().nullable(),
     worker_name: z.string(),
     count: z.number().int(),
 });

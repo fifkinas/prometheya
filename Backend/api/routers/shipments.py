@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequirePermission
+from core.stealth import stealth_mask
 from database.config import get_db
 from database.models import Worker
 from services import order_reads, shipment_edit, shipment_register
@@ -80,6 +81,7 @@ async def list_shipments(
             waybill=waybill,
             limit=limit,
             cursor=cursor,
+            mask=await stealth_mask(db, current_user),
         ),
     }
 

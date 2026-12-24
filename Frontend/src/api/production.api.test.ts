@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import type { BatteryOption, DefectOptions } from '@/types';
 
 import { BatteryOptionSchema, DefectOptionsSchema } from './foreman.api';
+import { PersonProfileSchema } from './people.api';
 import {
     BindResultSchema,
     CreateUnitsResultSchema,
@@ -11,6 +12,7 @@ import {
     NormDaySchema,
     NormTaskSchema,
     PhoneWorkplaceSchema,
+    PrintedByWorkerSchema,
     ProductionDashboardSchema,
     productionApi,
     ProductionSettingsSchema,
@@ -930,5 +932,18 @@ describe('productionKeys', () => {
         // would be swept by the foreman's invalidations and refetched
         // together with the production reads.
         expect(overviewKeys.productionToday()[0]).not.toBe(productionKeys.all[0]);
+    });
+});
+
+describe('a person hidden from the reader («Ж-15c»)', () => {
+    it('is a row with a word and no id in the printed labels', () => {
+        const hidden = { worker_id: null, worker_name: 'приховано', count: 7 };
+        expect(PrintedByWorkerSchema.parse(hidden)).toEqual(hidden);
+    });
+
+    it('is a foreman with a word and no id on a profile', () => {
+        const foreman = PersonProfileSchema.shape.person.shape.foreman;
+        const hidden = { id: null, full_name: 'приховано' };
+        expect(foreman.parse(hidden)).toEqual(hidden);
     });
 });

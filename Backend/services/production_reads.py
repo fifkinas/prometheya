@@ -405,7 +405,12 @@ async def unattributed_runs(db: AsyncSession, day: date) -> dict[str, Any]:
     }
 
 
-async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) -> dict[str, Any]:
+async def dashboard(
+    db: AsyncSession,
+    day: date,
+    scope: set[int] | None = None,
+    mask: StealthMask = NO_MASK,
+) -> dict[str, Any]:
     """The foreman's floor for one day, in the contract's `Dashboard` shape.
 
     `people` is everybody with a work-stage scan on the day (a panel defect
@@ -419,9 +424,9 @@ async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) 
     `credit.welding`. `norm` is `norms_service.day_percent` over that net
     count, the whole day across every task.
 
-    `scope` («КЯ-16», `person_scope`) narrows the names on the defect shelf;
-    the router narrows `people`. Everything else here is a count or an
-    article. None is the whole plant.
+    `scope` («КЯ-16», `person_scope`) narrows the names on the defect shelf
+    and `mask` hides the hidden ones there; the router does both to `people`.
+    Everything else here is a count or an article. None is the whole plant.
     """
     start, end = day_bounds(day)
     is_today = day == today_kyiv()
@@ -507,7 +512,7 @@ async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) 
         "current_battery": await current_battery(db),
         "wip": sorted(wip.values(), key=lambda r: (r["battery_name"], r["battery_id"])),
         "ready_today": ready_today,
-        "defect_shelf": await _defect_shelf(db, scope),
+        "defect_shelf": await _defect_shelf(db, scope, mask),
         "people": await _people(db, day, start, end, is_today, made_counts, tempo_of, lines),
         "unattributed": unattributed,
         "defects_unattributed": defects_unattributed,
@@ -515,7 +520,9 @@ async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) 
     }
 
 
-async def _defect_shelf(db: AsyncSession, scope: set[int] | None = None) -> list[dict[str, Any]]:
+async def _defect_shelf(
+    db: AsyncSession, scope: set[int] | None = None, mask: StealthMask = NO_MASK
+) -> list[dict[str, Any]]:
     """Units on the defect shelf, newest defect first, each with who found it and when.
 
     `defect_at` and `found_by_name` are the unit's LATEST `tested_defect`
@@ -525,6 +532,7 @@ async def _defect_shelf(db: AsyncSession, scope: set[int] | None = None) -> list
 
     «КЯ-16»: who made the defect and who found it are people's work, so both
     read «інша дільниця» outside `scope`; the pack stays on everybody's shelf.
+    A hidden person reads «приховано» there, by `mask` («Ж-15c»).
     """
     units = (
         await db.execute(
@@ -571,7 +579,7 @@ async def _defect_shelf(db: AsyncSession, scope: set[int] | None = None) -> list
         # shelf can say «знайшов(ла) на столі …» rather than a tester's word.
         found[unit_id] = (
             scanned_at,
-            _within(scope, finder_id, (finder_id, full_name))[1],
+            _within(scope, finder_id, mask.person(finder_id, full_name))[1],
             table if source == "found" else None,
         )
 
@@ -590,7 +598,7 @@ async def _defect_shelf(db: AsyncSession, scope: set[int] | None = None) -> list
         made_stage = producer_stage(u.defect_stage)
         made_by = made.get((u.id, u.rework_pass, made_stage), (None, None)) if made_stage else None
         if made_by is not None:
-            made_by = _within(scope, made_by[0], made_by)
+            made_by = _within(scope, made_by[0], mask.person(*made_by))
         shelf.append(
             {
                 "id": u.id,
@@ -955,7 +963,7 @@ async def _book_days(db: AsyncSession, first: date, last: date) -> list[date]:
     return sorted({*scan_days, *foreman_days}, reverse=True)
 
 
-async def exit_read(db: AsyncSession, today: date) -> dict[str, Any]:
+async def exit_read(db: AsyncSession, today: date, mask: StealthMask = NO_MASK) -> dict[str, Any]:
     """Whether the dual run may end: the last five working days before today, each judged.
 
     Today is never one of them — the foreman's book for it is closed at the
@@ -965,8 +973,9 @@ async def exit_read(db: AsyncSession, today: date) -> dict[str, Any]:
     book was not kept), and no row of `reconcile` is past `EXIT_DELTA_PERCENT`
     (`_over_delta`). The worst row is named, because the plan asks for every
     larger difference to be explained by a person and this is the row to ask
-    about. `streak` counts passing days from the newest back to the first
-    failure; `passed` is all five present and passing.
+    about, unless `mask` hides the person («Ж-15c»). `streak` counts passing
+    days from the newest back to the first failure; `passed` is all five
+    present and passing.
     """
     last = today - timedelta(days=1)
     first = today - timedelta(days=EXIT_LOOKBACK_DAYS)
@@ -993,7 +1002,7 @@ async def exit_read(db: AsyncSession, today: date) -> dict[str, Any]:
                 "rows": len(rows),
                 "rows_over": len(over),
                 "worst": (
-                    {**worst, "share": _share(worst)}
+                    masked_people([{**worst, "share": _share(worst)}], mask)[0]
                     if worst is not None and worst["delta"] != 0
                     else None
                 ),
@@ -1591,7 +1600,9 @@ def _label_range(start_day: date, end_day: date) -> tuple[date, date, datetime, 
     return start_day, end_day, day_bounds(start_day)[0], day_bounds(end_day)[1]
 
 
-async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+async def printed_labels(
+    db: AsyncSession, start_day: date, end_day: date, mask: StealthMask = NO_MASK
+) -> dict[str, Any]:
     """How many unit labels were printed over a range, and by whom, for what, when.
 
     «П-0», 19.09.2026. The floor board used to carry this count in its first
@@ -1621,7 +1632,10 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
     A unit whose card has been deleted keeps its row (`battery_id` is RESTRICT,
     so it cannot be), and a unit minted while nobody held the table is counted
     in the totals and in the article split but belongs to nobody in the person
-    split — the same rule an unattributed scan follows on the board.
+    split — the same rule an unattributed scan follows on the board. The
+    people `mask` hides are ONE row of that split, «приховано» with no id and
+    their labels added up («Ж-15c»): the paper is the plant's, and two nameless
+    rows would say how many of them there are.
     """
     start_day, end_day, start, end = _label_range(start_day, end_day)
     in_range = (BatteryUnit.created_at >= start, BatteryUnit.created_at < end)
@@ -1679,8 +1693,8 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
         )
     ]
 
-    worker_counts: dict[int, int] = {}
-    worker_names: dict[int, str] = {}
+    worker_counts: dict[int | None, int] = {}
+    worker_names: dict[int | None, str] = {}
     for worker_id, full_name, count in (
         await db.execute(
             select(BatteryUnit.created_by_id, Worker.full_name, func.count())
@@ -1689,8 +1703,9 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
             .group_by(BatteryUnit.created_by_id, Worker.full_name)
         )
     ).all():
-        worker_counts[int(worker_id)] = int(count)
-        worker_names[int(worker_id)] = full_name
+        shown_id, shown_name = mask.person(worker_id, full_name)
+        worker_counts[shown_id] = worker_counts.get(shown_id, 0) + int(count)
+        worker_names[shown_id] = shown_name or ""
     for worker_id, full_name, count in (
         await db.execute(
             select(
@@ -1706,8 +1721,9 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
             )
         )
     ).all():
-        worker_counts[int(worker_id)] = worker_counts.get(int(worker_id), 0) + int(count)
-        worker_names.setdefault(int(worker_id), full_name)
+        shown_id, shown_name = mask.person(worker_id, full_name)
+        worker_counts[shown_id] = worker_counts.get(shown_id, 0) + int(count)
+        worker_names.setdefault(shown_id, shown_name or "")
     by_worker = [
         {"worker_id": worker_id, "worker_name": worker_names[worker_id], "count": count}
         for worker_id, count in sorted(
@@ -1731,11 +1747,11 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
         {
             "id": row.id,
             "created_at": _iso(row.created_at),
-            "worker_id": row.actor_worker_id,
+            "worker_id": mask.person(row.actor_worker_id, row.full_name)[0],
             # Null, never «картку видалено»: `actor_worker_id` is SET NULL,
             # so a deleted card and a table nobody held look the same here.
             # The card writes «нікому не зараховано» over both.
-            "worker_name": row.full_name,
+            "worker_name": mask.name(row.actor_worker_id, row.full_name),
             "workplace_code": row.code,
             "printer_code": row.printer_code,
             "source": row.source,
@@ -1790,7 +1806,9 @@ async def printed_labels(db: AsyncSession, start_day: date, end_day: date) -> di
 LABEL_ROWS_LIMIT = 1000
 
 
-async def discarded_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+async def discarded_labels(
+    db: AsyncSession, start_day: date, end_day: date, mask: StealthMask = NO_MASK
+) -> dict[str, Any]:
     """The bin: labels thrown away, sweep by sweep, over a range of discard days.
 
     The range is the day the label was thrown away, not the day it was
@@ -1855,11 +1873,11 @@ async def discarded_labels(db: AsyncSession, start_day: date, end_day: date) -> 
                 "battery_id": row.battery_id,
                 "battery_name": row.name,
                 "printed_at": _iso(row.created_at),
-                "worker_id": row.created_by_id,
+                "worker_id": mask.person(row.created_by_id, row.full_name)[0],
                 # Null over both cases, as the runs list does: a card deleted
                 # since and a table nobody held look the same from here, and
                 # the card writes «нікому не зараховано» over the pair.
-                "worker_name": row.full_name,
+                "worker_name": mask.name(row.created_by_id, row.full_name),
             }
         )
         shown += 1
@@ -1873,7 +1891,9 @@ async def discarded_labels(db: AsyncSession, start_day: date, end_day: date) -> 
     }
 
 
-async def erased_labels(db: AsyncSession, start_day: date, end_day: date) -> dict[str, Any]:
+async def erased_labels(
+    db: AsyncSession, start_day: date, end_day: date, mask: StealthMask = NO_MASK
+) -> dict[str, Any]:
     """«Стерті»: every label erased for good inside a range of erase days.
 
     All that survives an erase is the tombstone, and this is the one screen
@@ -1900,8 +1920,8 @@ async def erased_labels(db: AsyncSession, start_day: date, end_day: date) -> dic
             "battery_id": row.battery_id,
             "battery_name": row.battery_name,
             "printed_at": _iso(row.printed_at),
-            "worker_id": row.printed_by_id,
-            "worker_name": row.worker_name,
+            "worker_id": mask.person(row.printed_by_id, row.worker_name)[0],
+            "worker_name": mask.name(row.printed_by_id, row.worker_name),
             "discarded_at": _iso(row.discarded_at),
             "discarded_by_name": row.discarded_by_name,
             "erased_at": _iso(row.erased_at),

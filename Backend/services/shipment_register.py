@@ -48,6 +48,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
+from core.stealth import NO_MASK, StealthMask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
@@ -117,8 +118,13 @@ def _on_truck(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
-def text_word(word: str) -> ColumnElement[bool]:
-    """Any of the truck's texts holds the word; `%` and `_` are the characters themselves."""
+def text_word(word: str, unnamed: tuple[str, ...] = ()) -> ColumnElement[bool]:
+    """Any of the truck's texts holds the word; `%` and `_` are the characters themselves.
+
+    `unnamed` are the people the reader reads as «приховано»: who shipped is not
+    searched where it was one of them, or the count under the search would
+    answer the name the row leaves out («Ж-15c»).
+    """
 
     def holds(column: Any) -> ColumnElement[bool]:
         found: ColumnElement[bool] = column.icontains(word, autoescape=True)
@@ -144,7 +150,13 @@ def text_word(word: str) -> ColumnElement[bool]:
         holds(ProductionOrder.external_number),
         article,
         _on_truck(
-            or_(holds(ProductionOrderShipment.shipped_by_name), holds(ProductionOrderShipment.note))
+            or_(
+                and_(
+                    holds(ProductionOrderShipment.shipped_by_name),
+                    ProductionOrderShipment.shipped_by_name.not_in(unnamed),
+                ),
+                holds(ProductionOrderShipment.note),
+            )
         ),
     )
 
@@ -177,6 +189,7 @@ def _where(
     date_from: date | None,
     date_to: date | None,
     waybill: WaybillFilter,
+    unnamed: tuple[str, ...] = (),
 ) -> list[ColumnElement[bool]]:
     """The one WHERE the page and the summary both read."""
     found: list[ColumnElement[bool]] = []
@@ -186,7 +199,7 @@ def _where(
         found.append(ProductionOrderTruck.sent_at < start_of_day_kyiv(date_to + timedelta(days=1)))
     for word in words:
         day = date_word(word)
-        found.append(day if day is not None else text_word(word))
+        found.append(day if day is not None else text_word(word, unnamed))
     if waybill == "with":
         found.append(_has_paper())
     elif waybill == "without":
@@ -358,6 +371,7 @@ async def register(
     waybill: WaybillFilter = "any",
     limit: int = PAGE_DEFAULT,
     cursor: str | None = None,
+    mask: StealthMask = NO_MASK,
 ) -> dict[str, Any]:
     """One page of trucks, the totals of everything the filter matches, the next cursor."""
     words = (q or "").split()
@@ -369,7 +383,7 @@ async def register(
     if period_default:
         # Today and the days before it, `DEFAULT_DAYS` in all.
         date_from = today_kyiv() - timedelta(days=DEFAULT_DAYS - 1)
-    where = _where(words, date_from, date_to, waybill)
+    where = _where(words, date_from, date_to, waybill, mask.names)
 
     page = (
         select(ProductionOrderTruck, ProductionOrder)

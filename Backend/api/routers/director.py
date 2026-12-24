@@ -518,7 +518,9 @@ async def get_live_shifts_status(
             )
     else:
         target_date = None
-    data = await director_service.get_live_shifts_status(db, target_date)
+    data = await director_service.get_live_shifts_status(
+        db, target_date, await stealth_mask(db, current_user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -775,7 +777,7 @@ async def get_print_analytics(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    data = await director_service.get_print_analytics(db)
+    data = await director_service.get_print_analytics(db, await stealth_mask(db, current_user))
     return {"status": "success", **data}
 
 
@@ -799,7 +801,9 @@ async def get_worker_output(
     Same right as the phase chart beside it: this is the same output data, cut
     per person instead of per phase.
     """
-    data = await director_service.get_worker_output(db, target_date or today_kyiv())
+    data = await director_service.get_worker_output(
+        db, target_date or today_kyiv(), await stealth_mask(db, current_user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -853,7 +857,8 @@ async def get_quality_analytics(
         raise HTTPException(status_code=422, detail="Початок періоду пізніше за кінець")
     if (end - start).days > 366:
         raise HTTPException(status_code=422, detail="Період не може перевищувати рік")
-    data = await defect_service.get_quality_analytics(db, start, end)
+    mask = await stealth_mask(db, current_user)
+    data = await defect_service.get_quality_analytics(db, start, end, mask)
     return {"status": "success", "data": data}
 
 
@@ -1096,7 +1101,9 @@ async def export_period_day_book(
     day with none is listed under the attendance sheet. No run row: not money.
     """
     _bounded_period(start_date, end_date)
-    book = await period_daybook.collect(db, start_date, end_date)
+    book = await period_daybook.collect(
+        db, start_date, end_date, await stealth_mask(db, current_user)
+    )
     if len(book.empty_days) == (end_date - start_date).days + 1:
         raise HTTPException(
             status_code=404,
@@ -1276,7 +1283,10 @@ async def export_attendance_only(
 ):
     """The merged «Явка» sheet alone -- same merge rule as the evening export."""
     att_rows = await admin_service.get_attendance_rows(
-        db, target_date, include_drafts=(mode == "preview")
+        db,
+        target_date,
+        include_drafts=(mode == "preview"),
+        mask=await stealth_mask(db, current_user),
     )
     # Empty log_data skips the «Виробіток» sheet entirely (excel_service
     # builds sheets only for non-empty frames) -- attendance-only by design.
@@ -1363,7 +1373,9 @@ async def export_attendance_by_employment(
     if viewing_as_of(request) is not None:
         raise HTTPException(status_code=403, detail=EMPLOYMENT_DAY_VIEW_AS_REFUSAL)
     kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.day_file(db, target_date, mode, kinds)
+    buffer = await employment_exports.day_file(
+        db, target_date, mode, kinds, await stealth_mask(db, current_user)
+    )
     _log_employment_download(
         db,
         current_user,
@@ -1398,7 +1410,9 @@ async def export_day_book_by_employment(
         raise HTTPException(status_code=403, detail=EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL)
     _bounded_period(start_date, end_date)
     kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.period_file(db, start_date, end_date, kinds)
+    buffer = await employment_exports.period_file(
+        db, start_date, end_date, kinds, await stealth_mask(db, current_user)
+    )
     _log_employment_download(
         db,
         current_user,
@@ -2898,7 +2912,7 @@ async def list_worker_requests(
     ask on top, and a short answered tail. `kinds` names the parts this reader
     holds, so the panel draws only their tabs."""
     kinds = _request_kinds(current_user)
-    data = await authors_for(db, current_user, await worker_requests.list_requests(db, kinds))
+    data = await worker_requests.list_requests(db, current_user, kinds)
     return {"status": "success", "data": {**data, "kinds": list(kinds)}}
 
 
@@ -2913,7 +2927,7 @@ async def see_worker_request(
         db, request_id, actor=current_user, kinds=_request_kinds(current_user)
     )
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": await authors_for(db, current_user, data)}
+    return {"status": "success", "request": data}
 
 
 @router.post("/worker-requests/{request_id}/handover")
@@ -2932,7 +2946,7 @@ async def hand_over_worker_request(
         kinds=_request_kinds(current_user),
     )
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": await authors_for(db, current_user, data)}
+    return {"status": "success", "request": data}
 
 
 @router.get("/worker-requests/files/{file_id}")
@@ -2974,4 +2988,4 @@ async def answer_worker_request(
     # (`_tell_the_worker`), and the cabinet catches up on its next refetch —
     # the query refetches when the phone regains focus.
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": await authors_for(db, current_user, data)}
+    return {"status": "success", "request": data}
