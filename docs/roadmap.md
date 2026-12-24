@@ -323,6 +323,14 @@ The owner 24.12.2026, after an announcement whose only proof was the backend's l
 |---|---|---|---|
 | ОГ-3 | The server reconnects the shop's Bluetooth speaker by itself when it drops (a watchdog on the host, beside the radio's). Until then a dropped speaker shows on «Звук» as another device or «Немає пристрою звуку». Needs the owner's yes: it changes the host, not the program | planned | 24.12.2026 |
 
+## Batch АУ - what the night audit found in the code (24.12.2026)
+
+The whole code was read by area in the night of 24.12.2026 and every finding was argued with a second time. A row here is one batch of repairs.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| АУ-1 | A device that knows it is offline loses nothing and says so (area A9). A scan made at a table with its own network down is kept on the device with the moment of the beep: since «СК-20» of 31.10.2026 it lived only in the page and died with a reload. «Зберегти зміну» pressed offline goes into the device's queue. The save bar says what the hand-in came to (the server's refusal, «Немає мережі…», a shift that did not load), which no screen had said since 30.07.2026. A badge, a stock movement and a label print pressed offline are refused at once and are never sent by themselves when the link returns | on dev | 24.12.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |
