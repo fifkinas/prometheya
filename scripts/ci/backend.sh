@@ -104,8 +104,15 @@ python scripts/check_db_roles.py
 #
 # rembg 2.0.86 (21.10.2026) declares pillow<14; the override and --no-deps --disable-pip of 22.10.2026 are gone.
 pip install -q --root-user-action=ignore pip-audit
+#
+# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, 22.12.2026): Pillow's ImageMath divide
+# crashes the process on one crafted pixel. Every Pillow up to 13.0.0, the
+# newest, has it, so there is nothing to move to, and nothing here calls
+# ImageMath (tests/test_image_math_unused.py holds that). Remove the flag and
+# that test the day a fixed Pillow is out.
 AUDIT_IGNORES=(
     --ignore-vuln PYSEC-2026-2132
+    --ignore-vuln CVE-2026-137940
 )
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "pip-audit (blocking)"
