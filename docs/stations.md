@@ -621,7 +621,7 @@ writes `version.json` beside the committed APK and the backend's offer
 (PKCS#12, alias `androiddebugkey`, the stock password `android`) signs only the bench's debug
 builds and is not a secret.
 
-**The steps for a person at the bench** («Т-16», 19.12.2026) are an open static page, `/planshet` (`Frontend/public/planshet/`, served like `/skaner`): the cable route, the one-QR route, the hand steps after either, and what the Samsung bench still owes.
+**The steps for a person at the bench** («Т-16», 19.12.2026) are an open static page, `/planshet` (`Frontend/public/planshet/`, served like `/skaner`): the cable route, the one-QR route, the hand steps after either, and what the Samsung bench still owes. The service worker leaves the address, `/skaner` and the APK under `/kiosk/` to nginx (`navigateFallbackDenylist` in `vite.config.ts`); until 24.12.2026 a device with the ERP installed got the ERP instead, and `src/test/static-pages.test.ts` fails when a static page of nginx is missing from that list.
 
 **Provisioning** (P-144 D10). At the bench, on a tablet with one user and no account (no
 reset needed; a reset only when an account cannot be removed or another Device Owner cannot be

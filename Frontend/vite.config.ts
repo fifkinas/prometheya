@@ -95,12 +95,17 @@ export default defineConfig({
                 // behind the same nginx, and is a different application: a
                 // phone that has this worker installed would otherwise get the
                 // ERP's index.html for every visit to the vault.
-                // The open scanner check (/skaner/, «P-206») is a static page of
-                // nginx too; the worker would answer it with the ERP.
+                // The open scanner check (/skaner/, «P-206»), the tablet setup
+                // guide (/planshet) and the shell's APK (/kiosk/) are static files
+                // of nginx too; the worker answered the guide's address and the
+                // APK's with the ERP (found 24.12.2026). A new static location in
+                // nginx needs its line here: `src/test/static-pages.test.ts`.
                 navigateFallbackDenylist: [
                     /^\/api\//,
                     /^\/vault(?:\/|\?|$)/,
                     /^\/skaner(?:\/|\?|$)/,
+                    /^\/planshet(?:\/|\?|$)/,
+                    /^\/kiosk(?:\/|\?|$)/,
                 ],
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
