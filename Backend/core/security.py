@@ -23,6 +23,7 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions 
 from core.ratelimit import client_ip
 from core.role_registry import (
     BUILTIN_ROLES,
+    OFFICE_KEY_PERMISSIONS,
     SUPERVISOR_RANK,
     external_only_dropped,
     hard_requires_dropped,
@@ -964,6 +965,23 @@ def read_view_as_claims(token: str | None) -> ViewAsClaims | None:
     )
 
 
+def wearable_rights(user: "Worker") -> set[Permission]:
+    """What another person's screen may show this one: what they hold, plus
+    what their key gives.
+
+    A right of `OFFICE_KEY_PERMISSIONS` («Ж-16b») sits on HR's bundle and on
+    nobody's above her, because the ladder gives everybody above her the same
+    act. Read as a right the director lacks, it would shut HR's screen to the
+    director and to the programmer; the holder of `assign_office_posts` hands
+    that right out, so on HR's screen it is nothing they are refused. The mode
+    reads only: it changes no photograph.
+    """
+    held = set(permissions_for(user))
+    if Permission.ASSIGN_OFFICE_POSTS in held:
+        held |= set(OFFICE_KEY_PERMISSIONS)
+    return held
+
+
 async def view_as_target(
     db: AsyncSession, token: str | None, real_user: Worker, session_id: str | None
 ) -> tuple[Worker, ViewAsClaims] | None:
@@ -1013,7 +1031,7 @@ async def view_as_target(
     target = res.scalar_one_or_none()
     if target is None or target.archived_at is not None or target.id == real_user.id:
         return None
-    if not set(permissions_for(target)) <= actor_rights:
+    if not set(permissions_for(target)) <= wearable_rights(real_user):
         return None
     return target, claims
 

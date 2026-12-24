@@ -2669,7 +2669,12 @@ async def upload_worker_photo(
     return {"status": "success", "data": data}
 
 
-@router.get("/people/photo-only")
+# Both rights: the photo routes themselves stay behind `register_workers`, so the
+# photo right alone has nothing to do with the list and is not told the names.
+@router.get(
+    "/people/photo-only",
+    dependencies=[Depends(RequirePermission(Permission.REGISTER_WORKERS))],
+)
 async def get_photo_only_people(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.EDIT_ANY_PHOTO)),

@@ -2702,52 +2702,64 @@ the unmasked reads without `stealth_mask`.
 ### The photograph on anybody's card («Ж-16b», 24.12.2026)
 
 The owner, 19.12.2026: the HR officer reaches everybody, the director and the
-programmer included, to change the avatar and nothing else. The photo routes
-refused her two ways: the ladder (`assert_can_manage`) on a card of her rank or
-above, and the stealth gate, which keeps hidden people off her list.
+programmer included, to change the avatar and nothing else. Two things stood in
+the way: the ladder (`assert_can_manage`) in the photo routes on a card of her
+rank or above, and the stealth gate, which keeps hidden people off her list.
 
 **The right** is `edit_any_photo` («Змінювати фото будь-кого»), group «Люди»,
 useless without `register_workers` (`PERMISSION_REQUIRES`). `b9d5f3a1c7e2` seeds
-it on the builtin «HR-Менеджер» and on the bundle of the post `hr_manager`;
-nobody else holds it, because whoever outranks a person changes that photograph
-by the ladder already. The downgrade takes it off every bundle and out of both
-personal arrays.
+it on the builtin «HR-Менеджер» and on the bundle of the post `hr_manager`, unless
+another post wears that bundle too; nobody else holds it, because whoever outranks
+a person changes that photograph by the ladder already. The downgrade takes it off
+every bundle and out of both personal arrays.
 
 **What it opens: two places, and `tests/test_edit_any_photo.py` counts them.**
 
-- `photo_service._load_target` lets a holder past the ladder. The upload, the
-  source frame, the crop and the removal all come through it, and each change is
-  a «Фото» line of the general journal as before. Such a line about a hidden
-  person is not in her «Люди › Журнал» (`sees_hidden` is untouched).
+- `photo_service._load_target` lets a holder past the ladder on a card that is on
+  the books; an archived one stays behind it. The upload, the source frame, the
+  crop and the removal all come through it, and each change is a «Фото» line of
+  the general journal as before. «Люди › Журнал» holds no photograph lines, for
+  anybody. The general journal (`view_action_logs`) masks no names, so a group
+  leader, below the stealth gate, reads there whose photograph was changed, a
+  hidden person's too, as he reads every other line of it.
 - `GET /admin/people/photo-only` (`services/photo_only.py`) answers a holder with
   the people her roster hides: `id`, `full_name`, `post_label`, `photo_version`,
   in the one order of people, and no fifth key. Who is hidden comes from
   `core.stealth.stealth_mask`, so a reader at the gate gets an empty list and
-  nobody finds themselves on it. An archived person is not on it. Without the
-  right: 403.
+  nobody finds themselves on it. An archived person is not on it. It asks
+  `register_workers` beside the right, as the photo routes do; without either, 403.
 
 **What it does not open.** Everything else about such a person answers a holder
 the way it answers the same officer without the right: the test walks every GET
 with a person's id in its path, taken from the application, and the lists beside
 it. The panel follows: «Люди › Список» draws the rows in «Працюють» marked «лише
-фото», without a number, and in no other filter; a person the holder may not
-manage (hidden, or of their rank or above) opens as `PhotoOnlyCard`, the name,
-the post, the photograph and one sentence, and the page asks the server for
-nothing else about them. So on the page of a visible person of her own rank the
-officer has the photograph alone too; the tabs she had there were reads, their
-saves were refused, and those reads stay on their own screens («Явка», «Оплати»).
+фото», without a number, and in no other filter; such a person opens as
+`PhotoOnlyCard`, the name, the post, the photograph and one sentence, and the page
+asks the server for nothing else about them.
+
+**A visible person of the holder's rank or above keeps the whole card**, and the
+photograph on it now saves. The server accepts more from the officer there than
+the ladder suggests: the day's hours, its reset and the pay rate have no ladder,
+and the reset is on no other screen. Drawing the photo-only card for these people
+too (D5 as written) would take those acts away in the browser alone, so it waits
+for a decision.
 
 **Who gives it.** Not its holder. `OFFICE_KEY_PERMISSIONS` in
 `core/role_registry.py`: the right is given with the office key
 (`assign_office_posts`), by a personal tick, a bundle edit or a post cloned from
 a richer one («Права як у»), whether or not the giver holds it himself
 (`grantable_rights`, `ungrantable_sentence`: «Право «Змінювати фото будь-кого»
-видає керівник зміни, груп-лідер, директор або програміст»). A person or a bundle
-carrying it is not plain in the sense of «Ж-13».
+видає директор або програміст», the two who hold every door the key is asked at).
+A person or a bundle carrying it is not plain in the sense of «Ж-13». «Режим
+перегляду» lets its wearer see a screen only when they hold every right on it, and
+nobody above HR holds this one: `core.security.wearable_rights` counts it as held
+by whoever has the key that gives it, so the director and the programmer still
+look at the site through HR's eyes.
 
 **The door is not part of it (D7).** When a photograph starts going to the door
 terminals («ХК-4»), one changed under this right must not reach the door without
 the approval that item defines: a face at the door is a key to the building.
+Nothing marks such a photograph yet: `worker_photos` keeps no author.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

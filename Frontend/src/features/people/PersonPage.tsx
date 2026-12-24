@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { peopleApi } from '@/api/people.api';
 import { peopleKeys, staffKeys } from '@/api/queryKeys';
-import { staffApi, type PhotoOnlyPerson } from '@/api/staff.api';
+import { staffApi } from '@/api/staff.api';
 import { Card, FullScreenLoader } from '@/components/ui';
 import {
     useDirectorData,
@@ -14,8 +14,6 @@ import {
 import PanelDayControl from '@/features/panel/PanelDayControl';
 import { usePanelDay } from '@/features/panel/panelDay';
 import { usePanelSession } from '@/features/panel/usePanelSession';
-import { useSpecLabels } from '@/features/staff/useSpecLabels';
-import { canManageRank, rankOf } from '@/lib/roles';
 
 import { PersonProfile, ProfileLoadError } from './PersonProfile';
 import PersonPageBody from './PersonPageBody';
@@ -71,10 +69,9 @@ function highlightFrom(state: unknown): readonly string[] {
  * (`useDirectorData`, its 120 s safety net untouched); a person the read does
  * not bring gets the card and one sentence instead.
  *
- * «Ж-16b» (24.12.2026): a holder of `edit_any_photo` opens a person they may
- * not manage, hidden or of their own rank or above, for the photograph alone
- * (`PhotoOnlyCard`): neither the body nor the card above is mounted, so no
- * tab of such a person is asked for.
+ * «Ж-16b» (24.12.2026): a holder of `edit_any_photo` opens a person the
+ * roster hides for the photograph alone (`PhotoOnlyCard`): neither the body
+ * nor the card above is mounted, so no tab of such a person is asked for.
  */
 interface PersonPageProps {
     /** The person, as the panel resolved it from the address. */
@@ -112,13 +109,14 @@ export default function PersonPage({ workerId }: PersonPageProps) {
     }
     const data = dayData ?? held?.data;
     const dataDay = dayData ? attDate : (held?.day ?? attDate);
-    const holdsPhotoRight = permissions.includes('edit_any_photo');
+    // The list and the photo routes ask both rights.
+    const holdsPhotoRight =
+        permissions.includes('edit_any_photo') && permissions.includes('register_workers');
     const photoOnly = useQuery({
         queryKey: staffKeys.photoOnly(),
         queryFn: staffApi.getPhotoOnlyPeople,
         enabled: isReady && holdsPhotoRight,
     });
-    const specLabel = useSpecLabels();
 
     if (isAuthChecking || !isReady) return <FullScreenLoader label="Відкриваємо картку" />;
 
@@ -129,25 +127,14 @@ export default function PersonPage({ workerId }: PersonPageProps) {
     const isSelf = String(workerId) === adminCode;
     const readsCards = can('submit_reports') || isSelf;
 
-    // The person as the photo-only card needs them: from its own list for a
-    // person the roster hides, the same four fields of the roster row for one
-    // it shows. Null for everybody the reader opens as before.
-    let forPhoto: PhotoOnlyPerson | null = null;
-    if (holdsPhotoRight && !isSelf) {
-        forPhoto = photoOnly.data?.find((p) => p.id === workerId) ?? null;
-        if (
-            !forPhoto &&
-            worker &&
-            !canManageRank(viewerRank ?? 0, rankOf(worker.role_rank, worker.system_role))
-        ) {
-            forPhoto = {
-                id: worker.id,
-                full_name: worker.full_name,
-                post_label: worker.specialization ? specLabel(worker.specialization) : null,
-                photo_version: worker.photo_version ?? null,
-            };
-        }
-    }
+    // The person as the photo-only card needs them, from its own list: the
+    // people the roster hides. Null for everybody the reader opens as before,
+    // a visible person of her own rank or above included: that card has acts
+    // the server accepts from her (a day's reset), and only its photograph is new.
+    const forPhoto =
+        holdsPhotoRight && !isSelf
+            ? (photoOnly.data?.find((p) => p.id === workerId) ?? null)
+            : null;
     // Until that list has answered, and when it was refused, nobody the roster
     // hides is drawn as anybody else.
     const photoListPending = holdsPhotoRight && !isSelf && !forPhoto && photoOnly.isPending;

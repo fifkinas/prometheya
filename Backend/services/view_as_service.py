@@ -20,7 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import PERMISSION_LABELS
 from core.role_registry import FULL_AUTHORITY_RANK, SUPERVISOR_RANK, role_rank
-from core.security import VIEW_AS_EXPIRE_MINUTES, create_view_as_token, permissions_for
+from core.security import (
+    VIEW_AS_EXPIRE_MINUTES,
+    create_view_as_token,
+    permissions_for,
+    wearable_rights,
+)
 from database.models import AdminActionLog, Worker
 from services import power_watch
 
@@ -91,7 +96,7 @@ async def enter(
     target_rank = role_rank(target.system_role)
     if target_rank > actor_rank or (target_rank == actor_rank and actor_rank < FULL_AUTHORITY_RANK):
         raise HTTPException(status_code=403, detail=TARGET_ABOVE)
-    held = set(permissions_for(actor))
+    held = wearable_rights(actor)
     missing = [p for p in permissions_for(target) if p not in held]
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)

@@ -44,6 +44,7 @@ from core.permissions import Permission
 from core.security import permissions_for
 from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
+from services.employment_dates import on_the_books
 
 # What the browser gets. 480 is a dossier portrait on a desktop screen at 2x,
 # and 96 is an attendance row's avatar at 2x on the tablet — a hundred of those
@@ -507,16 +508,20 @@ async def _load_target(db: AsyncSession, worker_id: int, current_user: Worker) -
     The one gate of upload, re-crop, the source frame and removal. It opens
     for whoever may manage the person, and since «Ж-16b» for a holder of
     `edit_any_photo`: the HR officer changes the photograph of the director,
-    the programmer and the hidden people. The right is read here and in
-    `services/photo_only.py`, and by no other route about a person.
+    the programmer and the hidden people. The right is read here and at the
+    route of the photo-only list, and by no other route about a person.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
-    worker = res.scalar_one_or_none()
-    if not worker:
+    res = await db.execute(select(Worker, on_the_books()).where(Worker.id == worker_id))
+    row = res.one_or_none()
+    if row is None:
         raise NotFoundError("Співробітника не знайдено")
+    worker: Worker = row[0]
+    listed: bool = row[1]
     # The same ladder that guards the rest of the card: a foreman must not be
-    # able to put a photograph on the director's profile.
-    if Permission.EDIT_ANY_PHOTO not in permissions_for(current_user):
+    # able to put a photograph on the director's profile. The right goes round
+    # it for the people the lists show; an archived card, which neither the
+    # roster nor the photo-only list has, stays behind the ladder.
+    if not (listed and Permission.EDIT_ANY_PHOTO in permissions_for(current_user)):
         assert_can_manage(current_user, worker)
     return worker
 

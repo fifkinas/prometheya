@@ -65,9 +65,7 @@ LIST = "/api/v1/admin/people/photo-only"
 RIGHTS = "/api/v1/admin/worker/{id}/permissions"
 ROLES = "/api/v1/admin/roles"
 POSTS = "/api/v1/admin/specializations"
-KEY_SENTENCE = (
-    "Право «Змінювати фото будь-кого» видає керівник зміни, груп-лідер, директор або програміст"
-)
+KEY_SENTENCE = "Право «Змінювати фото будь-кого» видає директор або програміст"
 CLOSED = ("hidden", "hidden_welder", "shift_lead", "director", "programmer", "other_hr")
 
 
@@ -260,12 +258,32 @@ async def test_the_right_alone_does_not_open_the_photo_routes(client, make_worke
     assert (await upload(client, person.id, auth_cookie(holder))).status_code == 403
 
 
-async def test_the_change_is_in_the_general_journal_and_not_in_hers(client, db, cast, auth_cookie):
-    """D6: she reads no line about a hidden person, her own act included;
-    whoever reads the general journal sees who changed whose photograph."""
+async def test_an_archived_card_stays_behind_the_ladder(client, db, cast, make_worker, auth_cookie):
+    """The right is for the people a list shows, and no list shows a leaver: the
+    one above her answers as without the right, the one below her as before."""
+    above = await make_worker("programmer", is_hidden=True, archived_at=now_kyiv())
+    below = await make_worker("worker", archived_at=now_kyiv())
+    above_id, below_id = above.id, below.id
+    db.add(WorkerPhoto(worker_id=above_id, full=FACE, thumb=FACE, original=FACE, version=1))
+    await db.commit()
+
+    for who in ("officer", "without"):
+        cookie = auth_cookie(cast["people"][who])
+        path = PHOTO.format(id=above_id)
+        assert (await upload(client, above_id, cookie)).status_code == 403
+        assert (await client.get(path + "/source", headers=cookie)).status_code == 403
+        assert (await client.delete(path, headers=cookie)).status_code == 403
+        assert (await upload(client, below_id, cookie)).status_code == 200
+
+
+async def test_the_change_is_in_the_general_journal_alone(client, db, cast, auth_cookie):
+    """D6: whoever reads the general journal sees who changed whose photograph.
+    «Люди › Журнал» holds no photograph line at all, for her or for anybody."""
     target = cast["ids"]["hidden"]
     officer = auth_cookie(cast["people"]["officer"])
     assert (await upload(client, target, officer)).status_code == 200
+    people_lines = select(WorkerJournalEntry.id).where(WorkerJournalEntry.worker_id == target)
+    assert (await db.execute(people_lines)).all() == []
 
     line = (
         await db.execute(
@@ -277,9 +295,6 @@ async def test_the_change_is_in_the_general_journal_and_not_in_hers(client, db, 
     ).one()
     assert line.admin_name == "Кадровик Ольга"
 
-    listed = await client.get("/api/v1/admin/people-journal", headers=officer)
-    assert listed.status_code == 200, listed.text
-    assert "Прихований Тарас" not in listed.text
     whole = "/api/v1/director/action-logs"
     assert (await client.get(whole, headers=officer)).status_code == 403
     above = await client.get(whole, headers=auth_cookie(cast["people"]["director"]))
@@ -300,6 +315,18 @@ QUERY = {
     "date": today_kyiv().isoformat(),
     "date_from": today_kyiv().replace(day=1).isoformat(),
     "date_to": today_kyiv().isoformat(),
+}
+
+
+# A route whose own fields are not in QUERY: without them it answers 422 to both
+# readers, and two refusals of a form compare equal whatever is behind it.
+OWN_QUERY = {
+    "/api/v1/admin/workers/{worker_id}/merge-preview": lambda ids: {"into": ids["worker"]},
+    "/api/v1/director/export/salary/worker/{worker_id}": lambda ids: {
+        "start_date": today_kyiv().replace(day=1).isoformat(),
+        "end_date": today_kyiv().isoformat(),
+    },
+    "/api/v1/director/payments/worker/{worker_id}": lambda ids: {"month": today_kyiv().isoformat()},
 }
 
 
@@ -324,7 +351,9 @@ async def test_the_comparison_covers_the_doors_of_the_journal_rule():
         assert door in reads, reads
 
 
-async def with_and_without(client, db, cast, auth_cookie, url: str) -> list[tuple[int, str]]:
+async def with_and_without(
+    client, db, cast, auth_cookie, url: str, query: dict | None = None
+) -> list[tuple[int, str]]:
     """The officer's own answer with the right, and with it taken away."""
     officer = cast["ids"]["officer"]
     cookie = auth_cookie(cast["people"]["officer"])
@@ -334,7 +363,7 @@ async def with_and_without(client, db, cast, auth_cookie, url: str) -> list[tupl
             update(Worker).where(Worker.id == officer).values(revoked_permissions=revoked)
         )
         await db.commit()
-        res = await client.get(url, params=QUERY, headers=cookie)
+        res = await client.get(url, params=query or QUERY, headers=cookie)
         # The clock of the answer is not part of what it says about a person.
         answers.append((res.status_code, re.sub(r"T\d\d:\d\d:\d\d[^\"]*", "", res.text)))
     return answers
@@ -364,9 +393,12 @@ async def test_a_read_about_a_closed_person_answers_as_it_did(client, db, cast, 
             )
         )
     await db.commit()
+    own = OWN_QUERY.get(path)
+    query = own(cast["ids"]) if own else None
     for who in ("hidden", "hidden_welder", "director"):
         url = PERSON.sub(str(cast["ids"][who]), path)
-        holding, not_holding = await with_and_without(client, db, cast, auth_cookie, url)
+        holding, not_holding = await with_and_without(client, db, cast, auth_cookie, url, query)
+        assert holding[0] != 422, (path, who, holding)
         assert holding == not_holding, (path, who)
 
 
@@ -457,6 +489,9 @@ async def test_the_list_is_shut_without_the_right_and_empty_above_the_gate(
     for reader in ("without", "foreman", "director", "programmer"):
         res = await client.get(LIST, headers=auth_cookie(cast["people"][reader]))
         assert res.status_code == 403, (reader, res.text)
+    # The right by itself, without the one the photo routes stand behind.
+    alone = await make_worker("worker", granted_permissions=[RIGHT.value])
+    assert (await client.get(LIST, headers=auth_cookie(alone))).status_code == 403
     above = await make_worker("shift_lead", granted_permissions=[RIGHT.value])
     res = await client.get(LIST, headers=auth_cookie(above))
     assert res.status_code == 200, res.text
@@ -562,6 +597,26 @@ async def test_the_key_gives_it_and_saves_hrs_bundle(client, db, cast, auth_cook
     assert saved.status_code == 200, saved.text
 
 
+async def test_the_key_wears_hrs_screen_and_nobody_without_it(
+    client, db, make_worker, device_cookie
+):
+    """«режим перегляду»: HR alone holds the right, and a director who is said
+    to lack it could no longer look at the site through HR's eyes."""
+    await refresh_roles(db)
+    hr = await make_worker("hr")
+    hr_id = hr.id
+    with_key = await device_cookie(await make_worker("programmer"))
+    without_key = await device_cookie(
+        await make_worker("programmer", revoked_permissions=[Permission.ASSIGN_OFFICE_POSTS.value])
+    )
+
+    refused = await client.post(f"/api/v1/admin/view-as/{hr_id}", headers=without_key)
+    assert refused.status_code == 403, refused.text
+    assert "Змінювати фото будь-кого" in refused.json()["detail"]
+    entered = await client.post(f"/api/v1/admin/view-as/{hr_id}", headers=with_key)
+    assert entered.status_code == 200, entered.text
+
+
 async def test_whoever_holds_it_is_not_plain(db, make_worker):
     """«Ж-13»: neither a person granted it nor a bundle with it is HR's to give."""
     await refresh_roles(db)
@@ -621,6 +676,22 @@ async def test_the_seed_reaches_hr_and_her_post_and_nobody_else(db):
         r=RIGHT.value,
     )
     assert rank < SUPERVISOR_RANK
+
+
+async def test_a_bundle_hr_shares_with_another_post_is_left_alone(db):
+    """The office can point the HR post at a shared bundle; the seed must not
+    hand the right to everybody else who wears it."""
+    await downgrade(db)
+    await db.execute(
+        text(
+            "UPDATE specializations SET default_role_code = 'worker' "
+            "WHERE code IN ('hr_manager', 'handyman')"
+        )
+    )
+
+    await upgrade(db)
+
+    assert await holders(db) == {"hr"}
 
 
 async def test_up_twice_adds_nothing_and_down_strips_both_arrays(db, make_worker):

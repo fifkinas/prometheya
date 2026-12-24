@@ -406,10 +406,10 @@ describe('the HR officer’s screens after «Ж-13»', () => {
 
 /**
  * «Ж-16b» (24.12.2026): the HR officer changes anybody's photograph and opens
- * nothing else about a person she may not manage. The page is the real one;
+ * nothing else about a person the roster hides. The page is the real one;
  * every request is recorded, and none may name such a person.
  */
-describe('the card of a person the HR officer may not manage («Ж-16b»)', () => {
+describe('the card of a person the roster hides from the HR officer («Ж-16b»)', () => {
     const HIDDEN = {
         id: 9,
         full_name: 'Прихований Тарас',
@@ -471,7 +471,9 @@ describe('the card of a person the HR officer may not manage («Ж-16b»)', () =
         await expectPhotoAlone('Прихований Тарас', 'Програміст', 9);
     });
 
-    it('draws a visible person of her own rank the same way', async () => {
+    // That card holds acts the server accepts from her, a day's reset among
+    // them, and no other screen has the reset: closing it would take them away.
+    it('leaves the card of a visible person of her own rank whole, with the photo on it', async () => {
         vi.mocked(adminApi.getStaff).mockResolvedValue([
             ...PLANT,
             { ...person(8, 'Лідер Групи'), specialization: 'director', role_rank: 4 },
@@ -479,7 +481,11 @@ describe('the card of a person the HR officer may not manage («Ж-16b»)', () =
         withSession(HR_BUNDLE);
         renderList('/panel/people/8');
 
-        await expectPhotoAlone('Лідер Групи', 'Директор', 8);
+        expect(await screen.findByRole('tablist', { name: 'Про людину' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Додати фото' })).toBeInTheDocument();
+        expect(
+            screen.queryByText('Вам доступна лише зміна фото цієї людини.'),
+        ).not.toBeInTheDocument();
     });
 
     it('leaves the card of a person below her whole', async () => {

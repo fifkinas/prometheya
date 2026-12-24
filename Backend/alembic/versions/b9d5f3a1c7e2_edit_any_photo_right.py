@@ -47,8 +47,10 @@ HR_POST = "hr_manager"
 
 HR_BUNDLES = (
     "SELECT CAST(:hr AS varchar) AS code "
-    "UNION SELECT default_role_code FROM specializations "
-    "WHERE code = :post AND default_role_code IS NOT NULL"
+    "UNION SELECT s.default_role_code FROM specializations s "
+    "WHERE s.code = :post AND s.default_role_code IS NOT NULL "
+    "AND NOT EXISTS (SELECT 1 FROM specializations o "
+    "WHERE o.default_role_code = s.default_role_code AND o.code <> s.code)"
 )
 GIVE_TO_BUNDLES = (
     "WITH added AS ("

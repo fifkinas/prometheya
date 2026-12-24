@@ -236,13 +236,15 @@ def ungrantable_sentence(missing: Iterable[Permission]) -> str:
     """Why these rights are not the actor's to give, in the words a person reads.
 
     A right given with the office key is named first and by who gives it: its
-    holder reads «немає у вас» as a lie, and the way out is a colleague.
+    holder reads «немає у вас» as a lie, and the way out is a colleague. The
+    two named hold every door the key is asked at; the group leader and the
+    shift lead of the post hold the key without the personal tick.
     """
     refused = list(missing)
     keyed = [p for p in refused if p in OFFICE_KEY_PERMISSIONS]
     if keyed:
         names = ", ".join(f"«{PERMISSION_LABELS.get(p, p.value)}»" for p in keyed)
-        return f"Право {names} видає керівник зміни, груп-лідер, директор або програміст"
+        return f"Право {names} видає директор або програміст"
     names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in refused)
     return f"Не можна видати право, якого немає у вас: {names}"
 

@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 
 from core.permissions import PERMISSION_LABELS, Permission
-from core.role_registry import refresh_roles
+from core.role_registry import OFFICE_KEY_PERMISSIONS, refresh_roles
 from core.security import ROLE_PERMISSIONS
 from database.models import Role, RolePermission
 
@@ -58,7 +58,8 @@ async def test_the_matrix_ships_the_viewers_own_rights(client, make_worker, auth
     body = res.json()
 
     mine = set(body["viewer_permissions"])
-    assert mine == {p.value for p in ROLE_PERMISSIONS["super_admin"]}
+    # And the right the office key gives without its holder having it («Ж-16b»).
+    assert mine == {p.value for p in (*ROLE_PERMISSIONS["super_admin"], *OFFICE_KEY_PERMISSIONS)}
     # The columns of the matrix are a superset of the viewer's own rights:
     # anything else would offer a checkbox for a right that does not exist.
     assert mine <= {p["code"] for p in body["all_permissions"]}

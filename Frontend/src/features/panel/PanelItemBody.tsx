@@ -452,9 +452,10 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             onOpen={openPerson}
             // «Ж-16b»: always the page, whose photo-only card is the one thing
             // drawn for such a person; the drawer would read the profile.
-            {...(can('edit_any_photo') && {
-                onOpenPhotoOnly: (id: number) => void navigate(personPagePath(id)),
-            })}
+            {...(can('edit_any_photo') &&
+                can('register_workers') && {
+                    onOpenPhotoOnly: (id: number) => void navigate(personPagePath(id)),
+                })}
             focusWorkerId={ctx.focusWorkerId}
         />
     );
