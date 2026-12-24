@@ -573,20 +573,23 @@ async def test_a_label_role_that_is_not_the_targets_post_is_still_printed(
     ]
 
 
-@pytest.mark.parametrize("state", ["hidden", "not_started"])
+@pytest.mark.parametrize(
+    "bundle,state",
+    [("sub_admin", "not_started"), ("shift_lead", "not_started"), ("shift_lead", "hidden")],
+)
 async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
-    client, make_worker, device_cookie, queued_jobs, state
+    client, make_worker, device_cookie, queued_jobs, bundle, state
 ):
     """Unchanged by «Л-1», and pinned because it looks like an oversight.
 
     The `plant` branch runs no `on_the_floor_today` filter of its own. The
-    control panel's leaderboard lists hidden and not-yet-started people with a
-    print button on each card, so a filter here would put a 404 under a button
-    its reader is looking at. The trade branch keeps the filter, where it
-    exists to stop a typed payroll number reading out the names of the
-    director's hidden people.
+    control panel's leaderboard lists not-yet-started people, and hidden ones
+    for a reader at the stealth gate, with a print button on each card, so a
+    filter here would put a 404 under a button its reader is looking at. Below
+    the gate a hidden number is nobody's («Ж-15c»): the list has no such card,
+    and `test_stealth_one_person` holds the answer.
     """
-    boss = await make_worker("sub_admin", specialization="foreman")
+    boss = await make_worker(bundle, specialization="foreman")
     welder = await make_worker("worker", specialization="welder", **off_the_floor(state))
 
     res = await print_for(client, device_cookie, boss, welder.unique_code)

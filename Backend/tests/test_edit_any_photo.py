@@ -235,20 +235,21 @@ async def test_the_officer_changes_the_photograph_of(client, db, cast, auth_cook
     ).scalar_one_or_none() is None
 
 
-@pytest.mark.parametrize("who", ["director", "hidden", "other_hr"])
+@pytest.mark.parametrize("who,status", [("director", 403), ("hidden", 404), ("other_hr", 403)])
 @pytest.mark.parametrize("reader", ["without", "foreman"])
 async def test_without_the_right_the_ladder_answers_as_before(
-    client, cast, auth_cookie, who, reader
+    client, cast, auth_cookie, who, status, reader
 ):
+    """A hidden person has no card here at all («Ж-15c»): not a refusal, nobody."""
     cookie = auth_cookie(cast["people"][reader])
     target = cast["ids"][who]
 
-    assert (await upload(client, target, cookie)).status_code == 403
+    assert (await upload(client, target, cookie)).status_code == status
     path = PHOTO.format(id=target)
-    assert (await client.get(path + "/source", headers=cookie)).status_code == 403
+    assert (await client.get(path + "/source", headers=cookie)).status_code == status
     box = {"x": 0, "y": 0, "size": 300}
-    assert (await client.patch(path + "/crop", json=box, headers=cookie)).status_code == 403
-    assert (await client.delete(path, headers=cookie)).status_code == 403
+    assert (await client.patch(path + "/crop", json=box, headers=cookie)).status_code == status
+    assert (await client.delete(path, headers=cookie)).status_code == status
 
 
 async def test_the_right_alone_does_not_open_the_photo_routes(client, make_worker, auth_cookie):
@@ -261,19 +262,23 @@ async def test_the_right_alone_does_not_open_the_photo_routes(client, make_worke
 
 async def test_an_archived_card_stays_behind_the_ladder(client, db, cast, make_worker, auth_cookie):
     """The right is for the people a list shows, and no list shows a leaver: the
-    one above her answers as without the right, the one below her as before."""
-    above = await make_worker("programmer", is_hidden=True, archived_at=now_kyiv())
+    one above her answers as without the right, a hidden one as nobody
+    («Ж-15c»), the one below her as before."""
+    above = await make_worker("programmer", archived_at=now_kyiv())
+    unseen = await make_worker("worker", is_hidden=True, archived_at=now_kyiv())
     below = await make_worker("worker", archived_at=now_kyiv())
-    above_id, below_id = above.id, below.id
-    db.add(WorkerPhoto(worker_id=above_id, full=FACE, thumb=FACE, original=FACE, version=1))
+    closed, below_id = {above.id: 403, unseen.id: 404}, below.id
+    for worker_id in closed:
+        db.add(WorkerPhoto(worker_id=worker_id, full=FACE, thumb=FACE, original=FACE, version=1))
     await db.commit()
 
     for who in ("officer", "without"):
         cookie = auth_cookie(cast["people"][who])
-        path = PHOTO.format(id=above_id)
-        assert (await upload(client, above_id, cookie)).status_code == 403
-        assert (await client.get(path + "/source", headers=cookie)).status_code == 403
-        assert (await client.delete(path, headers=cookie)).status_code == 403
+        for worker_id, status in closed.items():
+            path = PHOTO.format(id=worker_id)
+            assert (await upload(client, worker_id, cookie)).status_code == status
+            assert (await client.get(path + "/source", headers=cookie)).status_code == status
+            assert (await client.delete(path, headers=cookie)).status_code == status
         assert (await upload(client, below_id, cookie)).status_code == 200
 
 
@@ -433,7 +438,10 @@ async def test_no_other_list_of_people_changes(client, db, cast, auth_cookie, pa
 
 async def test_no_write_on_a_closed_card_opens(client, cast, auth_cookie):
     officer = auth_cookie(cast["people"]["officer"])
-    for who in ("hidden", "director"):
+    # The role and the rights are not hers to give at all, so the route's own
+    # gate answers first there, before anybody is looked for.
+    gated = ("/role", "/permissions")
+    for who, status in (("hidden", 404), ("director", 403)):
         base = f"/api/v1/admin/worker/{cast['ids'][who]}"
         for method, url, body in (
             ("PUT", f"{base}/specialization", {"specialization": "welder"}),
@@ -442,7 +450,8 @@ async def test_no_write_on_a_closed_card_opens(client, cast, auth_cookie):
             ("PUT", f"{base}/permissions", {"permission": "view_own_logs", "enabled": False}),
         ):
             res = await client.request(method, url, json=body, headers=officer)
-            assert res.status_code == 403, (method, url, res.status_code, res.text)
+            expected = 403 if url.endswith(gated) else status
+            assert res.status_code == expected, (method, url, res.status_code, res.text)
 
 
 # ---------------------------------------------------------------------------
