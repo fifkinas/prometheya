@@ -67,6 +67,9 @@ class OfflineCard(
 
     /** Opened by the corner over a page that did load: closing the boxes gives the page back. */
     private var overPage = false
+
+    /** Which opening of the PIN box this is: an answer computed for an earlier one opens nothing. */
+    private var pinOpening = 0
     private var wifiState: WifiCard.State = WifiCard.State.Form
     private var networkWatch: ConnectivityManager.NetworkCallback? = null
     private val wifiTick = Runnable { tickWifi() }
@@ -247,6 +250,7 @@ class OfflineCard(
     fun openPin() {
         if (wifiBox.visibility == View.VISIBLE) return
         if (!visible) draw(overPage = true)
+        pinOpening++
         pinBox.visibility = View.VISIBLE
         pinMessage.text = ""
         pinField.setText("")
@@ -263,6 +267,7 @@ class OfflineCard(
     }
 
     private fun closePin() {
+        pinOpening++
         pinBox.visibility = View.GONE
         pinField.setText("")
         pinMessage.text = ""
@@ -272,6 +277,7 @@ class OfflineCard(
         val pin = pinField.text.toString()
         pinField.setText("")
         val store = Kiosk.store
+        val opening = pinOpening
         // PBKDF2 takes a moment on a tablet: off the main thread, the answer posted back.
         // One attempt at a time, the count read and written inside it, so two quick
         // presses are two tries, never one.
@@ -279,6 +285,8 @@ class OfflineCard(
             val (result, next) = PinDoor.attempt(pin, store.pinRecord(), store.pinState, System.currentTimeMillis())
             store.pinState = next
             Kiosk.main.post {
+                // «Скасувати» or a loaded page closed the box meanwhile: the try counts, the door stays shut.
+                if (opening != pinOpening) return@post
                 when (result) {
                     is PinAttempt.Open -> {
                         closePin()
