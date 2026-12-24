@@ -659,8 +659,9 @@ key) can never replace a release one, nor the reverse.
    minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. A PIN whose
    check ends after its box was closed opens nothing. An empty PIN is refused and is no try.
    **Neither box stays open by itself**: the PIN's closes a minute after the last touch, the Wi-Fi card
-   after two (typing on the touch keyboard counts as a touch there), and a dark screen closes both. What
-   was typed is thrown away and the page has the focus again. Over the card a scanner's Enter does
+   after two, and a dark screen closes both. Typing on the touch keyboard counts as a touch (for five
+   minutes after the last finger on the card itself), a scan does not. What was typed is thrown away and
+   the page has the focus again. Over the card a scanner's Enter does
    nothing, only a finger presses a button: before, its Enter walked to «Відкрити Wi-Fi…», and five scans
    on a box left open were five wrong tries (25.12.2026). A scan made while a box is open is lost. No
    PIN ever set on the site — the door does not open. A found PIN can take one tablet off the
@@ -742,7 +743,8 @@ off, seven taps in the top left corner open the PIN box over the page, and the W
 (adb over Wi-Fi, the restart cuts a cable); 12 with the scanner in the hub, the touch keyboard comes up for
 the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
 taps over a working page, six scans, a minute without a touch: the box is gone and the next scan reaches
-the page.
+the page (then the same with a scan into the Wi-Fi card, two minutes); and the PIN typed slowly on the
+touch keyboard, for longer than a minute: the box stays.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -773,8 +775,8 @@ inside a third window with the launcher in front brings up the shell alone, lock
 never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser keep its page and stops
 answering, the shell started again shows the page with no server and no card, seven taps in the corner
 open the PIN box; six scans with Enter and an empty PIN count no try, a wrong PIN counts one; «Скасувати», a
-minute alone, a dark screen, and two minutes alone on the Wi-Fi card behind the right PIN each give the page
-back, and a digit typed then reaches it (the plant's page comes from a service worker, which
+minute alone, two minutes alone on the Wi-Fi card behind the right PIN, and a dark screen over either each
+give the page back, and a digit typed then reaches it (the plant's page comes from a service worker, which
 `http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job

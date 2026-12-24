@@ -87,6 +87,17 @@ object PinDoor {
     /** The box closes by itself after so long without a touch: a scan typed into it is a scan lost. */
     const val IDLE_MS = 60_000L
 
+    /** What is typed holds a box open no longer than this after the last finger on it ([boxTimeMs]). */
+    const val TYPING_MS = 5 * 60_000L
+
+    /**
+     * How long a box stays open from now: its whole [idleMs] after a finger or a key of
+     * the touch keyboard. That keyboard is a window of its own, so its text is the only
+     * sign of the hand on it; but a keyboard app may hand a scanner's digits on as its own
+     * text, so text alone cannot hold the box for ever.
+     */
+    fun boxTimeMs(idleMs: Long, sinceFingerMs: Long): Long = minOf(idleMs, TYPING_MS - sinceFingerMs).coerceAtLeast(0)
+
     /** 5 min doubled ten times is three and a half days; no wait grows past it. */
     private const val MAX_LEVEL = 10
 

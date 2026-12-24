@@ -216,7 +216,7 @@ class KioskActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         Kiosk.noteActivity()
-        if (event.action == KeyEvent.ACTION_DOWN && !card.visible) focusPage()
+        if (event.action == KeyEvent.ACTION_DOWN) focusPage()
         // A scanner is a keyboard. Its Enter over the card would move on to a button, and the next
         // one press it: five scans were five wrong PINs. There only a finger presses anything.
         val scanner = event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
@@ -261,6 +261,8 @@ class KioskActivity : Activity() {
     private val retry = Runnable { retryNow() }
 
     private fun focusPage() {
+        // A window that comes back to the front must not take the keys from the box somebody types in.
+        if (card.visible) return
         val view = web ?: return
         if (!view.hasFocus()) view.requestFocus(View.FOCUS_DOWN)
     }

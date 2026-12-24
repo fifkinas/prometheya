@@ -548,33 +548,49 @@ s11_scans() {
     press pin_open || bad+="no button to open the Wi-Fi card for a wrong PIN; "
     wait_for 40 pin_tries_are "1 0" || bad+="a wrong PIN did not count: $(pin_tries); "
 }
+# type_pin: the right PIN and a finger on the button; true when the Wi-Fi card is up.
+type_pin() {
+    adb_sh input text "$SMOKE_PIN" > /dev/null
+    press pin_open || return 1
+    wait_for 40 on_screen wifi_title
+}
+# dark_closes <title> <seconds>: a dark screen closes the box, so soon that it was not its own time.
+dark_closes() {
+    local since=$SECONDS
+    adb_sh input keyevent KEYCODE_SLEEP > /dev/null
+    wait_for 20 asleep || bad+="the screen did not go dark over $1; "
+    sleep 2
+    adb_sh input keyevent KEYCODE_WAKEUP > /dev/null
+    wait_for 20 awake || bad+="the screen did not light again over $1; "
+    wait_for 15 not_on_screen "$1" || bad+="a dark screen did not close the box of $1; "
+    ((SECONDS - since < $2)) || bad+="the dark took $((SECONDS - since)) s, so $1 may have closed by its own time; "
+    wait_for 20 digit_reaches_page || bad+="after the dark over $1 a scanner's digit does not reach the page; "
+}
 # Nobody's: the PIN box closes a minute after the last touch, the Wi-Fi card behind the right
-# PIN after two, both when the screen goes dark, and the next scan reaches the page.
+# PIN after two, both when the screen goes dark, and the next scan reaches the page. A scan
+# late in each box's time must not give it that time again: the deadlines are shorter than that.
 s11_left_alone() {
     local opened
-    adb_sh input text "$SMOKE_PIN" > /dev/null
-    press pin_open || bad+="no button to open the Wi-Fi card for the right PIN; "
-    opened=$(date +%s)
-    wait_for 40 on_screen wifi_title || bad+="the right PIN did not open the Wi-Fi card: $(pin_tries); "
-    sleep $((opened + 100 - $(date +%s)))
+    opened=$SECONDS
+    type_pin || bad+="the right PIN did not open the Wi-Fi card: $(pin_tries); "
+    sleep $((opened + 100 - SECONDS))
     on_screen wifi_title || bad+="the Wi-Fi card closed before its two minutes; "
+    adb_sh input text 4820000123457 > /dev/null
     wait_for 60 page_is_back || bad+="the Wi-Fi card left alone did not give the page back; "
 
     wait_for 60 seven_taps || bad+="the PIN box did not open for its minute; "
-    opened=$(date +%s)
-    adb_sh input text 4820000123457 > /dev/null
-    sleep $((opened + 40 - $(date +%s)))
+    opened=$SECONDS
+    sleep 40
     on_screen pin_title || bad+="the PIN box closed before its minute; "
-    wait_for 60 page_is_back || bad+="the PIN box left alone did not give the page back; "
-    log "the PIN box left alone was closed, and a scan reached the page, $(($(date +%s) - opened)) s after the taps"
+    adb_sh input text 4820000123457 > /dev/null
+    wait_for $((opened + 90 - SECONDS)) page_is_back || bad+="the PIN box left alone did not give the page back; "
+    log "the PIN box left alone was closed, and a scan reached the page, $((SECONDS - opened)) s after the taps"
 
     wait_for 60 seven_taps || bad+="the PIN box did not open before the dark; "
-    adb_sh input keyevent KEYCODE_SLEEP > /dev/null
-    wait_for 20 asleep || bad+="the screen did not go dark; "
-    sleep 2
-    adb_sh input keyevent KEYCODE_WAKEUP > /dev/null
-    wait_for 20 awake || bad+="the screen did not light again; "
-    wait_for 20 page_is_back || bad+="a dark screen did not close the PIN box; "
+    dark_closes pin_title 45
+    wait_for 60 seven_taps || bad+="the PIN box did not open for the Wi-Fi card and the dark; "
+    type_pin || bad+="the right PIN did not open the Wi-Fi card before the dark: $(pin_tries); "
+    dark_closes wifi_title 60
 }
 s11() {
     local bad="" since
