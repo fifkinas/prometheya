@@ -50,7 +50,9 @@ HR_BUNDLES = (
     "UNION SELECT s.default_role_code FROM specializations s "
     "WHERE s.code = :post AND s.default_role_code IS NOT NULL "
     "AND NOT EXISTS (SELECT 1 FROM specializations o "
-    "WHERE o.default_role_code = s.default_role_code AND o.code <> s.code)"
+    "WHERE o.default_role_code = s.default_role_code AND o.code <> s.code) "
+    "AND EXISTS (SELECT 1 FROM roles own "
+    "WHERE own.code = s.default_role_code AND NOT own.is_builtin)"
 )
 GIVE_TO_BUNDLES = (
     "WITH added AS ("

@@ -54,6 +54,7 @@ from database.models import (
 from main import app
 from services import photo_service
 from services.admin_authority import grantable_rights, is_plain_bundle, is_plain_person
+from services.view_as_service import TARGET_HOLDS_MORE
 from tests.test_route_gates import _routes
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -609,10 +610,20 @@ async def test_the_key_wears_hrs_screen_and_nobody_without_it(
     without_key = await device_cookie(
         await make_worker("programmer", revoked_permissions=[Permission.ASSIGN_OFFICE_POSTS.value])
     )
+    # The key in hand and the ladder above him: through a foreman he ticked the
+    # right for, a shift lead would read the director's source photograph.
+    lead = await device_cookie(
+        await make_worker("shift_lead", granted_permissions=[Permission.VIEW_AS_OTHER.value])
+    )
+    ticked = await make_worker("sub_admin", granted_permissions=[RIGHT.value])
+    ticked_id = ticked.id
 
     refused = await client.post(f"/api/v1/admin/view-as/{hr_id}", headers=without_key)
     assert refused.status_code == 403, refused.text
     assert "Змінювати фото будь-кого" in refused.json()["detail"]
+    through = await client.post(f"/api/v1/admin/view-as/{ticked_id}", headers=lead)
+    assert through.status_code == 403, through.text
+    assert through.json()["detail"] == TARGET_HOLDS_MORE.format(names="Змінювати фото будь-кого")
     entered = await client.post(f"/api/v1/admin/view-as/{hr_id}", headers=with_key)
     assert entered.status_code == 200, entered.text
 
@@ -678,15 +689,20 @@ async def test_the_seed_reaches_hr_and_her_post_and_nobody_else(db):
     assert rank < SUPERVISOR_RANK
 
 
-async def test_a_bundle_hr_shares_with_another_post_is_left_alone(db):
-    """The office can point the HR post at a shared bundle; the seed must not
-    hand the right to everybody else who wears it."""
+@pytest.mark.parametrize("shared", ["worker", "a post's own bundle"])
+async def test_a_bundle_hr_shares_is_left_alone(db, shared):
+    """The office can point the HR post at a builtin bundle people wear with no
+    post, or at another post's; the seed must not hand them all the right."""
     await downgrade(db)
-    await db.execute(
-        text(
-            "UPDATE specializations SET default_role_code = 'worker' "
-            "WHERE code IN ('hr_manager', 'handyman')"
+    bundle = "worker"
+    if shared != "worker":
+        bundle = await one(
+            db, "SELECT default_role_code FROM specializations WHERE code = 'handyman'"
         )
+        assert bundle.startswith("post_")
+    await db.execute(
+        text("UPDATE specializations SET default_role_code = :b WHERE code = 'hr_manager'"),
+        {"b": bundle},
     )
 
     await upgrade(db)

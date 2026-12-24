@@ -23,6 +23,7 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions 
 from core.ratelimit import client_ip
 from core.role_registry import (
     BUILTIN_ROLES,
+    FULL_AUTHORITY_RANK,
     OFFICE_KEY_PERMISSIONS,
     SUPERVISOR_RANK,
     external_only_dropped,
@@ -970,14 +971,18 @@ def wearable_rights(user: "Worker") -> set[Permission]:
     what their key gives.
 
     A right of `OFFICE_KEY_PERMISSIONS` («Ж-16b») sits on HR's bundle and on
-    nobody's above her, because the ladder gives everybody above her the same
-    act. Read as a right the director lacks, it would shut HR's screen to the
-    director and to the programmer; the holder of `assign_office_posts` hands
-    that right out, so on HR's screen it is nothing they are refused. The mode
-    reads only: it changes no photograph.
+    nobody's above her. Read as a right the director lacks, it would shut HR's
+    screen to the director and to the programmer. At FULL_AUTHORITY_RANK the
+    ladder gives them the same act on every card, so nothing on that screen is
+    refused to them. Below it the ladder does refuse: a shift lead holds the
+    key too, and would read the director's source photograph through a foreman
+    he had ticked the right for.
     """
     held = set(permissions_for(user))
-    if Permission.ASSIGN_OFFICE_POSTS in held:
+    if (
+        Permission.ASSIGN_OFFICE_POSTS in held
+        and role_rank(user.system_role) >= FULL_AUTHORITY_RANK
+    ):
         held |= set(OFFICE_KEY_PERMISSIONS)
     return held
 

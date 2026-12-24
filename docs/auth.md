@@ -2709,9 +2709,9 @@ rank or above, and the stealth gate, which keeps hidden people off her list.
 **The right** is `edit_any_photo` («Змінювати фото будь-кого»), group «Люди»,
 useless without `register_workers` (`PERMISSION_REQUIRES`). `b9d5f3a1c7e2` seeds
 it on the builtin «HR-Менеджер» and on the bundle of the post `hr_manager`, unless
-another post wears that bundle too; nobody else holds it, because whoever outranks
-a person changes that photograph by the ladder already. The downgrade takes it off
-every bundle and out of both personal arrays.
+that bundle is a builtin one or another post wears it too; nobody else holds it,
+because whoever outranks a person changes that photograph by the ladder already.
+The downgrade takes it off every bundle and out of both personal arrays.
 
 **What it opens: two places, and `tests/test_edit_any_photo.py` counts them.**
 
@@ -2753,8 +2753,9 @@ a richer one («Права як у»), whether or not the giver holds it himself
 A person or a bundle carrying it is not plain in the sense of «Ж-13». «Режим
 перегляду» lets its wearer see a screen only when they hold every right on it, and
 nobody above HR holds this one: `core.security.wearable_rights` counts it as held
-by whoever has the key that gives it, so the director and the programmer still
-look at the site through HR's eyes.
+by a rank-6 holder of the key, whom the ladder lets change every photograph, so the
+director and the programmer still look at the site through HR's eyes. A shift lead
+holds the key and stays refused: the ladder keeps the director's card from him.
 
 **The door is not part of it (D7).** When a photograph starts going to the door
 terminals («ХК-4»), one changed under this right must not reach the door without
