@@ -10,6 +10,7 @@ archive, the failed trainees).
 A new table that names a person gets its row here, and its route a line there.
 """
 
+import gzip
 import hashlib
 import io
 from dataclasses import dataclass, field
@@ -19,11 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core import home_session
 from core.permissions import Permission
+from core.printer_registry import UNIT_QR_KIND, refresh_printers
 from core.role_registry import EXTERNAL_ONLY_PERMISSIONS, refresh_roles
 from core.security import create_kiosk_token
 from core.serials import mint_serial
@@ -64,6 +66,7 @@ from database.models import (
     Payout,
     PayRate,
     PayRateAmount,
+    PayrollSettings,
     PostDeletionRequest,
     PremiumPaidDay,
     PremiumPayout,
@@ -111,11 +114,13 @@ from database.models import (
 )
 from services import request_files, worker_devices
 from services.role_service import TOP_TIER_ONLY_PERMISSIONS
+from tests.test_model_pending_route import a_scene, make_glb
 
 # Numbers no other value of an answer can contain.
 MARKER_ID = 918273645
 LEAVER_ID = 918273646
 FAILED_ID = 918273647
+BARE_ID = 918273648
 SCRIBE_ID = 918273651
 FORMER_ID = 918273660
 NOBODY_ID = 918273699
@@ -134,6 +139,7 @@ VOICE = "walk-voice"
 DRAFT_TOKEN = "walk-draft-token"
 BLOB = b"walk"
 SHA = hashlib.sha256(BLOB).hexdigest()
+MODEL = gzip.compress(make_glb(a_scene("Cell")))
 
 
 def picture(kind: str = "JPEG") -> bytes:
@@ -197,7 +203,14 @@ class Seed:
         await self.doors()
         await self.sign_in()
         await self.db.commit()
+        await refresh_printers(self.db)
         return self.out
+
+    async def unhide(self, *names: str) -> None:
+        """The same people, no longer hidden: the control of a door only a table opens."""
+        ids = [self.out.ids[name] for name in names]
+        await self.db.execute(update(Worker).where(Worker.id.in_(ids)).values(is_hidden=False))
+        await self.db.commit()
 
     async def add(self, name: str, row: Any) -> Any:
         """The row, and its id under the name the path tables know it by."""
@@ -252,6 +265,15 @@ class Seed:
                 specialization="trainee",
                 internship_started_on=self.today - timedelta(days=9),
                 internship_ended_on=self.today,
+            ),
+            # A card short of everything, five days worked on the trainee's papers.
+            "bare": await make(
+                "worker",
+                id=BARE_ID,
+                full_name=f"{SURNAME} Лука Левкович",
+                is_hidden=True,
+                employment_kind="trainee",
+                **welder,
             ),
             "scribe": await make("super_admin", id=SCRIBE_ID, full_name=SCRIBE, is_hidden=True),
             "former": await make(
@@ -328,17 +350,17 @@ class Seed:
                 uploaded_by_name=SCRIBE,
                 started_at=self.now,
                 finished_at=self.now,
-                content=BLOB,
-                byte_size=4,
-                sha256=SHA,
+                content=MODEL,
+                byte_size=len(MODEL),
+                sha256=hashlib.sha256(MODEL).hexdigest(),
             ),
             CatalogMedia(
                 battery_id=self.card.id,
                 kind="model3d",
-                content=BLOB,
+                content=MODEL,
                 content_type="model/gltf-binary",
-                byte_size=4,
-                sha256=SHA,
+                byte_size=len(MODEL),
+                sha256=hashlib.sha256(MODEL).hexdigest(),
                 uploaded_by_name=SCRIBE,
             ),
             PartRule(
@@ -442,9 +464,10 @@ class Seed:
         rows = self.out.rows
         table = await self.table("workplace_id", "walk_1", "marker")
         seen_table = await self.table("seen_workplace_id", "walk_2", "seen")
+        await self.table("own_workplace_id", "walk_3", "below")
         rows["code"], rows["seen_code"] = table.code, seen_table.code
 
-        run = await self.add(
+        await self.add(
             "run_id",
             LabelRun(
                 workplace_id=table.id,
@@ -471,7 +494,22 @@ class Seed:
                 created_at=self.now,
             )
         )
-        assert run.id
+        await self.add(
+            "own_run_id",
+            LabelRun(
+                workplace_id=rows["own_workplace_id"],
+                actor_worker_id=self.person("scribe"),
+                printer_code="spec",
+                label_kind="unit_qr",
+                requested=1,
+                printed=1,
+                source="phone",
+                created_at=self.now,
+                state="done",
+                finished_at=self.now,
+                battery_id=self.card.id,
+            ),
+        )
         made = await self.unit("marker", current_stage="welded")
         rows["serial"] = made.serial
         event = await self.scan(made, "welded", "marker")
@@ -639,9 +677,18 @@ class Seed:
                         task_type=TaskType.WELDING.value,
                         amount=5,
                     )
-                    for who in ("marker", "seen")
+                    for who in (("marker", "seen") if day is shift else ("marker",))
                 ]
             )
+        for back in range(2, 7):
+            day = Shift(
+                foreman_id=self.person("above"),
+                date=self.today - timedelta(days=back),
+                status="closed",
+                submitted_at=self.now,
+            )
+            await self.all(day)
+            await self.all(self.mark(day, "bare"))
         await self.all(
             WorkLog(
                 shift_id=shift.id,
@@ -692,6 +739,20 @@ class Seed:
             )
         )
         since = self.today - timedelta(days=30)
+        await self.db.execute(
+            update(PayrollSettings).values(premium_from=since, payouts_from=since)
+        )
+        await self.all(
+            SalaryReportRun(
+                kind="workbook",
+                period_start=self.today,
+                period_end=self.today,
+                generated_by_id=scribe["id"],
+                generated_by_name=SCRIBE,
+                total_hours=Decimal(8),
+                total_salary=Decimal(800),
+            )
+        )
         for who in ("marker", "seen"):
             payout = Payout(
                 worker_id=self.person(who),
@@ -847,7 +908,24 @@ class Seed:
                 full_name=f"{SURNAME} Степан Левкович",
                 removed_by_id=scribe["id"],
                 removed_by_name=SCRIBE,
-                plan={},
+                plan={"card": {"is_hidden": True}},
+            ),
+            WorkerRemoval(
+                kind="merged",
+                removed_worker_id=918273641,
+                full_name="Двійник Без Прапорця",
+                kept_worker_id=self.person("marker"),
+                removed_by_id=scribe["id"],
+                removed_by_name=SCRIBE,
+                plan={"card": {}},
+            ),
+            WorkerRemoval(
+                kind="empty",
+                removed_worker_id=918273642,
+                full_name="Порожня Картка Видима",
+                removed_by_id=scribe["id"],
+                removed_by_name=SCRIBE,
+                plan={"card": {}},
             ),
             PostDeletionRequest(
                 spec_code="welder",
@@ -987,9 +1065,11 @@ class Seed:
                 changes=[],
             ),
             ProductionOrderDraft(
-                owner_id=self.person("below"), token=DRAFT_TOKEN, payload={"customer": "Замовник"}
+                owner_id=self.person("below"),
+                token=DRAFT_TOKEN,
+                payload={"customer": "Замовник", "lines": []},
             ),
-            ProductionOrderDraft(owner_id=scribe["id"], token="walk-scribe", payload={}),
+            ProductionOrderDraft(owner_id=scribe["id"], token="walk-scribe", payload={"lines": []}),
         )
         for name, kind, on_truck in (("file_id", "invoice", None), ("ttn_id", "waybill", truck.id)):
             await self.add(
@@ -1117,9 +1197,9 @@ class Seed:
                 agent_id=agent.id,
             ),
             LabelLayout(
-                label_kind="people",
-                roll_w_mm=50,
-                roll_h_mm=30,
+                label_kind=UNIT_QR_KIND,
+                roll_w_mm=58,
+                roll_h_mm=40,
                 version=77,
                 items=[],
                 is_active=False,
