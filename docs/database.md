@@ -3474,6 +3474,17 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Down** drops the table and the new columns and restores «ПМ-2e»'s CHECKs: a card model outside those three becomes Sonnet 5.5 and «Моделі для всіх» keeps only the three, each counted in the log.
 - **Proof.** `scripts/check_migration_repairs.py` [94/95].
 
+## The journal of announcements and a slot for one day (`announcement_plays`, `announcement_slots.play_on`, `d4f8a1c6e372`)
+
+«ОГ-1», «ОГ-2», 24.12.2026 (plan P-244a). One migration after `a7c4e2f9d318`. The rules: `docs/audio-runbook.md` «Did it play».
+
+- **`announcement_plays`**: one row per announcement sent to the speakers, written after it ended, also when it failed. `slot_id` (`fk_announcement_plays_slot`, ON DELETE SET NULL) is NULL for free text and for a slot deleted since, so the history outlives its slot; `slot_time` and `text` (200 characters) are copies of the moment. `ck_announcement_plays_source`: `schedule` or `manual`. `ck_announcement_plays_error_iff_failed`: a cause on every failed play and on no other. The length is not stored, it is `finished_at - started_at`. A table and not columns on the slot, because «missed» is a question about a day. ≈ 6 600 rows a year, kept for good («Ш»).
+- **Indexes**: `ix_announcement_plays_started_at` (DESC) and `ix_announcement_plays_slot_started` (`slot_id`, `started_at` DESC), the panel's question per slot. The list of slots reads the latest play, the device before it and today's scheduled play of every slot in one query (`announce_service.plays_of`).
+- **`announcement_slots.play_on`** DATE, NULL is every day. That the moment is still ahead is the route's rule: a CHECK does not know the clock.
+- **No repair.** The table is new and empty, the column is new and NULL.
+- **Down** switches off every slot for one day that is still on, because the image below knows no dates and would play it every day; it counts them and the plays it forgets.
+- **Proof.** `scripts/check_migration_repairs.py` [97/98]: both CHECKs and the key bite at head and after the way back up, a deleted slot leaves its play, down switches off the dated slot and leaves the daily one on.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

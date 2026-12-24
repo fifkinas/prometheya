@@ -596,6 +596,8 @@ export const audioKeys = {
      */
     radioStatus: () => ['audio', 'radio-status'] as const,
     slots: () => ['audio', 'slots'] as const,
+    /** «Журнал відтворень»: every announcement that was sent to the speakers. */
+    plays: () => ['audio', 'plays'] as const,
     /** The ElevenLabs voice list, which costs an outbound call to read. */
     voices: () => ['audio', 'voices'] as const,
     settings: () => ['audio', 'settings'] as const,

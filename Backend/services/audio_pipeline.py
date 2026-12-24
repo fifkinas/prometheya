@@ -500,6 +500,53 @@ def normalize_loudness(mp3: bytes, tempo: int = DEFAULT_TEMPO) -> bytes:
             return mp3
 
 
+# Layer III bitrates in kbit/s by the header's index: MPEG-1, then MPEG-2 and 2.5.
+_MP3_BITRATES = (
+    (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+)
+# Sample rates by the header's version bits: 3 is MPEG-1, 2 is MPEG-2, 0 is MPEG-2.5.
+_MP3_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+
+
+def mp3_seconds(mp3: bytes) -> int | None:
+    """How long a stored recording is, in whole seconds, read off its first frame.
+
+    For «Свій запис · N с» on «Звук» («ОГ-1», 24.12.2026). No subprocess: the
+    schedule is listed with every slot's bytes already in hand, and an ffprobe
+    per row would be eighteen processes a listing. The frame count the encoder
+    wrote (`Xing` / `Info`) is exact; without it the length is the bytes over
+    the bitrate, exact for the constant 128 kbit/s `normalize_loudness` makes.
+    None for anything that is not an mp3 of layer III, which is what is stored
+    when ffmpeg was missing and the upload was kept as it came.
+    """
+    start = 0
+    if mp3[:3] == b"ID3" and len(mp3) > 10:
+        size = 0
+        for byte in mp3[6:10]:
+            size = (size << 7) | (byte & 0x7F)
+        start = 10 + size
+    head = mp3[start : start + 4]
+    if len(head) < 4 or head[0] != 0xFF or head[1] & 0xE0 != 0xE0 or (head[1] >> 1) & 3 != 1:
+        return None
+    version = (head[1] >> 3) & 3
+    rate_index = (head[2] >> 2) & 3
+    bitrate_index = head[2] >> 4
+    if version not in _MP3_RATES or rate_index == 3 or bitrate_index in (0, 15):
+        return None
+    first = version == 3
+    rate = _MP3_RATES[version][rate_index]
+    mono = head[3] >> 6 == 3
+    tag = start + 4 + ((17 if mono else 32) if first else (9 if mono else 17))
+    if mp3[tag : tag + 4] in (b"Xing", b"Info") and mp3[tag + 7 : tag + 8] and mp3[tag + 7] & 1:
+        frames = int.from_bytes(mp3[tag + 8 : tag + 12], "big")
+        seconds = frames * (1152 if first else 576) / rate
+    else:
+        bitrate = _MP3_BITRATES[0 if first else 1][bitrate_index] * 1000
+        seconds = (len(mp3) - start) * 8 / bitrate
+    return max(1, round(seconds))
+
+
 def has_audio_stream(raw: bytes) -> bool:
     """Whether these bytes are something the workshop can actually be played.
 

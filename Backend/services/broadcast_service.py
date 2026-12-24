@@ -2,6 +2,7 @@ import html
 import math
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
 
 from gtts import gTTS
@@ -13,15 +14,109 @@ from services import telegram_service
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 
+# How long any one command of a play may take, in seconds («ОГ-1», 24.12.2026).
+# `pactl` answers at once and ffmpeg decodes an announcement in about a second;
+# a command still running after this is hung, and a hung one used to hold
+# `announce_service._speaking` until a restart, silencing every later slot.
+COMMAND_LIMIT_S = 30
 
-def _run_audio(*cmd: str) -> int:
+# What `paplay` gets on top of the recording's own length.
+PLAYER_SLACK_S = 20
+
+# The limit's base when the decoded file does not say how long it is: longer
+# than any recording that fits the upload's ten megabytes at 128 kbit/s.
+UNKNOWN_LENGTH_S = 660
+
+# What PulseAudio and PipeWire name when there is nothing to play to: the
+# stand-in sink that swallows the sound, and the alias left unresolved.
+NO_DEVICE = frozenset({"", "auto_null", "@DEFAULT_SINK@"})
+
+
+class PlaybackHungError(RuntimeError):
+    """A command of a play did not end in its time and was killed."""
+
+    def __init__(self, limit: float) -> None:
+        super().__init__(f"Відтворення зависло - програвач зупинено через {round(limit)} с.")
+
+
+class PlaybackError(Exception):
+    """An announcement that did not play: the Ukrainian cause, and the device it was sent to.
+
+    `sink` is None when the play never got as far as learning it.
+    """
+
+    def __init__(self, message: str, sink: str | None = None) -> None:
+        super().__init__(message)
+        self.sink = sink
+
+
+def _run_audio(*cmd: str, limit: float = COMMAND_LIMIT_S) -> int:
     """subprocess without a shell, replacing os.system (ruff S605): the paths
     here are code-owned, but the announcement text is user input one refactor
-    away from a command line — better the whole class is impossible."""
+    away from a command line — better the whole class is impossible.
+
+    Past `limit` seconds the process is killed (`subprocess.run` does that
+    itself) and `PlaybackHungError` says so."""
     try:
-        return subprocess.run(cmd, check=False, capture_output=True).returncode  # noqa: S603 — fixed argv, no user input
+        return subprocess.run(cmd, check=False, capture_output=True, timeout=limit).returncode  # noqa: S603 - fixed argv, no user input
     except FileNotFoundError:
         return 127
+    except subprocess.TimeoutExpired as exc:
+        raise PlaybackHungError(limit) from exc
+
+
+def _ask_pactl(*args: str) -> str | None:
+    """What `pactl` printed, or None when it could not answer."""
+    try:
+        res = subprocess.run(  # noqa: S603 - fixed argv, no user input
+            ("pactl", *args),
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=COMMAND_LIMIT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PlaybackHungError(COMMAND_LIMIT_S) from exc
+    except OSError:
+        return None
+    return (res.stdout or "") if res.returncode == 0 else None
+
+
+def default_sink() -> str | None:
+    """The device a play is about to go to, in its own words («Sync Speaker»), or None.
+
+    PipeWire falls back to a stand-in sink when the last real one goes, and
+    `paplay` then exits 0 into nothing: that silent success is what this asks
+    about before anything is played («ОГ-1»). The name is what `pactl` gives the
+    device, the Description is what a person recognises; a device with no
+    Description is named by its name.
+
+    On the plant the host also has its own analog output, so a dropped Bluetooth
+    speaker usually makes THAT the default rather than the stand-in: the play is
+    then ok and the panel says the device is another one than before.
+    """
+    name = (_ask_pactl("get-default-sink") or "").strip()
+    if name in NO_DEVICE:
+        return None
+    current: str | None = None
+    for line in (_ask_pactl("list", "sinks") or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Name:"):
+            current = stripped.removeprefix("Name:").strip()
+        elif current == name and stripped.startswith("Description:"):
+            return stripped.removeprefix("Description:").strip() or name
+    return name
+
+
+def _wav_seconds(path: Path) -> float:
+    """How long the decoded file is, or `UNKNOWN_LENGTH_S` when it does not say."""
+    try:
+        with wave.open(str(path), "rb") as decoded:
+            return decoded.getnframes() / decoded.getframerate()
+    except (OSError, EOFError, wave.Error, ZeroDivisionError):
+        return UNKNOWN_LENGTH_S
 
 
 def _sink_input_volumes() -> dict[str, str]:
@@ -41,23 +136,9 @@ def _sink_input_volumes() -> dict[str, str]:
     Anything unreadable answers an empty dict: an announcement over an unducked
     radio is worse than one over a quiet radio, and far better than none.
     """
-    try:
-        res = subprocess.run(
-            ("pactl", "list", "sink-inputs"),
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except OSError:
-        return {}
-    if res.returncode != 0:
-        return {}
-
     volumes: dict[str, str] = {}
     current: str | None = None
-    for line in (res.stdout or "").splitlines():
+    for line in (_ask_pactl("list", "sink-inputs") or "").splitlines():
         stripped = line.strip()
         if stripped.startswith("Sink Input #"):
             candidate = stripped.removeprefix("Sink Input #").strip()
@@ -159,7 +240,12 @@ def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
         if res != 0:
             raise RuntimeError("Не вдалося декодувати звуковий файл для відтворення.")
 
-        res = _run_audio("paplay", "--volume=65536", str(wav_path))
+        res = _run_audio(
+            "paplay",
+            "--volume=65536",
+            str(wav_path),
+            limit=_wav_seconds(wav_path) + PLAYER_SLACK_S,
+        )
         if res == 127:
             raise RuntimeError(
                 "Утиліту paplay не встановлено в образі бекенда - потрібен деплой з оновленим образом."
@@ -180,6 +266,14 @@ CHECK_PLAYER = "player"
 CHECK_SPEECH = "speech"
 
 
+def _answers(*cmd: str) -> int:
+    """The self-check's question to one command; a hung one is a failed one."""
+    try:
+        return _run_audio(*cmd)
+    except PlaybackHungError:
+        return 124
+
+
 def audio_selfcheck() -> list[dict]:
     """The four things an announcement needs, each answered separately.
 
@@ -195,7 +289,7 @@ def audio_selfcheck() -> list[dict]:
     """
     results: list[dict] = []
 
-    if _run_audio("pactl", "info") == 0:
+    if _answers("pactl", "info") == 0:
         results.append(
             {"name": CHECK_SINK, "ok": True, "detail": "Аудіосистема сервера відповідає."}
         )
@@ -217,7 +311,7 @@ def audio_selfcheck() -> list[dict]:
         (CHECK_DECODER, "ffmpeg", "-version", "Декодер ffmpeg"),
         (CHECK_PLAYER, "paplay", "--version", "Програвач paplay"),
     ):
-        if _run_audio(binary, flag) == 127:
+        if _answers(binary, flag) == 127:
             results.append(
                 {
                     "name": name,
@@ -273,8 +367,12 @@ def play_announcement_audio(
     duck_percent: int = 10,
     announce_gain: int = DEFAULT_ANNOUNCE_GAIN,
     gong: bytes | None = None,
-) -> None:
+) -> str | None:
     """Turn the radio down, say the thing at full volume, put the radio back.
+
+    Answers the device it was sent to (`default_sink`), and raises
+    `PlaybackError` with the cause and that device when it did not play.
+    What it cannot know is whether that device is switched on and loud.
 
     It used to duck `@DEFAULT_SINK@` to 20 % — the whole output. The
     announcement leaves through that same output, so it was turned down to
@@ -314,6 +412,7 @@ def play_announcement_audio(
     decides what sound.
     """
     snapshot: dict[str, str] = {}
+    sink: str | None = None
     try:
         # Pre-flight: without the host PulseAudio socket nothing below can reach
         # the speakers — fail with the actionable message, not a playback error.
@@ -322,6 +421,12 @@ def play_announcement_audio(
                 "Аудіосистема сервера недоступна з контейнера: PulseAudio-сокет "
                 "не змонтовано або недоступний. Кроки налаштування - docs/audio-runbook.md."
             )
+
+        # «ОГ-1»: a player sent to nowhere exits 0, so the device is asked for
+        # first, and with none nothing is played.
+        sink = default_sink()
+        if sink is None:
+            raise RuntimeError("Немає пристрою звуку - колонка не підключена.")
 
         # 1. Turn down whatever is already playing. Return codes are
         # deliberately ignored: a stream that refuses to duck must not cancel
@@ -366,15 +471,21 @@ def play_announcement_audio(
         finally:
             speech_path.unlink(missing_ok=True)
 
+        return sink
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
-        raise Exception(str(e))  # 🔥 Re-raise the error!
+        raise PlaybackError(str(e), sink) from e
     finally:
         # Exactly the streams that were playing before, at exactly the volume
         # they were at — even when the announcement died half way, because a
         # radio left turned down is a silent shop floor until somebody notices.
+        # A `pactl` that hangs here must not cost the next stream its volume, nor
+        # turn an announcement the shop heard into a failed one.
         for stream, volume in snapshot.items():
-            _run_audio("pactl", "set-sink-input-volume", stream, volume)
+            try:
+                _run_audio("pactl", "set-sink-input-volume", stream, volume)
+            except PlaybackHungError as e:
+                logger.error(f"[AUDIO] Гучність потоку {stream} не повернуто: {e}")
 
 
 def gtts_mp3(text: str) -> bytes:

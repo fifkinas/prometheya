@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { MessageSquare, Send, Volume2 } from 'lucide-react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
+import { audioKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
 
 /**
@@ -20,6 +21,7 @@ import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui'
 export default function BroadcastPanel() {
     const toast = useToast();
     const confirm = useConfirm();
+    const queryClient = useQueryClient();
     const [broadcastText, setBroadcastText] = useState('');
 
     const broadcastMutation = useMutation({
@@ -32,6 +34,8 @@ export default function BroadcastPanel() {
         },
         onError: (error: Error) =>
             toast.error(error.message || 'Збій мережі - повідомлення не надіслано', 6000),
+        // Said or failed, it left a row in «Журнал відтворень» below («ОГ-1»).
+        onSettled: () => queryClient.invalidateQueries({ queryKey: audioKeys.plays() }),
     });
     const isBroadcasting = broadcastMutation.isPending;
 

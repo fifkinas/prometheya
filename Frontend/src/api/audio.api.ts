@@ -49,6 +49,38 @@ export const RadioStatusSchema = z.object({
 });
 export type RadioStatus = z.infer<typeof RadioStatusSchema>;
 
+/** What every play carries, on a slot's line and in the journal alike («ОГ-1»). */
+const PlayFactsSchema = z.object({
+    /** When it began, in Kyiv time with its offset: the day and the clock are read off the text. */
+    at: z.string(),
+    ok: z.boolean(),
+    /** Why it failed, in Ukrainian; null on every play that did not. */
+    error: z.string().nullable(),
+    /** What the device calls itself, «Sync Speaker»; null when there was none. */
+    sink: z.string().nullable(),
+    seconds: z.number(),
+    source: z.enum(['schedule', 'manual']),
+});
+
+const LastPlaySchema = PlayFactsSchema.extend({
+    /** The device of the ok play before this one, to say that it changed. */
+    previous_sink: z.string().nullable(),
+});
+
+/** One row of «Журнал відтворень». */
+export const AnnouncementPlaySchema = PlayFactsSchema.extend({
+    id: z.number(),
+    slot_time: z.string(),
+    text: z.string(),
+});
+export type AnnouncementPlay = z.infer<typeof AnnouncementPlaySchema>;
+
+const PlaysPageSchema = z.object({
+    rows: z.array(AnnouncementPlaySchema),
+    has_more: z.boolean(),
+});
+export type PlaysPage = z.infer<typeof PlaysPageSchema>;
+
 export const AnnouncementSlotSchema = z.object({
     id: z.number(),
     /** «10:20» — the server formats it, so the panel never parses a time. */
@@ -84,6 +116,13 @@ export const AnnouncementSlotSchema = z.object({
      * the browser's media cache cannot answer with the replaced recording.
      */
     audio_version: z.number(),
+    /** How long the recording is; null when there is none, or it is not an mp3. */
+    audio_seconds: z.number().nullable(),
+    /** The one day it plays on (`yyyy-mm-dd`), or null for every day («ОГ-2»). */
+    play_on: z.string().nullable(),
+    last_play: LastPlaySchema.nullable(),
+    /** Its minute of today went by and the schedule never played it. */
+    missed_today: z.boolean(),
 });
 export type AnnouncementSlot = z.infer<typeof AnnouncementSlotSchema>;
 
@@ -142,6 +181,12 @@ export interface SlotPayload {
      * and a row saved without that would be stale on arrival.
      */
     tempo: number | null;
+    /**
+     * The one day it plays on, or null for every day. Sent back by every
+     * editor for the same reason as `gain`: the enable toggle would otherwise
+     * turn a greeting for one day into one that sounds every day.
+     */
+    play_on: string | null;
     /**
      * Whether to record the words as part of saving them.
      *
@@ -266,6 +311,13 @@ export const audioApi = {
         return validateList(AnnouncementSlotSchema, res.data ?? [], 'audio/slots');
     },
 
+    /** «Журнал відтворень», newest first, from under the row `before`. */
+    getPlays: async (before: number | null): Promise<PlaysPage> => {
+        const from = before === null ? '' : `?before=${before}`;
+        const res = await api.get<{ status: string; data: unknown }>(`/api/v1/audio/plays${from}`);
+        return validate(PlaysPageSchema, res.data, 'audio/plays');
+    },
+
     addSlot: async (payload: SlotPayload): Promise<SlotSaved> => {
         const res = await api.post<{ data: unknown; warning: string | null }>(
             '/api/v1/audio/slots',
@@ -309,8 +361,8 @@ export const audioApi = {
      * the row `audio_source: 'upload'` and stops calling it stale, because
      * nothing about the words can date a recording they did not produce.
      */
-    uploadSlotAudio: (slotId: number, file: File) =>
-        api.upload<{ status: string; message: string }>(
+    uploadSlotAudio: async (slotId: number, file: File): Promise<AnnouncementSlot> => {
+        const res = await api.upload<{ status: string; data: unknown }>(
             `/api/v1/audio/slots/${slotId}/audio`,
             file,
             {
@@ -318,7 +370,9 @@ export const audioApi = {
                 tooLarge: 'Файл завеликий - оберіть запис до 10 МБ',
                 timeoutMs: 60_000,
             },
-        ),
+        );
+        return validate(AnnouncementSlotSchema, res.data, 'audio/slots (upload)');
+    },
 
     /**
      * Hear a sentence in the house voice, at a speed, before it becomes a slot.
