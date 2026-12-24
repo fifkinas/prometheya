@@ -35,7 +35,7 @@ Every phone login spends a live QR session (`require_qr_session`), and until «�
 
 - **No new endpoint, no new Redis shape.** The station holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`) and asks for its table's code on that socket, on every open, every `refresh_ms`, and at once after `qr_claimed` or `auth_success`. The station's side is `docs/stations.md`.
 - **The limits are a screen's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate stand in front of `get_table_qr`. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
-- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
+- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` and, since «Ж-15c», `worker_id: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
 - **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on screen` for a socket with no station topic — read from the socket's own topics (`ConnectionManager.screen_kind`). It was once to be the proof «СК-9b» waited for; plan P-102 replaced that with the browser spec `Frontend/e2e/table-login.spec.ts` («СК-44») and the first real login read from `worker_sessions.proved_station_code` / `proved_at`, which survive a redeploy where a container log does not.
 
 ## One door: `/auth/identify`
@@ -2864,6 +2864,14 @@ a null id already meant «the table is free». So a sitting is named by itself (
 - **The old fields** `expected_occupant_id` and `expected_worker_id` (the person's id) are
   accepted for pages not yet reloaded. They go not before 08.01.2027, as a row of their
   own.
+- **Whoever reads the answer is the one it is masked for** (24.12.2026). The panel's table
+  list takes its reader; the «occupied» answer is read by the actor at the panel
+  (`seated_by`), else by the person sitting down; a scan at a table has no reader, so it
+  says «Зараховано: приховано.» with a masked event and `credited`, and the table's
+  `last_scan` follows it; the same defect sent from the person's own cabinet names him to
+  himself. The `auth_success` frame leaves `worker_id`, the payroll number, empty whenever
+  it leaves the name empty. The journal's lines keep the real name. The person's own id
+  stays beside the word until the deploy after this one.
 - A label run that meets a newcomer masked for the wall says «За столом тепер інша людина.
   Оновіть сторінку і надрукуйте знову.», without a name.
 

@@ -1578,8 +1578,10 @@ async def panel_close_run(
 
 
 @router.get("/workplaces", dependencies=[Depends(_view)])
-async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
-    return _ok(await production.list_workplaces(db))
+async def get_workplaces(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
+) -> dict:
+    return _ok(await production.list_workplaces(db, user))
 
 
 @router.get("/workplaces/devices", dependencies=[Depends(_table_devices)])

@@ -159,7 +159,8 @@ async def test_the_station_the_phone_and_the_lists_carry_the_sitting(db, make_wo
     phone = (await production.phone_workplace(db, stranger, table.code))["occupant"]
     cabinet = await production.tables_for(db, stranger, None)
     held = next(row for row in cabinet["tables"] if row["id"] == table.id)["occupant"]
-    panel = next(row for row in await production.list_workplaces(db) if row["id"] == table.id)
+    listed = await production.list_workplaces(db, stranger)
+    panel = next(row for row in listed if row["id"] == table.id)
 
     assert (wall["seat_id"], phone["seat_id"], held["seat_id"]) == (seat, seat, seat)
     assert panel["binding"]["seat_id"] == seat

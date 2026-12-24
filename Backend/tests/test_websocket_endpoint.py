@@ -615,6 +615,8 @@ async def test_a_hidden_worker_is_signed_in_without_a_name_on_the_hall_screen(
     assert sent[-1]["type"] == "auth_success"
     assert set(sent[-1]) == AUTH_SUCCESS_KEYS
     assert sent[-1]["worker_full_name"] == ""
+    # «Ж-15c»: the payroll number names him as well as his name does.
+    assert sent[-1]["worker_id"] == ""
 
 
 async def test_the_log_names_the_station_that_showed_the_code(

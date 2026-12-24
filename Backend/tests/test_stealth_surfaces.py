@@ -3,7 +3,9 @@ The occupant's name on the hall screens («И-6j», «В-29», 24.10.2026).
 
 A hidden person, or an archived one the 23:50 close has not released yet, sits
 at a table: the station screen, the phone's table view, the cabinet's table
-list and the bind refusals name him to nobody but himself and a supervisor.
+list, the bind refusals and, since «Ж-15c» (24.12.2026), the panel's table list
+and seat answers, a scan's answer and the table's last scan name him to nobody
+but himself and a supervisor.
 `worker_id` stays on every surface, because the phone recognises its own seat
 by it («И-6h»), and no payroll number comes back anywhere. The single-table
 read is counted per person: 240 per ten minutes, the 241st is refused.
@@ -13,18 +15,21 @@ import uuid
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import services.production_service as production
 from core.errors import ConflictError
 from core.redis_client import redis_client
+from core.security import create_kiosk_token
+from core.serials import mint_serial
 from core.stealth import HIDDEN_NAME, is_masked_for, mask_person, sees_hidden
 from core.timeutils import now_kyiv
-from database.models import CanvasDocument, Workplace
+from database.models import BatteryConfig, BatteryUnit, CanvasDocument, Workplace
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
 
+API = "/api/v1/production"
 PHONE = "/api/v1/production/workplace/{code}"
 STATES = ("hidden", "archived")
 
@@ -325,3 +330,215 @@ async def test_the_241st_read_in_the_window_is_refused(client, db, make_worker, 
     wait = refused.headers["Retry-After"]
     assert refused.json()["detail"] == f"Забагато запитів до столів - зачекайте {wait} с"
     assert int(refused.headers["Retry-After"]) > 0
+
+
+# --------------------------------------------------------------------------
+# (e) the panel: the table list and the seat answers («Ж-15c», 24.12.2026)
+# --------------------------------------------------------------------------
+
+
+def binding_of(listing: list[dict], table: Workplace) -> dict:
+    return next(row for row in listing if row["id"] == table.id)["binding"]
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_the_panel_s_table_list_masks_below_the_gate(db, make_worker, state):
+    holder, table = await seated(db, make_worker, state)
+    admin = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead")
+
+    assert_masked(binding_of(await production.list_workplaces(db, admin), table), holder)
+    assert_named(binding_of(await production.list_workplaces(db, lead), table), holder)
+    assert_named(binding_of(await production.list_workplaces(db, holder), table), holder)
+
+
+async def test_the_panel_s_list_still_names_an_ordinary_sitter(db, make_worker):
+    holder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await production.bind_worker(db, holder, table.code)
+    admin = await make_worker("sub_admin")
+
+    shown = binding_of(await production.list_workplaces(db, admin), table)
+
+    assert_named(shown, holder)
+    assert shown["post_label"] is not None
+
+
+async def test_the_table_list_route_masks_for_whoever_asks(client, db, make_worker, auth_cookie):
+    """The route hands its own reader over: rank 4 reads the word, rank 5 the name."""
+    holder, table = await seated(db, make_worker, "hidden")
+    admin = await make_worker(
+        "sub_admin", granted_permissions=["access_control_panel", "view_production"]
+    )
+    lead = await make_worker("shift_lead")
+
+    masked = await client.get(f"{API}/workplaces", headers=auth_cookie(admin))
+    named = await client.get(f"{API}/workplaces", headers=auth_cookie(lead))
+
+    assert masked.status_code == 200, masked.text
+    assert_masked(binding_of(masked.json()["data"], table), holder)
+    assert named.status_code == 200, named.text
+    assert_named(binding_of(named.json()["data"], table), holder)
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_the_occupied_answer_masks_for_whoever_seats(db, make_worker, state):
+    """The reader is the actor at the panel, not the person he is seating.
+
+    The person seated here is a supervisor, so an answer masked for him instead
+    of for the rank 4 actor would name the holder.
+    """
+    holder, table = await seated(db, make_worker, state)
+    newcomer = await make_worker("shift_lead", specialization="welder")
+    admin = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead")
+
+    masked = await production.bind_worker(db, newcomer, table.code, seated_by=admin)
+    named = await production.bind_worker(db, newcomer, table.code, seated_by=lead)
+
+    assert masked["result"] == named["result"] == "occupied"
+    assert_masked(masked["occupant"], holder)
+    assert_named(named["occupant"], holder)
+
+
+async def test_the_panel_s_seat_masks_whom_it_would_displace(db, make_worker):
+    holder, table = await seated(db, make_worker, "hidden")
+    newcomer = await make_worker("worker", specialization="welder")
+    admin = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead")
+
+    masked = await production.seat_worker(db, admin, table.code, newcomer.id)
+    named = await production.seat_worker(db, lead, table.code, newcomer.id)
+
+    assert masked["result"] == named["result"] == "occupied"
+    assert_masked(masked["occupant"], holder)
+    assert_named(named["occupant"], holder)
+
+    # Whom the actor picked himself is named to him.
+    done = await production.seat_worker(
+        db,
+        admin,
+        table.code,
+        newcomer.id,
+        displace=True,
+        expected_seat_id=masked["occupant"]["seat_id"],
+    )
+    assert done["result"] == "bound"
+    assert_named(done["binding"], newcomer)
+
+
+async def test_a_release_from_the_panel_names_nobody(db, make_worker):
+    holder, table = await seated(db, make_worker, "hidden")
+    admin = await make_worker("sub_admin")
+
+    answer = await production.release_table(db, admin, table.code)
+
+    assert answer["released"] is True
+    assert set(answer) == {"released", "workplace"}
+    assert holder.full_name not in str(answer)
+
+
+# --------------------------------------------------------------------------
+# (f) a scan at the table («Ж-15c», 24.12.2026)
+# --------------------------------------------------------------------------
+
+
+async def make_unit(db, stage: str = "assembled") -> BatteryUnit:
+    battery = BatteryConfig(name=f"PRO-STL-{uuid.uuid4().hex[:8]}", norm=1, is_active=True)
+    db.add(battery)
+    await db.flush()
+    n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(serial=mint_serial(int(n)), battery_id=battery.id, current_stage=stage)
+    db.add(unit)
+    await db.flush()
+    return unit
+
+
+def assert_scan_masked(result: dict, holder) -> None:
+    assert result["event"]["worker_name"] == HIDDEN_NAME
+    assert result["credited"]["full_name"] == HIDDEN_NAME
+    # Step A: the id leaves in the next deploy.
+    assert result["credited"]["worker_id"] == holder.id
+    assert holder.full_name not in str(result)
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_a_scan_at_the_table_does_not_name_a_concealed_holder(db, make_worker, state):
+    holder, table = await seated(db, make_worker, state)
+
+    result = await production.record_scan(db, (await make_unit(db)).serial, table.code)
+
+    assert result["message"] == "Зараховано: приховано."
+    assert_scan_masked(result, holder)
+    # The credit itself is his: only the words are masked.
+    assert result["credited"]["seat_id"] is not None
+
+
+async def test_a_replayed_scan_is_masked_as_the_first_answer_was(client, db, make_worker):
+    holder, table = await seated(db, make_worker, "hidden")
+    serial = (await make_unit(db)).serial
+    body = {"serial": serial, "workplace_code": table.code, "client_id": str(uuid.uuid4())}
+    kiosk = {"Cookie": f"kiosk_token={create_kiosk_token(table=table.code)}"}
+
+    first = await client.post(f"{API}/scan", json=body, headers=kiosk)
+    again = await client.post(f"{API}/scan", json=body, headers=kiosk)
+
+    assert first.status_code == 200, first.text
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["replayed"] is True
+    assert_scan_masked(first.json()["data"], holder)
+    assert_scan_masked(again.json()["data"], holder)
+
+
+async def test_a_defect_found_is_masked_at_the_table_and_named_in_his_own_cabinet(db, make_worker):
+    holder, table = await seated(db, make_worker, "hidden")
+
+    at_the_table = await production.record_floor_defect(
+        db, (await make_unit(db)).serial, table.code
+    )
+    in_his_cabinet = await production.my_table_defect(db, holder, (await make_unit(db)).serial)
+
+    assert_scan_masked(at_the_table, holder)
+    assert in_his_cabinet["event"]["worker_name"] == holder.full_name
+    assert in_his_cabinet["credited"]["full_name"] == holder.full_name
+
+
+async def test_a_verdict_at_the_bench_does_not_name_a_hidden_tester(db, make_worker):
+    holder = await make_worker("worker")
+    table = await make_table(db)
+    table.station_kind = "testing"
+    await db.flush()
+    await production.bind_worker(db, holder, table.code)
+    conceal(holder, "hidden")
+    await db.flush()
+
+    result = await production.record_test_result(
+        db, (await make_unit(db, "soldered")).serial, table.code, verdict="ok"
+    )
+
+    assert_scan_masked(result, holder)
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_the_table_s_last_scan_is_masked_and_still_his_sitting_s(db, make_worker, state):
+    holder, table = await seated(db, make_worker, state)
+    await production.record_scan(db, (await make_unit(db)).serial, table.code)
+
+    view = await production.station_view(db, table.code)
+
+    assert view["last_scan"]["worker_name"] == HIDDEN_NAME
+    assert view["last_scan"]["seat_id"] == view["binding"]["seat_id"]
+    assert holder.full_name not in str(view)
+
+
+async def test_an_ordinary_holder_is_named_by_his_scan(db, make_worker):
+    holder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await production.bind_worker(db, holder, table.code)
+
+    result = await production.record_scan(db, (await make_unit(db)).serial, table.code)
+
+    assert result["message"] == f"Зараховано: {holder.full_name}."
+    assert (await production.station_view(db, table.code))["last_scan"]["worker_name"] == (
+        holder.full_name
+    )
