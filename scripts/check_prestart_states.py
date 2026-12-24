@@ -57,6 +57,11 @@ SECOND_HEAD = "eeeeeeeeeeee"
 STARTED = "APP-STARTED"
 DOCKER_EXEC = "docker exec prometheya_backend "
 
+# A table many migrations alter, and the one the script asks about. A start that
+# waits for its lock is refused after five seconds instead of hanging the check.
+ALTERED = "material_transactions"
+NO_WAITING = {"PGOPTIONS": "-c lock_timeout=5s"}
+
 NORMAL = [
     "[PRESTART] Applying migrations...",
     "[PRESTART] Done. Starting the application.",
@@ -211,6 +216,19 @@ class Bench:
         with psycopg.connect(url, autocommit=True) as conn:
             cursor = conn.execute(statement)
             return cursor.fetchall() if cursor.description else []
+
+    @contextlib.contextmanager
+    def altering(self, name: str, table: str) -> Iterator[None]:
+        """Somebody else in the middle of a migration that alters this table.
+
+        A rollback kills the container, not its statement: Postgres holds the
+        lock until that ends, and the previous image starts meanwhile.
+        """
+        _refuse_other(name)
+        with psycopg.connect(psycopg_url(swap_database(self.base_url, name))) as conn:
+            conn.execute(f'LOCK TABLE "{table}" IN ACCESS EXCLUSIVE MODE')
+            yield
+            conn.rollback()
 
     def rows(self, name: str) -> list[str] | None:
         if self.sql(name, "SELECT to_regclass('public.alembic_version')") == [(None,)]:
@@ -414,8 +432,11 @@ def prove(bench: Bench, states: list[State]) -> None:
             # Everything below is a copy of this database.
             sys.exit("state 2 did not reach head, so the states after it cannot be built")
 
-        with state(3, "at head") as row:
-            run = bench.start(at_head)
+        with (
+            state(3, "at head, while a migration still holds a table") as row,
+            bench.altering(at_head, ALTERED),
+        ):
+            run = bench.start(at_head, extra=NO_WAITING)
             expect_migrated(row, run, head)
             row.did(run.schema_kept, "every table is untouched")
             expect_words(row, run, f"state=known db={head}", NORMAL)

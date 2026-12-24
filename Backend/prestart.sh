@@ -74,6 +74,8 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
 
+BASELINE_REV = os.environ["BASELINE_REV"]
+
 # The first thing a replay of the whole chain trips on: revision 5 adds this
 # column with a bare ADD COLUMN, and it is still there at head. A schema that has
 # it is far past the baseline, whatever alembic_version says.
@@ -83,8 +85,7 @@ url = (os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]).r
     "+asyncpg", "+psycopg"
 )
 engine = create_engine(url)
-inspector = inspect(engine)
-tables = set(inspector.get_table_names())
+tables = set(inspect(engine).get_table_names())
 
 # An empty alembic_version table is not enough to call the database managed:
 # even `alembic revision --autogenerate` creates it without writing a version.
@@ -103,9 +104,22 @@ for path in Path("alembic/versions").glob("*.py"):
         known.add(match.group(1))
 unknown = [row for row in rows if row not in known]
 
-# A missing table means "no such column" here; get_columns() would raise.
-table, column = SENTINEL
-past_the_baseline = table in tables and column in {c["name"] for c in inspector.get_columns(table)}
+# Asked only when the answer can matter, and of the catalogue alone. The usual
+# way to list columns opens the table, so a start would wait behind a migration
+# that alters it and was cut off by the rollback: Postgres holds the lock until
+# that statement ends. A missing table means "no such column".
+past_the_baseline = False
+if rows in ([], [BASELINE_REV]):
+    table, column = SENTINEL
+    with engine.connect() as conn:
+        found = conn.execute(
+            text(
+                "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(:table)"
+                " AND attname = :column AND NOT attisdropped"
+            ),
+            {"table": table, "column": column},
+        )
+        past_the_baseline = found.first() is not None
 
 # Only stamp when the schema already exists: on an empty database that would
 # tell Alembic the tables had been created, and no migration would ever run.
@@ -113,7 +127,7 @@ if "workers" not in tables:
     state = "empty"
 elif unknown:
     state = "unknown-revision"
-elif past_the_baseline and rows in ([], [os.environ["BASELINE_REV"]]):
+elif past_the_baseline:
     state = "stamp-lost"
 elif not rows:
     state = "unstamped"
