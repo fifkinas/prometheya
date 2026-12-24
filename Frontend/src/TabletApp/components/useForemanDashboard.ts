@@ -65,9 +65,29 @@ export const handInSentence = (handedIn: number, leftOut: number): string =>
  */
 export const UNDECIDED_REFRESH_MS = 600;
 
+/** What the last press or read came to; the save bar draws it («АУ-1»). */
+interface BookStatus {
+    text: string;
+    type: 'success' | 'error' | 'warning' | '';
+    /** Said about one mark: the next tap is about another, and ends it. */
+    ofMark?: boolean;
+}
+
+const NOTHING_SAID: BookStatus = { text: '', type: '' };
+
+const ALREADY_HANDED_IN: BookStatus = {
+    text: 'Зміну вже здано - спершу відкличте звіт',
+    type: 'warning',
+    ofMark: true,
+};
+
+/** True only while the report waits on the device: see `reportWaiting`. */
+const QUEUED_REPORT = 'Немає мережі: звіт збережено на цьому пристрої';
+
 export function useForemanDashboard({
     foremanCode,
     enabled = true,
+    reportWaiting = true,
 }: {
     foremanCode: string;
     /**
@@ -77,6 +97,12 @@ export function useForemanDashboard({
      * caller and its tests keep asking.
      */
     enabled?: boolean;
+    /**
+     * Whether a report of this foreman's still waits on the device
+     * (`useOfflineShiftReplay`). Once it was sent or refused, `QUEUED_REPORT`
+     * is no longer true and is not said.
+     */
+    reportWaiting?: boolean;
 }) {
     const queryClient = useQueryClient();
 
@@ -98,10 +124,7 @@ export function useForemanDashboard({
     const reopenShiftMut = useReopenShiftMutation();
     const confirm = useConfirm();
 
-    const [statusMsg, setStatusMsg] = useState<{
-        text: string;
-        type: 'success' | 'error' | 'warning' | '';
-    }>({ text: '', type: '' });
+    const [statusMsg, setStatusMsg] = useState<BookStatus>(NOTHING_SAID);
 
     const {
         searchQuery,
@@ -171,7 +194,11 @@ export function useForemanDashboard({
     const [seenStatus, setSeenStatus] = useState(shiftStatus);
     if (seenStatus !== shiftStatus) {
         setSeenStatus(shiftStatus);
-        if (shiftStatus === 'draft') setHandIn(null);
+        if (shiftStatus === 'draft') {
+            setHandIn(null);
+            // So is a refusal that was about the shift being handed in.
+            setStatusMsg((said) => (said.type === 'error' || said.ofMark ? NOTHING_SAID : said));
+        }
     }
     const handInSummary =
         handIn?.shiftId === currentShiftId && shiftStatus !== 'draft'
@@ -204,7 +231,7 @@ export function useForemanDashboard({
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
-            const timer = setTimeout(() => setStatusMsg({ text: '', type: '' }), 4000);
+            const timer = setTimeout(() => setStatusMsg(NOTHING_SAID), 4000);
             return () => clearTimeout(timer);
         }
     }, [statusMsg]);
@@ -212,13 +239,12 @@ export function useForemanDashboard({
     // A derived value rather than an effect: a shift that failed to load is simply
     // another state of the same status line. The effect that wrote it into state
     // caused an extra cascading render and bought nothing.
-    const visibleStatus = useMemo(
-        () =>
-            isShiftError && !statusMsg.text
-                ? { text: 'Помилка завантаження зміни', type: 'error' as const }
-                : statusMsg,
-        [isShiftError, statusMsg],
-    );
+    const visibleStatus = useMemo<BookStatus>(() => {
+        const said = statusMsg.text === QUEUED_REPORT && !reportWaiting ? NOTHING_SAID : statusMsg;
+        return isShiftError && !said.text
+            ? { text: 'Помилка завантаження зміни', type: 'error' }
+            : said;
+    }, [isShiftError, reportWaiting, statusMsg]);
 
     // OPTIMISTIC UPDATE (the UI changes before the server answers)
     const updateCacheOptimistically = useCallback(
@@ -283,11 +309,18 @@ export function useForemanDashboard({
      */
     const refuseIfLocked = useCallback(
         (workerId: number) => {
-            if (!attendance[workerId]?.lockedAt) return false;
-            showStatus('Відмітку закріпило керівництво - змінити не можна', 'warning');
+            if (!attendance[workerId]?.lockedAt) {
+                setStatusMsg((said) => (said.ofMark ? NOTHING_SAID : said));
+                return false;
+            }
+            setStatusMsg({
+                text: 'Відмітку закріпило керівництво - змінити не можна',
+                type: 'warning',
+                ofMark: true,
+            });
             return true;
         },
-        [attendance, showStatus],
+        [attendance],
     );
 
     // The mark fields the server accepts, WITHOUT the comment: a toggle must
@@ -332,12 +365,10 @@ export function useForemanDashboard({
      * ride out with the shift, and a message per tap would teach the foreman
      * to ignore messages.
      */
-    const reportMarkError = useCallback(
-        (error: unknown) => {
-            if (error instanceof ApiError) showStatus(error.message, 'error');
-        },
-        [showStatus],
-    );
+    const reportMarkError = useCallback((error: unknown) => {
+        if (error instanceof ApiError)
+            setStatusMsg({ text: error.message, type: 'error', ofMark: true });
+    }, []);
 
     /**
      * «Зняти відмітку» — the row goes back to «Не відмічено» («Р-5», 20.09.2026).
@@ -356,7 +387,7 @@ export function useForemanDashboard({
         (workerId: number) => {
             if (!currentShiftId || refuseIfLocked(workerId)) return;
             if (shiftStatus === 'closed' || shiftStatus === 'exported') {
-                showStatus('Зміну вже здано - спершу відкличте звіт', 'warning');
+                setStatusMsg(ALREADY_HANDED_IN);
                 return;
             }
             queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) =>
@@ -371,15 +402,7 @@ export function useForemanDashboard({
             );
             clearAttMut.mutate({ shiftId: currentShiftId, workerId }, { onError: reportMarkError });
         },
-        [
-            clearAttMut,
-            currentShiftId,
-            queryClient,
-            refuseIfLocked,
-            reportMarkError,
-            shiftStatus,
-            showStatus,
-        ],
+        [clearAttMut, currentShiftId, queryClient, refuseIfLocked, reportMarkError, shiftStatus],
     );
 
     /**
@@ -398,7 +421,7 @@ export function useForemanDashboard({
     const markEverybodyPresent = useCallback(() => {
         if (!currentShiftId) return;
         if (shiftStatus === 'closed' || shiftStatus === 'exported') {
-            showStatus('Зміну вже здано - спершу відкличте звіт', 'warning');
+            setStatusMsg(ALREADY_HANDED_IN);
             return;
         }
         void (async () => {
@@ -880,7 +903,7 @@ export function useForemanDashboard({
                 useForemanStore.getState().setSearchQuery('');
                 // The notice at the top of the book takes it from here: it
                 // says the report is still on this device until it is sent.
-                showStatus('Немає мережі: звіт збережено на цьому пристрої', 'warning');
+                showStatus(QUEUED_REPORT, 'warning');
             } catch {
                 showStatus('Критична помилка', 'error');
             }

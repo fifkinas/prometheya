@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/client';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useForemanStore, type ShiftModalConfig } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 import type { WorkerInfo } from '@/types';
-import type { TraineePromotion } from '@/api/foreman.api';
+import { foremanApi, type TraineePromotion } from '@/api/foreman.api';
 import type { OfflineReportRow } from '@/features/foreman/useOfflineShiftReplay';
 import ForemanDashboard from './ForemanDashboard';
 
@@ -27,26 +28,39 @@ let attendance: Record<number, AttendanceRecord> = {};
 let decidedOnly = false;
 let undecidedCount = 0;
 let handInSummary: string | null = null;
-vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
-    useForemanDashboard: () => ({
-        state: {
-            shiftStatus,
-            submittedAt,
-            attendance,
-            currentShiftId: 1,
-            decidedOnly,
-            undecidedCount,
-            handInSummary,
-        },
-        actions: {},
-        computed: {
-            me,
-            filteredWorkers: [],
-            availableSpecs: [],
-            tabCounts: { present: 0, absent: 0 },
-        },
-    }),
-}));
+// «АУ-1»: what the last press or read came to, which the save bar says.
+let statusMsg: { text: string; type: string } = { text: '', type: '' };
+// The real hook, for the presses whose answer has to travel all the way from
+// the server's refusal to the screen.
+let realBook = false;
+vi.mock('@/TabletApp/components/useForemanDashboard', async (importOriginal) => {
+    const { useForemanDashboard: original } =
+        await importOriginal<typeof import('@/TabletApp/components/useForemanDashboard')>();
+    return {
+        useForemanDashboard: (args: Parameters<typeof original>[0]) =>
+            realBook
+                ? original(args)
+                : {
+                      state: {
+                          shiftStatus,
+                          submittedAt,
+                          statusMsg,
+                          attendance,
+                          currentShiftId: 1,
+                          decidedOnly,
+                          undecidedCount,
+                          handInSummary,
+                      },
+                      actions: {},
+                      computed: {
+                          me,
+                          filteredWorkers: [],
+                          availableSpecs: [],
+                          tabCounts: { present: 0, absent: 0 },
+                      },
+                  },
+    };
+});
 // «СК-43»: the offline replay has its own file; here only who it is mounted
 // for, and whether its rows reach the top of the book.
 const replayAskedWith = vi.fn();
@@ -57,6 +71,8 @@ vi.mock('@/features/foreman/useOfflineShiftReplay', () => ({
         return { rows: offlineRows, retry: vi.fn(), remove: vi.fn() };
     },
 }));
+// Where a close with no network puts its report («СК-43»).
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
 vi.mock('@/TabletApp/components/tabs/AttendanceTab', () => ({ default: () => null }));
 vi.mock('@/TabletApp/components/tabs/WorkLogsTab', () => ({ default: () => null }));
 vi.mock('@/TabletApp/components/tabs/DefectsTab', () => ({
@@ -72,9 +88,17 @@ vi.mock('@/features/staff/RegisterWorkerPanel', () => ({ default: () => null }))
 // Captured rather than rendered: what the action bar decides to put on screen
 // is the thing under test, and the modal itself is covered by its own file.
 let lastModal: ShiftModalConfig | null = null;
+let confirmClose: () => void = () => {};
 vi.mock('@/TabletApp/components/modals/ConfirmModal', () => ({
-    default: ({ modalConfig }: { modalConfig: ShiftModalConfig }) => {
+    default: ({
+        modalConfig,
+        executeCloseShift,
+    }: {
+        modalConfig: ShiftModalConfig;
+        executeCloseShift: () => void;
+    }) => {
         lastModal = modalConfig;
+        confirmClose = executeCloseShift;
         return null;
     },
 }));
@@ -115,11 +139,21 @@ function renderDashboard(
     embedded = false,
     shiftTab?: { tab: 'ATTENDANCE' | 'WORK_LOGS' | 'DEFECTS'; onTab: (tab: string) => void },
 ) {
+    return render(dashboard(permissions, askedAboutTrials, embedded, shiftTab));
+}
+
+let queryClient: QueryClient;
+
+function dashboard(
+    permissions: string[],
+    askedAboutTrials = false,
+    embedded = false,
+    shiftTab?: { tab: 'ATTENDANCE' | 'WORK_LOGS' | 'DEFECTS'; onTab: (tab: string) => void },
+) {
     // The dashboard now pulls useConfirm/useToast (the reopen flow) and a
     // React Query mutation, so the real providers wrap it — same pattern as
     // useManagementSession.test.tsx.
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(
+    return (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>
@@ -134,11 +168,12 @@ function renderDashboard(
                     </MemoryRouter>
                 </ConfirmProvider>
             </ToastProvider>
-        </QueryClientProvider>,
+        </QueryClientProvider>
     );
 }
 
 beforeEach(() => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     shiftStatus = 'draft';
     submittedAt = undefined;
     me = null;
@@ -146,6 +181,8 @@ beforeEach(() => {
     decidedOnly = false;
     undecidedCount = 0;
     handInSummary = null;
+    statusMsg = { text: '', type: '' };
+    realBook = false;
     lastModal = null;
     trialQuestions = [];
     askedForTrials.mockClear();
@@ -505,5 +542,128 @@ describe('a book that hands in only decided rows', () => {
         expect(screen.queryByText(/У звіт підуть лише люди/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Зміну здано: відміток/)).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Зберегти зміну/ })).toBeInTheDocument();
+    });
+});
+
+// «АУ-1»: until 24.12.2026 the hook wrote these sentences and no screen drew
+// them, so a refused «Зберегти зміну» ended the evening in silence.
+describe('what the last press came to, said in the save bar («АУ-1»)', () => {
+    const QUEUED = 'Немає мережі: звіт збережено на цьому пристрої';
+
+    /** The book on its real hook; the server answers the reads it needs. */
+    function openRealBook() {
+        realBook = true;
+        vi.spyOn(foremanApi, 'getWorkers').mockResolvedValue([]);
+        vi.spyOn(foremanApi, 'getShiftDay').mockRejectedValue(new Error('not asked here'));
+        vi.spyOn(foremanApi, 'getCurrentShift').mockResolvedValue({
+            shift_id: 42,
+            shift_status: 'draft',
+            attendances: [],
+            others_comments: [],
+        } as unknown as Awaited<ReturnType<typeof foremanApi.getCurrentShift>>);
+    }
+
+    async function closeTheShift() {
+        await act(async () => {
+            confirmClose();
+            await Promise.resolve();
+        });
+    }
+
+    const waitingReport = (state: 'waiting' | 'refused'): OfflineReportRow => ({
+        key: '0:x',
+        payload: {
+            shift_date: '2026-12-24',
+            foreman_code: 'F1',
+            attendances: [],
+            work_logs: [],
+        },
+        owner: 'own',
+        state,
+        message: state === 'refused' ? 'Зміну вже здано' : null,
+    });
+
+    it('says the server’s refusal of a close in the server’s own words', async () => {
+        openRealBook();
+        const detail = 'Цей табель уже вивантажено - зверніться до керівника зміни';
+        vi.spyOn(foremanApi, 'syncShift').mockRejectedValue(new ApiError(409, { detail }));
+        renderDashboard(['submit_reports']);
+        await waitFor(() => expect(foremanApi.getCurrentShift).toHaveBeenCalled());
+
+        await closeTheShift();
+
+        expect(await screen.findByText(detail)).toHaveAttribute('role', 'alert');
+        expect(screen.getByRole('button', { name: /Зберегти зміну/ })).toBeInTheDocument();
+    });
+
+    it('says that the shift did not load', async () => {
+        openRealBook();
+        vi.spyOn(foremanApi, 'getCurrentShift').mockRejectedValue(
+            new ApiError(502, { detail: 'Bad Gateway' }),
+        );
+        renderDashboard(['submit_reports']);
+
+        expect(await screen.findByText('Помилка завантаження зміни')).toHaveAttribute(
+            'role',
+            'alert',
+        );
+    });
+
+    it('keeps the queued line only while the report is waiting on the device', async () => {
+        openRealBook();
+        offlineRows = [waitingReport('waiting')];
+        vi.spyOn(foremanApi, 'syncShift').mockRejectedValue(new TypeError('Failed to fetch'));
+        const { rerender } = renderDashboard(['submit_reports']);
+        await waitFor(() => expect(foremanApi.getCurrentShift).toHaveBeenCalled());
+
+        await closeTheShift();
+
+        expect(await screen.findByText(QUEUED)).toHaveAttribute('role', 'status');
+        // Delivered: the notice at the top is gone, and «немає мережі» with it.
+        offlineRows = [];
+        rerender(dashboard(['submit_reports']));
+        expect(screen.queryByText(QUEUED)).not.toBeInTheDocument();
+        // Refused: the notice says so, and this line would say the opposite.
+        offlineRows = [waitingReport('refused')];
+        rerender(dashboard(['submit_reports']));
+        expect(screen.queryByText(QUEUED)).not.toBeInTheDocument();
+    });
+
+    it('calls an error out and says the rest quietly', () => {
+        statusMsg = { text: 'Сервер не відповів. Спробуйте здати звіт ще раз.', type: 'error' };
+        const { unmount } = renderDashboard(['submit_reports']);
+        expect(screen.getByRole('alert')).toHaveTextContent('Сервер не відповів');
+        unmount();
+
+        statusMsg = { text: 'Успішно збережено!', type: 'success' };
+        renderDashboard(['submit_reports']);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByText('Успішно збережено!')).toHaveAttribute('role', 'status');
+    });
+
+    it('stands in the same bar as the button, and is never cut with «…»', () => {
+        statusMsg = { text: 'Сервер не відповів. Спробуйте здати звіт ще раз.', type: 'error' };
+        renderDashboard(['submit_reports']);
+        const line = screen.getByRole('alert');
+        expect(line.parentElement).toContainElement(
+            screen.getByRole('button', { name: /Зберегти зміну/ }),
+        );
+        expect(line.className).not.toMatch(/truncate|ellipsis|line-clamp|whitespace-nowrap/);
+    });
+
+    it('says a supervisor’s two numbers once, not twice', () => {
+        decidedOnly = true;
+        shiftStatus = 'closed';
+        submittedAt = '2026-12-24T17:00:00+02:00';
+        handInSummary = 'Зміну здано: відміток - 2. Типових рядків, які не пішли у звіт, - 108.';
+        statusMsg = { text: handInSummary, type: 'success' };
+        renderDashboard(['submit_reports']);
+        expect(screen.getAllByText(handInSummary)).toHaveLength(1);
+    });
+
+    it('draws no line while there is nothing to say', () => {
+        renderDashboard(['submit_reports']);
+        const bar = screen.getByRole('button', { name: /Зберегти зміну/ }).parentElement;
+        expect(bar?.parentElement?.querySelector('p')).toBeNull();
     });
 });

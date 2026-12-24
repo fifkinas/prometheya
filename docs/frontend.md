@@ -1634,7 +1634,21 @@ happened until the server says it did.**
   attendance marks are the deliberate exception and say so in code: they store
   nothing, wait for the link and go out by themselves.
 
-Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
+- **A sentence a hook writes has to be drawn by a screen** («АУ-1»,
+  24.12.2026). `useForemanDashboard` keeps `statusMsg`: the server's refusal
+  of «Зберегти зміну», «Сервер не відповів…», «Немає мережі…», a mark refused
+  or locked, a shift that did not load. The line that drew it left
+  `ForemanDashboard.tsx` on 30.07.2026, the hook's tests went on reading the
+  state, and for five months a refused close looked like a button that did
+  nothing. The save bar draws it now: `role="alert"` for an error, `status`
+  otherwise, on its own row above the button below `md` and beside it from
+  `md` up, wrapped, never cut. It stays only while it is true: a line about a
+  mark goes with the next tap, a refusal goes when the shift is recalled, and
+  «Немає мережі…» goes when the report has left the device or was refused. A
+  test of such a sentence looks for it on the rendered screen.
+
+Pinned by `WorkLogsTab.test.tsx`, `useForemanCloseShift.test.tsx` and
+`ForemanDashboard.test.tsx`; the bar's layout by `e2e/p27-panel.spec.ts`.
 
 **A refusal that carries its consequences is answered where it was made**
 («Х-9», 29.10.2026). A write on a day already on Drive comes back 409 with
