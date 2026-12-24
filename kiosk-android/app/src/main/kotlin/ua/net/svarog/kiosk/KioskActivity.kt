@@ -73,6 +73,9 @@ class KioskActivity : Activity() {
     private var failures = 0
     private var pageLoaded = false
 
+    /** A fresh activity, whose own start may be a press of Home still to be passed on. */
+    private var homeWaits = false
+
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             // The shell's own wake echoes here too; that is no person, and the
@@ -119,7 +122,7 @@ class KioskActivity : Activity() {
         // P-154 D2.2: the shell asks for its own orders at start and every five minutes while lit.
         Orders.ask(this, "start")
         Orders.startLitAsks(this)
-        passHomeOn(intent)
+        homeWaits = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -154,6 +157,12 @@ class KioskActivity : Activity() {
         AccessPoint.inFront = true
         dressSystemBars()
         if (Kiosk.unlocked) stayOutOfLockTask() else enterLockTask()
+        if (homeWaits) {
+            homeWaits = false
+            // Android locks a fresh start by itself ([stayOutOfLockTask] has just asked for the way
+            // out, a second from now, before this), and no launcher opens over a lock task.
+            Kiosk.main.postDelayed({ if (!isDestroyed) passHomeOn(intent) }, FRESH_START_MS)
+        }
         showRetireCard()
         focusPage()
     }
@@ -437,7 +446,7 @@ class KioskActivity : Activity() {
      */
     private fun stayOutOfLockTask() {
         leaveLockTask()
-        Kiosk.main.postDelayed({ if (Kiosk.unlocked) leaveLockTask() }, 1_000)
+        Kiosk.main.postDelayed({ if (Kiosk.unlocked) leaveLockTask() }, FRESH_START_MS)
     }
 
     fun leaveLockTask() {
@@ -516,5 +525,8 @@ class KioskActivity : Activity() {
         private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
         private const val SILENT_PAGE_MS = 5 * 60_000L
         private const val WATCHDOG_MS = 30_000L
+
+        /** By then Android has put a fresh start into the lock task and says so. */
+        private const val FRESH_START_MS = 1_000L
     }
 }

@@ -213,8 +213,9 @@ started_again() {
 shell_story() {
     log "the shell's own story since $1:"
     cat "$SMOKE_OUT"/logcat-*.txt | awk -v since="$1" '$2 >= since' \
-        | grep -E "PrometheyaKiosk|(ActivityManager|ActivityTaskManager|LockTaskController|DevicePolicyManager).*$PKG" \
-        | tail -n 70 | cut -c1-260 | sed 's/^/  | /'
+        | grep -E "PrometheyaKiosk|(ActivityManager|LockTaskController|DevicePolicyManager).*$PKG|ActivityTaskManager: (START|Attempted|Force|Displayed)|LockTask" \
+        | grep -v 'Changing user restriction no_[^c]' \
+        | tail -n 70 | cut -c1-330 | sed 's/^/  | /'
 }
 device_clock() { adb_sh date +%H:%M:%S; }
 
@@ -415,6 +416,12 @@ s10() {
     not_in_front || bad+="the Home key on the launcher came back to the shell; "
     wait_for 210 window_closed_again || bad+="after the window: $(window_says); "
 
+    # The launcher the window opened is still there, behind the locked shell. A crash of the
+    # shell must bring the shell back by itself, not leave Android's desktop: no start here.
+    kill_shell || bad+="the locked shell's process was not killed; "
+    sleep 3
+    wait_for 60 locked_and_home || bad+="after a crash of the locked shell: $(window_says), in front $(front_now); "
+
     control '{"command": "open_tablet", "minutes": 2}'
     if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 unlocked && kill_shell; then
         sleep 1
@@ -450,7 +457,7 @@ s10() {
     fi
     dump activity s10
     if [[ -z "$bad" ]]; then
-        record S10 PASS "in the window: unlocked, HOME still ours, the Home key leads to $LAUNCHER, location settings open; after its end locked, in front, location settings shut; the same after a process killed inside it; after a restart inside it the shell alone came up, locked"
+        record S10 PASS "in the window: unlocked, HOME still ours, the Home key leads to $LAUNCHER, location settings open; after its end locked, in front, location settings shut; a crash after it brings the locked shell back by itself; the same after a process killed inside it; after a restart inside it the shell alone came up, locked"
     else
         record S10 FAIL "$bad"
         shell_story "$since"
@@ -476,10 +483,9 @@ on_screen() {
 # A «not» needs a window that was read: a dump that failed proves nothing.
 not_on_screen() { ! on_screen "$1" && grep '<node' "$SMOKE_OUT/window.txt" > /dev/null; }
 
-# A13-1: the service PIN over a page that loads without its server. The plant's site keeps
-# its pages in a service worker, so there a lost server is no failed load and no card. The
-# stub does the same (`/sw.js`), but http://10.0.2.2 is no secure context and has no worker:
-# Chromium's own switch says it is one, from the file a WebView reads on a userdebug system.
+# A13-1: the service PIN over a page that loads without its server. The plant's page comes
+# from its service worker, so there a lost server is no failed load and draws no card; here
+# it comes from the browser's own cache (the stub's `keep_page` says why).
 seven_taps() {
     local started
     started=$(date +%s%N)
@@ -490,12 +496,13 @@ seven_taps() {
 s11() {
     local bad="" since
     since=$(device_clock)
-    adb_sh "echo '_ --unsafely-treat-insecure-origin-as-secure=http://10.0.2.2:$SMOKE_PORT' > /data/local/tmp/webview-command-line"
-    adb_sh chmod 644 /data/local/tmp/webview-command-line
+    control '{"keep_page": true}'
     kill_shell || bad+="the shell's process was not killed; "
     sleep 1
     wait_for 30 started_again || bad+="the shell did not start again; "
-    if wait_for 90 reading_quiet worker; then
+    if wait_for 90 reading_quiet kept; then
+        # For the page's first words and the cache's last byte.
+        sleep 5
         control '{"down": true}'
         kill_shell || bad+="the shell's process was not killed a second time; "
         sleep 1
@@ -515,8 +522,9 @@ s11() {
         locked_in_front || bad+="lock task $(lock_state), in front: $(front_now); "
         control '{"down": false}'
     else
-        bad+="the stub's page never had its service worker: $(reading worker); "
+        bad+="the shell never loaded the page to keep: $(reading kept); "
     fi
+    control '{"keep_page": false}'
     dump activity s11
     if [[ -z "$bad" ]]; then
         record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it, «Скасувати» gave the page back"

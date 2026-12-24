@@ -448,7 +448,9 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   once the page has ever sent `alive`, so today's page, which does not know the shell, is
   never reloaded by it. The same 30-second watchdog relocks a door past its window and a
   tablet that is out of the lock task with no door open. The app is HOME: a crash or a
-  reboot comes back to it.
+  reboot comes back to it. After a crash Android shows what is left on the home screen, and once
+  door 1 was used that is the launcher; so the keep-alive service, which Android starts again by
+  itself a second or two later, opens the shell's screen (`KeepAliveService`, 24.12.2026).
 - **The focus rule** (P-150 D1). The WebView takes the focus after every resume, every window
   focus and after the card closes, and a key that arrives while it is unfocused gives it the
   focus first.
@@ -629,7 +631,8 @@ key) can never replace a release one, nor the reverse.
    The end of the window, a reboot and an update switch location on again and shut its settings; a
    shell started again inside the window leaves the location settings open as the window has them and
    switches location itself on again, and it leaves the lock task Android puts a fresh start into by
-   itself (`if_whitelisted`). **Only «Зняти кіоск» names the launcher** (`core/OwnerActs.kt`
+   itself (`if_whitelisted`); a press of Home that starts the shell anew is passed on a second later, once
+   that lock is off. **Only «Зняти кіоск» names the launcher** (`core/OwnerActs.kt`
    `HomeDoor.handOver`), where Android still leads Home back to the shell or would ask. **Android 14 needs
    one thing more there** (the smoke on API 34, 24.12.2026): it adds a copy of the shell's HOME preference
    at every boot and removes one copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in
@@ -753,13 +756,13 @@ still name the shell, there the Home key leaving it is the proof), location off 
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
 is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
 the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
-after the end all of it back, also when the shell's process was killed inside the window; `adb reboot`
+after the end all of it back, also when the shell's process was killed inside the window; the shell killed
+after the window comes back by itself, locked; `adb reboot`
 inside a third window with the launcher in front brings up the shell alone, locked, and the launcher is
-never started; S11 door 2 over a loaded page (A13-1): the stub's page is kept by a service worker of its
-own, the stub stops answering, the shell started again shows the page from that cache and no card, seven
-taps in the corner open the PIN box, «Скасувати» gives the page back (`http://10.0.2.2` is no secure
-context, so the step names it one in `/data/local/tmp/webview-command-line`, which a WebView reads on a
-userdebug system only). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
+never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser keep its page and stops
+answering, the shell started again shows the page with no server and no card, seven taps in the corner
+open the PIN box, «Скасувати» gives the page back (the plant's page comes from a service worker, which
+`http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
 `shell` fails if its origin, versionCode or network-security file moves. **Not provable there**, so

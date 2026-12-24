@@ -445,13 +445,17 @@ class Routes(unittest.TestCase):
         self.client.post("/smoke/control", {"down": False})
         self.assertEqual(self.client.post(beat, beat_body())[0], 200)
 
-    def test_the_worker_keeps_what_the_plants_worker_keeps(self):
-        status, worker, headers = self.client.get("/sw.js")
-        self.assertEqual(status, 200)
-        self.assertIn("javascript", headers.get("Content-Type"))
-        self.assertIn(b'cache.add("/station")', worker)
-        self.assertIn('register("/sw.js")', smoke_stub.PAGE)
-        # The plant's worker answers `/station` from its cache too: the case S11 is for.
+    def test_the_browser_may_keep_the_station_page_only_when_told(self):
+        def cache(path: str) -> list[str]:
+            return self.client.get(path)[2].get_all("Cache-Control")
+
+        self.assertEqual(cache("/station"), ["no-store"])
+        self.client.post("/smoke/control", {"keep_page": True})
+        self.assertEqual(cache("/station"), ["max-age=86400"])
+        self.assertEqual(cache("/station/w1_0"), ["no-store"])
+        self.assertEqual(cache("/smoke/state"), ["no-store"])
+        self.assertEqual(self.state.snapshot()["kept_pages"], 1)
+        # Why the smoke plays it: the plant's worker answers `/station` without the site.
         config = (ROOT / "Frontend" / "vite.config.ts").read_text(encoding="utf-8")
         denied = config.split("navigateFallbackDenylist: [", 1)[1].split("]", 1)[0]
         self.assertNotIn("station", denied)
@@ -550,22 +554,15 @@ class Readings(unittest.TestCase):
         no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
         self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
 
-    def test_worker_and_offline_readings(self):
-        self.assertEqual(
-            smoke_stub.worker_reading(_state()),
-            (False, "the page has no service worker"),
-        )
-        refused = {"body": {"message": "service worker: SecurityError"}}
-        self.assertIn("Security", smoke_stub.worker_reading(_state(errors=[refused]))[1])
-        active = _state(workers=[{"at": "t", "body": {"path": "/station"}}])
-        self.assertTrue(smoke_stub.worker_reading(active)[0])
+    def test_kept_and_offline_readings(self):
+        self.assertFalse(smoke_stub.kept_reading(_state())[0])
+        self.assertTrue(smoke_stub.kept_reading(_state(kept_pages=1))[0])
 
         hello = {"method": "POST", "path": "/smoke/info", "call": "hello"}
         beat = {"method": "POST", "path": f"{smoke_stub.PREFIX}/w1_0/tablet"}
-        update = {"method": "GET", "path": "/sw.js"}
         page = {"method": "GET", "path": "/station/w1_0"}
         for unanswered, holds in (
-            ([hello, beat, update], True),
+            ([hello, beat], True),
             ([beat, {**hello, "call": "info"}], False),
             ([hello, beat, page], False),
             ([], False),

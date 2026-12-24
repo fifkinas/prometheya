@@ -33,11 +33,15 @@ What the shell really exchanges, copied, not invented:
 
 Beside them, the harness's own routes under `/smoke/`, which the shell never
 calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
-`/smoke/event`, `/smoke/worker`, `/smoke/error`) and is handed the load-gate probes in reply;
+`/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
 the script reads `GET /smoke/state` and steers the screen, the offer and the one
-waiting command by `POST /smoke/control`, which can also take the site away
-(`down`): then nobody but the script gets an answer. A request to any other path is answered 404 and kept,
-so a document the load gate should have refused shows up in the state.
+waiting command by `POST /smoke/control`, which can also let the browser keep
+`/station` (`keep_page`) and take the site away (`down`): then nobody but the
+script gets an answer, and the page loads without the site. The plant's page does
+so from its service worker, which `http://10.0.2.2`, no secure context, cannot
+have; to the shell the two are the same load that does not fail. A request to any
+other path is answered 404 and kept, so a document the load gate should have
+refused shows up in the state.
 """
 
 from __future__ import annotations
@@ -179,14 +183,18 @@ class State:
         self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
-        self.workers: list[dict] = []
+        self.keep_page = False
+        self.kept_pages = 0
         self.down = False
         self.unanswered: list[dict] = []
 
     def control(self, change: dict) -> dict:
         """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
-        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, down?: bool}`."""
+        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, keep_page?: bool,
+        down?: bool}`."""
         with self.lock:
+            if "keep_page" in change:
+                self.keep_page = bool(change["keep_page"])
             if "down" in change:
                 self.down = bool(change["down"])
             if change.get("screen") in ("on", "off"):
@@ -220,6 +228,7 @@ class State:
                 "until": self.screen_until,
                 "offer": self.offer,
                 "command": self.command,
+                "keep_page": self.keep_page,
                 "down": self.down,
             }
 
@@ -239,25 +248,11 @@ class State:
                 "acks": list(self.acks),
                 "apk_served": self.apk_served,
                 "probes_given": self.probes_given,
-                "workers": list(self.workers),
+                "kept_pages": self.kept_pages,
                 "down": self.down,
                 "unanswered": list(self.unanswered),
             }
 
-
-# The plant's worker in small (`Frontend/vite.config.ts`: the page is precached and every
-# page address is answered with it): after one good load `/station` needs no server.
-WORKER = """self.addEventListener("install", function (event) {
-  event.waitUntil(caches.open("smoke").then(function (cache) { return cache.add("/station"); })
-    .then(function () { return self.skipWaiting(); }));
-});
-self.addEventListener("activate", function (event) { event.waitUntil(self.clients.claim()); });
-self.addEventListener("fetch", function (event) {
-  if (event.request.mode !== "navigate") return;
-  if (!/^\\/station(\\/|$)/.test(new URL(event.request.url).pathname)) return;
-  event.respondWith(caches.match("/station").then(function (kept) { return kept || fetch(event.request); }));
-});
-"""
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>smoke stub: station</title></head>
@@ -275,12 +270,6 @@ PAGE = """<!doctype html>
       .catch(function () { return {}; });
   }
   window.onerror = function (message) { post("/smoke/error", { message: String(message), path: location.pathname }); };
-  // Only a secure context has a worker, and http://10.0.2.2 is none until S11 says it is.
-  if (navigator.serviceWorker) {
-    navigator.serviceWorker.register("/sw.js").then(function () { return navigator.serviceWorker.ready; }).then(function () {
-      post("/smoke/worker", { path: location.pathname });
-    }, function (e) { post("/smoke/error", { message: "service worker: " + e, path: location.pathname }); });
-  }
   var port = window.PrometheyaKiosk;
   if (!port || typeof port.postMessage !== "function") {
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
@@ -411,8 +400,7 @@ def make_handler(state: State, log):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for name, value in (extra or {}).items():
+            for name, value in {"Cache-Control": "no-store", **(extra or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
@@ -460,11 +448,12 @@ def make_handler(state: State, log):
                     extra["Set-Cookie"] = (
                         f"{KIOSK_COOKIE}=smoke-{secrets.token_hex(8)}; Path=/; HttpOnly; SameSite=Lax"
                     )
+                with state.lock:
+                    if state.keep_page and path == "/station":
+                        extra["Cache-Control"] = "max-age=86400"
+                        state.kept_pages += 1
                 page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
                 self._send(200, page, "text/html; charset=utf-8", extra)
-                return
-            if path == "/sw.js":
-                self._send(200, WORKER.encode("utf-8"), "text/javascript; charset=utf-8")
                 return
             if path == "/smoke/state":
                 self._json(200, state.snapshot())
@@ -625,8 +614,6 @@ def make_handler(state: State, log):
                     state.plans.append(entry)
                 elif path == "/smoke/event":
                     state.events.append(entry)
-                elif path == "/smoke/worker":
-                    state.workers.append(entry)
                 elif path == "/smoke/error":
                     state.errors.append(entry)
                 else:
@@ -785,17 +772,10 @@ def acked_reading(state: dict, kind: str, count: int) -> tuple[bool, str]:
     return said.count("done") >= count, f"{kind}: acks {said}"
 
 
-def worker_reading(state: dict) -> tuple[bool, str]:
-    """S11: the page's service worker is active, so its cache holds the page."""
-    said = _bodies(state.get("workers"))
-    if said:
-        return True, f"the service worker is active on {said[-1].get('path')}"
-    failed = [
-        str(b.get("message"))
-        for b in _bodies(state.get("errors"))
-        if "service worker" in str(b.get("message"))
-    ]
-    return False, failed[-1] if failed else "the page has no service worker"
+def kept_reading(state: dict) -> tuple[bool, str]:
+    """S11: `/station` went out as a page the browser may keep, so the next load needs no site."""
+    kept = state.get("kept_pages", 0)
+    return kept > 0, f"/station sent to be kept {kept}x"
 
 
 def offline_reading(state: dict) -> tuple[bool, str]:
@@ -924,8 +904,8 @@ def _read(argv: list[str]) -> int:
         holds, detail = served_reading(state)
     elif name == "acked":
         holds, detail = acked_reading(state, rest[0], int(rest[1]))
-    elif name == "worker":
-        holds, detail = worker_reading(state)
+    elif name == "kept":
+        holds, detail = kept_reading(state)
     elif name == "offline":
         holds, detail = offline_reading(state)
     else:
@@ -946,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served|worker|offline <state.json>, version <state.json> <code>, "
+        help="table|gate|served|kept|offline <state.json>, version <state.json> <code>, "
         "or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")
