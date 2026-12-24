@@ -322,6 +322,7 @@ The owner 24.12.2026, after an announcement whose only proof was the backend's l
 | Item | What | Status | Date |
 |---|---|---|---|
 | ОГ-3 | The server reconnects the shop's Bluetooth speaker by itself when it drops (a watchdog on the host, beside the radio's). Until then a dropped speaker shows on «Звук» as another device or «Немає пристрою звуку». Needs the owner's yes: it changes the host, not the program | planned | 24.12.2026 |
+| ОГ-4 | A slot that was off, taken to «Один раз» and back to «Щодня», is off again when saved. Picking a day switches the slot on (the cure of run 478), and the way back kept that, so an announcement nobody had switched on would have sounded every day at its minute. A switch somebody pressed by hand is kept. Found by the independent read of 24.12.2026 | on dev | 24.12.2026 |
 
 ## Batch И — infrastructure
 
