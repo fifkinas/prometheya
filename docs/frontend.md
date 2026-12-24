@@ -1628,11 +1628,25 @@ happened until the server says it did.**
   from 31.10.2026: no row on the device, no line on the screen, and what was
   paused went with the next reload. With `'always'` the request fails at once,
   the function sees the `NetworkError` and keeps the row. The default in
-  `main.tsx` stays `'online'`. `scanDelivery.test.ts` holds the rule for every
-  `deliver(`. «Зберегти зміну» is the second such mutation
+  `main.tsx` stays `'online'`. `offlinePresses.test.ts` holds the rule for
+  every `deliver(`. «Зберегти зміну» is the second such mutation
   (`useSyncShiftMutation`: its failure is what queues the report). The
   attendance marks are the deliberate exception and say so in code: they store
   nothing, wait for the link and go out by themselves.
+- **A press that would be wrong an hour later names it too** («АУ-1», the
+  second half of the same rule). A paused badge took the table when the link
+  came back, for somebody who may have gone home, and `isPending` blocked every
+  badge after it; a paused stock movement or print came out on top of the one
+  repeated by hand. The badge seat (`useBadgeSeat`), both movements of
+  `useStockActions` and every mutation that puts a sticker out of a printer
+  (the stations, the phone, the panel, the test prints) run at once, fail at
+  once, and are made again by a person. `offlinePresses.test.ts` lists the
+  calls: a new print button adds its line there. The sentence is `client.ts`'s
+  `NOT_SENT_OFFLINE`, «Немає мережі: нічого не надіслано. Спробуйте ще раз,
+  коли зв'язок повернеться.», for a write that STARTED with the device
+  offline. A link lost on the way keeps «Помилка з'єднання з сервером»: the
+  server may have that request already, and «nothing was sent» would be a lie
+  that prints twice.
 
 - **A sentence a hook writes has to be drawn by a screen** («АУ-1»,
   24.12.2026). `useForemanDashboard` keeps `statusMsg`: the server's refusal

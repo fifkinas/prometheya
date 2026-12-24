@@ -113,12 +113,25 @@ export class NetworkError extends Error {
 }
 
 /**
+ * What a write says when the device had no link as it started («АУ-1»): nothing
+ * has left, nothing is waiting, and the person repeats it themselves.
+ */
+export const NOT_SENT_OFFLINE =
+    "Немає мережі: нічого не надіслано. Спробуйте ще раз, коли зв'язок повернеться.";
+
+/**
  * The Ukrainian sentence for a request that never came back, told apart from
  * one that could not go out at all. «Перевірте підключення» is useless advice
  * when the Wi-Fi is fine and it is the server that has gone quiet.
  */
-function networkFailure(error: unknown, expired: boolean, what: string): Error {
+function networkFailure(
+    error: unknown,
+    expired: boolean,
+    what: string,
+    startedOffline = false,
+): Error {
     log.warn(`[network] ${what} failed:`, error);
+    if (startedOffline) return new NetworkError(NOT_SENT_OFFLINE);
     return expired
         ? new NetworkError("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.")
         : new NetworkError("Помилка з'єднання з сервером. Перевірте підключення.");
@@ -329,6 +342,9 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     }
 
     const deadline = withDeadline(timeoutMs ?? REQUEST_TIMEOUT_MS, signal);
+    // Read before the request leaves: a link lost on the way is not «offline»,
+    // the server may have the request already.
+    const startedOffline = !navigator.onLine && (options.method ?? 'GET') !== 'GET';
 
     const config: RequestInit = {
         credentials: 'include', // Always send cookies
@@ -361,7 +377,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     } catch (error) {
         if (error instanceof ApiError) throw error;
 
-        throw networkFailure(error, deadline.expired(), 'request');
+        throw networkFailure(error, deadline.expired(), 'request', startedOffline);
     } finally {
         deadline.release();
     }

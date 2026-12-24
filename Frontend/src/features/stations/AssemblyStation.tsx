@@ -568,6 +568,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     const refusalHeld = useRefusalHold(feedback, notice);
 
     const create = useMutation({
+        networkMode: 'always',
         mutationFn: (vars: {
             batteryId: number;
             quantity: number;
@@ -670,6 +671,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     };
 
     const finish = useMutation({
+        networkMode: 'always',
         mutationFn: (runId: number) => productionApi.finishRun(runId, code),
         onSuccess: (result) => {
             setOwed(result.unprinted);
@@ -687,6 +689,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     });
 
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (serial: string) => productionApi.reprint(serial, code),
         onSuccess: (result) =>
             setReprints((prev) => ({

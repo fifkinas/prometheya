@@ -1,9 +1,9 @@
 import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, NetworkError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import {
     productionApi,
     type BatteryCard,
@@ -281,6 +281,29 @@ describe('AssemblyStation', () => {
                 scanned_at: expect.any(String) as unknown,
             }),
         ]);
+    });
+
+    it('a print pressed offline is refused now, and no label comes out on reconnect', async () => {
+        const createUnits = vi
+            .spyOn(productionApi, 'createUnits')
+            .mockRejectedValue(new NetworkError(NOT_SENT_OFFLINE));
+        const user = userEvent.setup();
+        renderStation();
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
+        await tickAll(user);
+        onlineManager.setOnline(false);
+
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+
+        expect(await screen.findByText(NOT_SENT_OFFLINE)).toBeInTheDocument();
+        expect(createUnits).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            onlineManager.setOnline(true);
+            await Promise.resolve();
+        });
+        expect(createUnits).toHaveBeenCalledTimes(1);
+        // The pick stands: the same button prints once the link is back.
+        expect(screen.getByRole('button', { name: 'Друкувати 1 етикетку' })).toBeEnabled();
     });
 
     // ── «СК-19»: nothing is picked after a load ─────────────────────────────

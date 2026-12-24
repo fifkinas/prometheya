@@ -200,6 +200,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     };
 
     const create = useMutation({
+        networkMode: 'always',
         mutationFn: (vars: { batteryId: number; quantity: number }) =>
             productionApi.createMyTableUnits(vars.batteryId, vars.quantity),
         onSuccess: (result) => {
@@ -226,6 +227,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     // never came out has nothing to reprint, and k reprint rows would tell the
     // person they printed something twice when they printed it once.
     const finish = useMutation({
+        networkMode: 'always',
         mutationFn: (runId: number) => productionApi.finishMyTableRun(runId),
         onSuccess: (result) => {
             setOwed(result.unprinted);
@@ -238,6 +240,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
 
     const [reprinted, setReprinted] = useState<Record<string, string>>({});
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (serial: string) => productionApi.reprintMyTableUnit(serial),
         onSuccess: (result) =>
             setReprinted((prev) => ({
