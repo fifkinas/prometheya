@@ -57,8 +57,8 @@ object Policies {
         step("lock task packages") { dpm.setLockTaskPackages(admin, arrayOf(pkg)) }
         // No home, no recents, no notifications, no power menu inside the lock.
         step("lock task features") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE) }
-        // «Т-14f»: in door 1's window Home is the launcher's, also for a shell started again inside it.
-        if (!Kiosk.unlocked) HomeDoor.takeBack(OwnerCalls.ours(context), acts)
+        // Always, door 1's window included: there the activity hands Home on by itself («Т-14f»).
+        HomeDoor.takeBack(OwnerCalls.ours(context), acts)
         step("keyguard") { dpm.setKeyguardDisabled(admin, true) }
         step("status bar") { dpm.setStatusBarDisabled(admin, !Kiosk.unlocked) }
         for (restriction in restrictions()) acts.setRestriction(restriction, on = true)
@@ -85,6 +85,11 @@ object Policies {
                     DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
                 )
             }
+        }
+        // A13-S3: `usbPulse` switches the data lines back on by a timer in memory, the policy
+        // outlives the process, and a scanner without them is dead until somebody says «on».
+        if (Build.VERSION.SDK_INT >= 31) {
+            step("usb data on") { if (!dpm.isUsbDataSignalingEnabled) dpm.setUsbDataSignalingEnabled(true) }
         }
         // «Т-17a»: for the access point's id alone (`AccessPoint.kt`).
         for (refused in PlaceGrant.take(Build.VERSION.SDK_INT, acts)) Log.w(TAG, "not granted: $refused")
@@ -180,7 +185,7 @@ object Doors {
         Kiosk.activity?.leaveLockTask()
         if (Policies.inForce(context)) {
             Policies.step("status bar open") { Policies.dpm(context).setStatusBarDisabled(Policies.admin(context), false) }
-            OpenWindow.begin(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
+            OpenWindow.begin(Build.VERSION.SDK_INT, OwnerCalls(context))
         }
         // The Home button the window is for has to be seen.
         Kiosk.activity?.dressSystemBars()
@@ -190,9 +195,9 @@ object Doors {
 
     /**
      * Ends any window without bringing the page forward: the allowlist back to
-     * ours alone, the status bar off, Home the shell's again («Т-14f»), location on
-     * and its settings shut, a screen lock set inside the window cleared (P-154
-     * D1.3). A boot calls it before anything else.
+     * ours alone, the status bar off, location on and its settings shut, a screen
+     * lock set inside the window cleared (P-154 D1.3). A boot calls it before
+     * anything else.
      */
     fun closeWindow(context: Context) {
         Kiosk.store.window = UnlockWindow.CLOSED
@@ -201,7 +206,7 @@ object Doors {
             val admin = Policies.admin(context)
             Policies.step("lock task packages restored") { dpm.setLockTaskPackages(admin, arrayOf(context.packageName)) }
             Policies.step("status bar closed") { dpm.setStatusBarDisabled(admin, true) }
-            OpenWindow.end(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
+            OpenWindow.end(Build.VERSION.SDK_INT, OwnerCalls(context))
             ScreenLock.keep(context)
         }
     }

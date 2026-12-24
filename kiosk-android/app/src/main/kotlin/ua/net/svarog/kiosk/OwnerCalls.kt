@@ -82,8 +82,9 @@ class OwnerCalls(private val context: Context) : OwnerActs {
             ?.activityInfo?.packageName?.takeIf { it != "android" }
 
     /**
-     * Android 14 adds one more copy of a preference at every boot and drops one copy at a
-     * time (fixed in Android 15), so there ours outlives [forgetHome]. The launcher's
+     * Ours at every start, the launcher's only in «Зняти кіоск». Android 14 adds one more
+     * copy of a preference at every boot and drops one copy at a time (fixed in Android 15),
+     * so there ours outlives [forgetHome]. The launcher's
      * therefore outranks ours, and its one more action makes it a filter of its own:
      * dropping it never takes a copy of ours instead.
      */

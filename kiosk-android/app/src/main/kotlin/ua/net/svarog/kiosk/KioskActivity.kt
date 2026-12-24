@@ -40,6 +40,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import ua.net.svarog.kiosk.core.CornerTaps
 import ua.net.svarog.kiosk.core.HomeDoor
 import ua.net.svarog.kiosk.core.Messages
 import ua.net.svarog.kiosk.core.OrdersClient
@@ -59,6 +60,7 @@ import ua.net.svarog.kiosk.core.ScreenClock
 class KioskActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var card: OfflineCard
+    private lateinit var corner: CornerTaps
     private lateinit var retireView: RetireCardView
     private var web: WebView? = null
     private lateinit var bridge: Bridge
@@ -94,7 +96,8 @@ class KioskActivity : Activity() {
         Kiosk.ownWakeAtMs = SystemClock.elapsedRealtime()
         setTurnScreenOn(true)
         root = FrameLayout(this)
-        card = OfflineCard(this, onRetry = { retryNow() })
+        card = OfflineCard(this, onRetry = { retryNow() }, onLeft = { focusPage() })
+        corner = CornerTaps(CornerTaps.CORNER_DP * resources.displayMetrics.density)
         setContentView(root)
         buildWebView()
         root.addView(card.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -127,9 +130,10 @@ class KioskActivity : Activity() {
     }
 
     /**
-     * «Т-14f»: on Android 14 the Home button can still lead here in door 1's window and
-     * after «Зняти кіоск» (`OwnerCalls.preferHome` says why). A shell that does not hold
-     * the tablet then hands Home on to the launcher.
+     * «Т-14f»: the shell stays the persistent HOME in door 1's window, on every Android, so
+     * a reboot inside it starts the shell and nothing else. There the shell itself hands the
+     * Home button on to the launcher; so it does after «Зняти кіоск» on Android 14, where
+     * Home can still lead here (`OwnerCalls.preferHome` says why).
      */
     private fun passHomeOn(intent: Intent?) {
         if (intent?.hasCategory(Intent.CATEGORY_HOME) != true) return
@@ -202,7 +206,14 @@ class KioskActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) Kiosk.noteActivity()
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            Kiosk.noteActivity()
+            // Seen here, before the page, so no page can stand between a person and the PIN.
+            if (corner.tap(ev.x, ev.y, ev.eventTime)) {
+                card.openPin()
+                return true
+            }
+        }
         return super.dispatchTouchEvent(ev)
     }
 

@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -32,13 +33,21 @@ import ua.net.svarog.kiosk.core.WifiCard
  * The native card a failed load draws (P-144 D7):
  * «Немає зв'язку із сервером» over «Пробую ще раз о HH:MM:SS».
  * Seven taps on its version line open the service PIN -- the offline door, for
- * the day a changed Wi-Fi passphrase leaves the server unreachable. Since
+ * the day a changed Wi-Fi passphrase leaves the server unreachable. That day the
+ * page still loads, from the site's own cache, and no load fails: so seven taps in
+ * the top left corner ([ua.net.svarog.kiosk.core.CornerTaps]) open the same PIN over
+ * any page, without the two lines that speak of a lost server. Since
  * P-154 D1.1 the right PIN opens the shell's own Wi-Fi card, never Android's
  * Settings: two fields that join a network, inside the lock task. Five wrong
  * PINs close the door for five minutes, doubling.
  */
-class OfflineCard(private val activity: Activity, private val onRetry: () -> Unit) {
+class OfflineCard(
+    private val activity: Activity,
+    private val onRetry: () -> Unit,
+    private val onLeft: () -> Unit,
+) {
     val view: LinearLayout
+    private val title: TextView
     private val retryLine: TextView
     private val versionLine: TextView
     private val pinBox: LinearLayout
@@ -55,6 +64,9 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
 
     private var taps = 0
     private var lastTapMs = 0L
+
+    /** Opened by the corner over a page that did load: closing the boxes gives the page back. */
+    private var overPage = false
     private var wifiState: WifiCard.State = WifiCard.State.Form
     private var networkWatch: ConnectivityManager.NetworkCallback? = null
     private val wifiTick = Runnable { tickWifi() }
@@ -72,7 +84,7 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
             setPadding(px(32), px(32), px(32), px(32))
             isClickable = true
         }
-        val title = TextView(activity).apply {
+        title = TextView(activity).apply {
             text = activity.getString(R.string.offline_title)
             setTextColor(Color.WHITE)
             textSize = 30f
@@ -103,7 +115,7 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
             addView(label(R.string.pin_title, 20f))
             addView(pinField)
             addView(pinMessage)
-            addView(row(button(R.string.pin_open) { tryPin() }, button(R.string.pin_cancel) { closePin() }))
+            addView(row(button(R.string.pin_open) { tryPin() }, button(R.string.pin_cancel) { closePin(); leavePage() }))
         }
 
         // The Wi-Fi card (P-154 D1.1): the plan's words, WPA2-PSK, nothing else of the tablet.
@@ -135,7 +147,7 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
             addView(passwordField)
             addView(row(showPassword, hiddenNetwork))
             addView(wifiLine)
-            addView(row(connectButton, button(R.string.wifi_close) { closeWifi() }))
+            addView(row(connectButton, button(R.string.wifi_close) { closeWifi(); leavePage() }))
         }
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -198,16 +210,25 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
 
     fun show(retryAtMs: Long) {
         retryLine.text = activity.getString(R.string.offline_retry_at, clock(retryAtMs, seconds = true))
-        view.visibility = View.VISIBLE
+        draw(overPage = false)
     }
 
     fun showRetrying() {
         if (visible) retryLine.text = activity.getString(R.string.offline_retrying)
     }
 
+    private fun draw(overPage: Boolean) {
+        this.overPage = overPage
+        val lines = if (overPage) View.GONE else View.VISIBLE
+        title.visibility = lines
+        retryLine.visibility = lines
+        view.visibility = View.VISIBLE
+    }
+
     /** The page is back: every box closes, the fields are emptied. */
     fun hide() {
         view.visibility = View.GONE
+        overPage = false
         closePin()
         closeWifi()
     }
@@ -216,13 +237,29 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
         val now = System.currentTimeMillis()
         taps = if (now - lastTapMs < 1_500) taps + 1 else 1
         lastTapMs = now
-        if (taps >= 7 && wifiBox.visibility != View.VISIBLE) {
+        if (taps >= 7) {
             taps = 0
-            pinBox.visibility = View.VISIBLE
-            pinMessage.text = ""
-            pinField.setText("")
-            pinField.requestFocus()
+            openPin()
         }
+    }
+
+    /** The service PIN, on the card or, by the corner, over the page. The PIN's own rules are the same. */
+    fun openPin() {
+        if (wifiBox.visibility == View.VISIBLE) return
+        if (!visible) draw(overPage = true)
+        pinBox.visibility = View.VISIBLE
+        pinMessage.text = ""
+        pinField.setText("")
+        pinField.requestFocus()
+    }
+
+    /** A box closed by hand over a page that did load uncovers it; over a failed load the card stays. */
+    private fun leavePage() {
+        if (!overPage) return
+        // The typed-in field goes; its keyboard would stay over the page.
+        activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+        hide()
+        onLeft()
     }
 
     private fun closePin() {

@@ -159,7 +159,7 @@ class OwnerActsTest {
     }
 
     @Test
-    fun `the window hands Home to the launcher, whatever Android answers once ours is dropped`() {
+    fun `the retire hands Home to the launcher, whatever Android answers once ours is dropped`() {
         val clearing = tablet().apply { byItself = launcher.pkg }
         HomeDoor.handOver(ours, clearing)
         assertEquals(launcher.pkg, clearing.currentHome())
@@ -189,29 +189,32 @@ class OwnerActsTest {
     }
 
     @Test
-    fun `the window's end takes Home back and shuts the location settings`() {
+    fun `the window opens the location settings, its end shuts them, and Home stays ours`() {
         val tablet = tablet()
-        OpenWindow.begin(36, ours, tablet)
+        OpenWindow.begin(36, tablet)
         assertFalse(Restrictions.CONFIG_LOCATION in tablet.restrictions)
-        assertEquals(launcher.pkg, tablet.currentHome())
+        assertEquals(ours.pkg, tablet.currentHome())
         tablet.location = false
-        OpenWindow.end(36, ours, tablet)
+        OpenWindow.end(36, tablet)
         assertEquals(listOf(ours.pkg), tablet.preferences)
+        assertTrue(tablet.calls.none { "prefer" in it || "forget" in it }, "${tablet.calls}")
         assertTrue(Restrictions.CONFIG_LOCATION in tablet.restrictions)
         assertTrue(tablet.location, "somebody switched it off in the window")
     }
 
     @Test
-    fun `a shell killed inside the window takes Home back at its end`() {
+    fun `a shell killed or a tablet rebooted inside the window has Home as ours all along`() {
         val tablet = tablet()
-        OpenWindow.begin(36, ours, tablet)
+        OpenWindow.begin(36, tablet)
         tablet.kill()
+        assertEquals(ours.pkg, tablet.currentHome(), "what Android starts before the shell has said a word")
         // Started again inside the window: what the start sets leaves the window's exception alone.
         val list = Restrictions.now(36, release = true, windowOpen = true)
         assertEquals(listOf(Restrictions.CONFIG_LOCATION), Restrictions.always(36, true) - list.toSet())
-        assertEquals(launcher.pkg, tablet.currentHome())
+        HomeDoor.takeBack(ours, tablet)
+        assertEquals(ours.pkg, tablet.currentHome())
         // Then the alarm, the 30-second guard or a boot closes it.
-        OpenWindow.end(36, ours, tablet)
+        OpenWindow.end(36, tablet)
         assertEquals(ours.pkg, tablet.currentHome())
         assertEquals(Restrictions.always(36, true), Restrictions.now(36, release = true, windowOpen = false))
         assertTrue(tablet.restrictions.containsAll(Restrictions.always(36, true)))
@@ -220,9 +223,18 @@ class OwnerActsTest {
     @Test
     fun `below Android 11 the window touches no location`() {
         val tablet = tablet(sdk = 29)
-        OpenWindow.begin(29, ours, tablet)
-        OpenWindow.end(29, ours, tablet)
+        OpenWindow.begin(29, tablet)
+        OpenWindow.end(29, tablet)
         assertTrue(tablet.calls.none { "location" in it }, "${tablet.calls}")
+    }
+
+    @Test
+    fun `a launcher an old retire left named gives way at the next start`() {
+        val tablet = tablet()
+        tablet.preferences.add(0, launcher.pkg)
+        assertEquals(launcher.pkg, tablet.currentHome())
+        HomeDoor.takeBack(ours, tablet)
+        assertEquals(ours.pkg, tablet.currentHome())
     }
 
     // -- «Зняти кіоск» -----------------------------------------------------------
