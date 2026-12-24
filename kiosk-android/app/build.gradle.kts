@@ -24,7 +24,7 @@ require(emulatorOrigin || Regex("^https://[a-z0-9.-]+(:[0-9]{1,5})?$").matches(d
 }
 
 // «Т-14e»: the smoke's second debug APK carries a higher versionCode, so the shell
-// has an update to take (-PkioskVersionCode=2). Debug only; a release keeps defaultConfig's.
+// has an update to take (-PkioskVersionCode=1000). Debug only; a release keeps defaultConfig's.
 val debugVersionCode: Int? = (findProperty("kioskVersionCode") as String?)?.trim()?.let {
     requireNotNull(it.toIntOrNull()?.takeIf { code -> code > 0 }) { "kioskVersionCode must be a positive integer, got: $it" }
 }
@@ -37,8 +37,8 @@ android {
         applicationId = "ua.net.svarog.kiosk"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         buildConfigField("String", "ORIGIN", "\"$productionOrigin\"")
         manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security"
     }

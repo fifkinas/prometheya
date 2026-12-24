@@ -4,6 +4,7 @@ speaks to, shaped as the plant's server answers them, and nothing more.
     python3 scripts/station-tablet/smoke_stub.py serve --port 8765 --log smoke-stub.log
     python3 scripts/station-tablet/smoke_stub.py read table state.json
     python3 scripts/station-tablet/smoke_stub.py crashes ua.net.svarog.kiosk logcat-*.txt
+    python3 scripts/station-tablet/smoke_stub.py centre window.xml "Не знімати"
 
 The emulator reaches the CI runner as `10.0.2.2`, so the debug shell built with
 `-PkioskOrigin=http://10.0.2.2:8765` opens this server's `/station`. Plain
@@ -24,16 +25,23 @@ What the shell really exchanges, copied, not invented:
   `_record` / `record_home_beat`, the screen as `tablet_screen.wire` writes it;
 - `POST …/station/tablet-shell` -- the shell's own native request
   (`Backend/api/routers/production.py`, `services/tablet_shell.py`): the kiosk
-  cookie or 401, a device that never beat 404, else `{commands, pin, shell}`;
-- `POST …/station/tablet-beat/commands/<id>/ack` -- 404, no command is ever sent;
+  cookie or 401, a device that never beat 404, else `{commands, pin, shell}`; a
+  command is handed once, and while it waits the beat's `shell_mark` differs;
+- `POST …/station/tablet-beat/commands/<id>/ack` -- 200 for a command that was
+  handed out, 404 for any other;
 - `GET /kiosk/<name>.apk` -- the offered APK, or 404 as nginx's `try_files`.
 
 Beside them, the harness's own routes under `/smoke/`, which the shell never
 calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
 `/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
-the script reads `GET /smoke/state` and steers the screen and the offer by
-`POST /smoke/control`. A request to any other path is answered 404 and kept,
-so a document the load gate should have refused shows up in the state.
+the script reads `GET /smoke/state` and steers the screen, the offer and the one
+waiting command by `POST /smoke/control`, which can also let the browser keep
+`/station` (`keep_page`) and take the site away (`down`): then nobody but the
+script gets an answer, and the page loads without the site. The plant's page does
+so from its service worker, which `http://10.0.2.2`, no secure context, cannot
+have; to the shell the two are the same load that does not fail. A request to any
+other path is answered 404 and kept, so a document the load gate should have
+refused shows up in the state.
 """
 
 from __future__ import annotations
@@ -48,6 +56,7 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from xml.etree import ElementTree
 
 PREFIX = "/api/v1/production/station"
 TABLE = "w1_0"
@@ -72,7 +81,14 @@ NO_COOKIE = "Стіл заблоковано. Введіть пароль пла
 # and a form post, both to a document of our origin outside `/station`.
 PROBES = [{"method": "GET", "path": "/panel"}, {"method": "POST", "path": "/panel"}]
 
-# `TabletBeat` in `Backend/api/routers/production.py`: (type, max length).
+# The harness's own two addresses: they answer also while the site is `down`.
+HARNESS = ("/smoke/state", "/smoke/control")
+
+# The two acts of the site's shell box (`ShellCommand` in `ShellOrders.kt`).
+COMMANDS = ("open_tablet", "retire_kiosk")
+
+# `TabletBeat` in `Backend/api/routers/production.py`: (type, max length). `object`
+# is a field the server takes in any shape («Т-17a»).
 BEAT_FIELDS = {
     "model": (str, 200),
     "app": (str, 100),
@@ -82,6 +98,10 @@ BEAT_FIELDS = {
     "screen_lock": (str, 16),
     "screen_lock_cleared_at": (int, None),
     "dark_proven": (bool, None),
+    "outbox": (int, None),
+    "storage_persisted": (bool, None),
+    "battery_status": (object, None),
+    "ap": (object, None),
 }
 
 
@@ -103,10 +123,10 @@ def screen_wire(want: str, until: str | None, by_schedule: bool, now: str) -> di
     }
 
 
-def shell_mark(offer: dict | None) -> str:
-    """`tablet_shell.shell_mark`: no command waits and no PIN is set, so only the offer moves it."""
+def shell_mark(offer: dict | None, waiting: str | None = None) -> str:
+    """`tablet_shell.shell_mark`: the waiting command, no PIN, the offer."""
     seed = "|".join(
-        ("-", "-", str(offer["version_code"]) if offer is not None else "-")
+        (waiting or "-", "-", str(offer["version_code"]) if offer is not None else "-")
     )
     return hashlib.sha256(seed.encode()).hexdigest()[:16]
 
@@ -158,12 +178,25 @@ class State:
         self.events: list[dict] = []
         self.errors: list[dict] = []
         self.shell_asks: list[dict] = []
+        self.command: dict | None = None
+        self.commands_given: dict[str, str] = {}
+        self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
+        self.keep_page = False
+        self.kept_pages = 0
+        self.down = False
+        self.unanswered: list[dict] = []
 
     def control(self, change: dict) -> dict:
-        """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null, offer_version?: int}`."""
+        """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
+        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, keep_page?: bool,
+        down?: bool}`."""
         with self.lock:
+            if "keep_page" in change:
+                self.keep_page = bool(change["keep_page"])
+            if "down" in change:
+                self.down = bool(change["down"])
             if change.get("screen") in ("on", "off"):
                 self.screen = change["screen"]
                 self.screen_until = change.get("until")
@@ -183,10 +216,20 @@ class State:
                         "sha256": hashlib.sha256(data).hexdigest(),
                         "path": APK_PATH,
                     }
+            if "command" in change:
+                if change["command"] not in COMMANDS:
+                    raise ValueError(f"command must be one of {COMMANDS}")
+                number = len(self.commands_given) + 1
+                self.command = {"id": f"smoke-{number}", "kind": change["command"]}
+                if "minutes" in change:
+                    self.command["minutes"] = int(change["minutes"])
             return {
                 "screen": self.screen,
                 "until": self.screen_until,
                 "offer": self.offer,
+                "command": self.command,
+                "keep_page": self.keep_page,
+                "down": self.down,
             }
 
     def snapshot(self) -> dict:
@@ -202,8 +245,12 @@ class State:
                 "events": list(self.events),
                 "errors": list(self.errors),
                 "shell_asks": list(self.shell_asks),
+                "acks": list(self.acks),
                 "apk_served": self.apk_served,
                 "probes_given": self.probes_given,
+                "kept_pages": self.kept_pages,
+                "down": self.down,
+                "unanswered": list(self.unanswered),
             }
 
 
@@ -228,6 +275,10 @@ PAGE = """<!doctype html>
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
     return;
   }
+  // A scanner is a keyboard: a digit reaches the page only while the page has the focus.
+  document.addEventListener("keydown", function (e) {
+    if (/^[0-9]$/.test(e.key)) post("/smoke/key", {});
+  });
   var next = 0;
   var waiting = {};
   port.onmessage = function (event) {
@@ -288,6 +339,9 @@ PAGE = """<!doctype html>
         bursts: [],
         touches: 0
       };
+      // Copied as they come: a shell that leaves one out must show here as an absent key.
+      if ("battery_status" in info) body.battery_status = info.battery_status;
+      if ("ap" in info) body.ap = info.ap;
       var url = table ? PREFIX + "/" + encodeURIComponent(table) + "/tablet" : PREFIX + "/tablet-beat";
       return post("/smoke/info", { call: call, path: location.pathname, info: info }).then(function (harness) {
         return post(url, body).then(function (envelope) {
@@ -350,8 +404,7 @@ def make_handler(state: State, log):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for name, value in (extra or {}).items():
+            for name, value in {"Cache-Control": "no-store", **(extra or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
@@ -372,9 +425,25 @@ def make_handler(state: State, log):
                     }
                 )
 
+        def _gone(self) -> bool:
+            """While the site is `down`: the connection is closed without a word, and that is kept."""
+            path = self.path.split("?", 1)[0]
+            if not state.down or path in HARNESS:
+                return False
+            body = self._body() if path == "/smoke/info" else None
+            entry = {"at": now_iso(), "method": self.command, "path": path}
+            if isinstance(body, dict):
+                entry["call"] = body.get("call")
+            with state.lock:
+                state.unanswered.append(entry)
+            self.close_connection = True
+            return True
+
         # -- verbs -----------------------------------------------------------
 
         def do_GET(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             if path == "/station" or TABLE_RE.match(path):
@@ -383,6 +452,10 @@ def make_handler(state: State, log):
                     extra["Set-Cookie"] = (
                         f"{KIOSK_COOKIE}=smoke-{secrets.token_hex(8)}; Path=/; HttpOnly; SameSite=Lax"
                     )
+                with state.lock:
+                    if state.keep_page and path == "/station":
+                        extra["Cache-Control"] = "max-age=86400"
+                        state.kept_pages += 1
                 page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
                 self._send(200, page, "text/html; charset=utf-8", extra)
                 return
@@ -404,6 +477,8 @@ def make_handler(state: State, log):
             self._send(404, b"not here", "text/plain")
 
         def do_POST(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -420,11 +495,9 @@ def make_handler(state: State, log):
             if path == f"{PREFIX}/tablet-shell":
                 self._shell(body)
                 return
-            if ACK_RE.match(path):
-                if self._cookie() is None:
-                    self._json(401, {"detail": NO_COOKIE})
-                else:
-                    self._json(404, {"detail": NO_SUCH_COMMAND})
+            match = ACK_RE.match(path)
+            if match:
+                self._ack(match.group(1), body)
                 return
             self._send(404, b"not here", "text/plain")
 
@@ -461,7 +534,8 @@ def make_handler(state: State, log):
                 }
                 # `station_tablets.record_beat`: the mark rides only a tablet whose app says «Прометея…».
                 if str(body.get("app") or "").startswith("Прометея"):
-                    answer["shell_mark"] = shell_mark(state.offer)
+                    waiting = state.command["id"] if state.command else None
+                    answer["shell_mark"] = shell_mark(state.offer, waiting)
             if table is None:
                 answer["bound"] = TABLE
             self._json(200, {"status": "success", "data": answer})
@@ -472,6 +546,11 @@ def make_handler(state: State, log):
             with state.lock:
                 known = isinstance(device_id, str) and device_id in state.devices
                 offer = state.offer
+                commands = []
+                if cookie and known and state.command is not None:
+                    commands.append(state.command)
+                    state.commands_given[state.command["id"]] = state.command["kind"]
+                    state.command = None
             if not cookie:
                 status, value = 401, {"detail": NO_COOKIE}
             elif not isinstance(device_id, str) or not 8 <= len(device_id) <= 64:
@@ -485,7 +564,7 @@ def make_handler(state: State, log):
                 status = 200
                 value = {
                     "status": "success",
-                    "data": {"commands": [], "pin": None, "shell": offer},
+                    "data": {"commands": commands, "pin": None, "shell": offer},
                 }
             with state.lock:
                 state.shell_asks.append(
@@ -494,9 +573,24 @@ def make_handler(state: State, log):
                         "device_id": device_id,
                         "cookie": cookie,
                         "status": status,
+                        "body": body,
                     }
                 )
             self._json(status, value)
+
+        def _ack(self, command_id: str, body: object) -> None:
+            if self._cookie() is None:
+                self._json(401, {"detail": NO_COOKIE})
+                return
+            with state.lock:
+                kind = state.commands_given.get(command_id)
+                if kind is not None:
+                    said = body.get("status") if isinstance(body, dict) else None
+                    state.acks.append({"at": now_iso(), "kind": kind, "status": said})
+            if kind is None:
+                self._json(404, {"detail": NO_SUCH_COMMAND})
+            else:
+                self._json(200, {"status": "success", "data": None})
 
         # -- the harness's routes --------------------------------------------
 
@@ -615,12 +709,22 @@ def table_reading(state: dict) -> tuple[bool, str]:
         problems.append("the beat's battery")
     if not isinstance(scanner.get("present"), bool):
         problems.append("scanner.present")
+    # «Т-17a»: the key is there on both roads. Its value may be null, and the
+    # emulator's own access point proves nothing about the hall's.
+    asks = _bodies(state.get("shell_asks"))
+    if "ap" not in body:
+        problems.append("the beat's ap")
+    if not asks or "ap" not in asks[-1]:
+        problems.append("the shell's own request's ap")
+    if "battery_status" not in body:
+        problems.append("the beat's battery_status")
     if problems:
         return False, "missing or wrong: " + ", ".join(problems)
     return True, (
         f"version {info['version']} (code {info.get('version_code')}), device {device[:8]}..., "
         f"battery {info['charge']}, scanner.present={scanner['present']}, "
-        f"locked={info.get('locked')}, device_owner={info.get('device_owner')}"
+        f"locked={info.get('locked')}, device_owner={info.get('device_owner')}, "
+        f"battery_status={body['battery_status']}, ap={json.dumps(body['ap'])}"
     )
 
 
@@ -660,6 +764,67 @@ def served_reading(state: dict) -> tuple[bool, str]:
     served = state.get("apk_served", 0)
     detail = f"{len(asks)} orders asks ({len(answered)} answered with the cookie), APK served {served}x"
     return bool(answered) and served >= 1, detail
+
+
+def acked_reading(state: dict, kind: str, count: int) -> tuple[bool, str]:
+    """S9, S10: the shell answered `done` to [count] commands of [kind]."""
+    said = [
+        a.get("status")
+        for a in state.get("acks", [])
+        if isinstance(a, dict) and a.get("kind") == kind
+    ]
+    return said.count("done") >= count, f"{kind}: acks {said}"
+
+
+def kept_reading(state: dict) -> tuple[bool, str]:
+    """S11: `/station` went out as a page the browser may keep, so the next load needs no site."""
+    kept = state.get("kept_pages", 0)
+    return kept > 0, f"/station sent to be kept {kept}x"
+
+
+def offline_reading(state: dict) -> tuple[bool, str]:
+    """S11: a page loaded and ran with the site away, and no document was asked of the site.
+
+    A freshly loaded page says `hello` first, so its unanswered `hello` is a page that began
+    after the site went; a `GET /station` among the unanswered means it was not the cache's.
+    """
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    asked = [
+        u.get("path")
+        for u in unanswered
+        if u.get("method") == "GET"
+        and re.match(r"/station(/|$)", str(u.get("path", "")))
+    ]
+    if asked:
+        return False, f"the page was asked of the site: {', '.join(map(str, asked))}"
+    if not any(u.get("call") == "hello" for u in unanswered):
+        return False, f"no page began without the site ({len(unanswered)} unanswered)"
+    return (
+        True,
+        f"a page began without the site, from its cache ({len(unanswered)} unanswered)",
+    )
+
+
+def typed_reading(state: dict) -> tuple[bool, str]:
+    """S11: digits the page took while the site was away, so no box of the shell's had the focus."""
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    took = sum(u.get("path") == "/smoke/key" for u in unanswered)
+    return took > 0, f"the page took {took} digits"
+
+
+def centre(window: str, text: str) -> tuple[int, int] | None:
+    """S9, S11: the middle of the view saying [text] in a `uiautomator dump`, or None."""
+    try:
+        root = ElementTree.fromstring(window)
+    except ElementTree.ParseError:
+        return None
+    for node in root.iter("node"):
+        bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+        # A Button may draw its words in capitals; the dump then says them so.
+        if bounds and node.get("text", "").casefold() == text.casefold():
+            left, top, right, bottom = map(int, bounds.groups())
+            return (left + right) // 2, (top + bottom) // 2
+    return None
 
 
 def crashes(package: str, lines: list[str]) -> list[str]:
@@ -748,6 +913,14 @@ def _read(argv: list[str]) -> int:
         holds, detail = version_reading(state, int(rest[0]))
     elif name == "served":
         holds, detail = served_reading(state)
+    elif name == "acked":
+        holds, detail = acked_reading(state, rest[0], int(rest[1]))
+    elif name == "kept":
+        holds, detail = kept_reading(state)
+    elif name == "offline":
+        holds, detail = offline_reading(state)
+    elif name == "typed":
+        holds, detail = typed_reading(state)
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -766,8 +939,12 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served <state.json>, or version <state.json> <code>",
+        help="table|gate|served|kept|offline|typed <state.json>, "
+        "version <state.json> <code>, or acked <state.json> <kind> <count>",
     )
+    middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")
+    middle.add_argument("window", type=Path)
+    middle.add_argument("text")
     crash = sub.add_parser(
         "crashes", help="crashes and ANRs of a package in logcat files"
     )
@@ -790,6 +967,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(detail, flush=True)
         return 0 if holds else 1
+    if args.command == "centre":
+        found_at = centre(
+            args.window.read_text(encoding="utf-8", errors="replace"), args.text
+        )
+        if found_at is not None:
+            print(*found_at)
+        return 0 if found_at is not None else 1
     if args.command == "crashes":
         lines: list[str] = []
         for path in args.files:

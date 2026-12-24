@@ -160,6 +160,10 @@ class ShapesFromThePlant(unittest.TestCase):
             self.assertIn(call.replace("'", '"'), smoke_stub.PAGE)
         self.assertIn("args.shell_mark = shellMark", shell_ts)
         self.assertIn("args.shell_mark = data.shell_mark", smoke_stub.PAGE)
+        # «Т-17a»: both new fields are copied, on the page and here.
+        for field in ("battery_status", "ap"):
+            self.assertIn(f"{field}:", shell_ts)
+            self.assertIn(f"body.{field} = info.{field}", smoke_stub.PAGE)
 
     def test_refusal_sentences_are_the_servers(self):
         shell = (ROOT / "Backend" / "services" / "tablet_shell.py").read_text(
@@ -212,6 +216,8 @@ def beat_body(app: str = "Прометея 1.0.0") -> dict:
         "screen_lock_cleared_at": None,
         "bursts": [],
         "touches": 0,
+        "battery_status": "full",
+        "ap": None,
     }
 
 
@@ -339,6 +345,38 @@ class Routes(unittest.TestCase):
         )
         self.assertEqual(status, 404)
 
+    def test_a_command_is_handed_once_and_its_ack_is_taken(self):
+        self.client.get("/station")
+        ask = f"{smoke_stub.PREFIX}/tablet-shell"
+        _, quiet = self.client.post(f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body())
+        status, _ = self.client.post("/smoke/control", {"command": "reboot"})
+        self.assertEqual(status, 400)
+        self.client.post("/smoke/control", {"command": "open_tablet", "minutes": 1})
+        _, waits = self.client.post(f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body())
+        self.assertNotEqual(quiet["data"]["shell_mark"], waits["data"]["shell_mark"])
+        body = {"device_id": DEVICE, "ap": None}
+        command = {"id": "smoke-1", "kind": "open_tablet", "minutes": 1}
+        self.assertEqual(self.client.post(ask, body)[1]["data"]["commands"], [command])
+        self.assertEqual(self.client.post(ask, body)[1]["data"]["commands"], [])
+        self.assertEqual(self.state.snapshot()["shell_asks"][-1]["body"], body)
+        status, _ = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-beat/commands/smoke-1/ack",
+            {"device_id": DEVICE, "status": "done", "error": ""},
+        )
+        self.assertEqual(status, 200)
+        state = self.state.snapshot()
+        self.assertTrue(smoke_stub.acked_reading(state, "open_tablet", 1)[0])
+        self.assertFalse(smoke_stub.acked_reading(state, "open_tablet", 2)[0])
+        self.assertFalse(smoke_stub.acked_reading(state, "retire_kiosk", 1)[0])
+
+    def test_a_beat_takes_the_access_point_in_any_shape(self):
+        self.client.get("/station")
+        for ap in (None, {"state": "ok", "id": "00:13:10:85:fe:01"}, "nonsense", 5):
+            status, _ = self.client.post(
+                f"{smoke_stub.PREFIX}/tablet-beat", {**beat_body(), "ap": ap}
+            )
+            self.assertEqual(status, 200, ap)
+
     def test_the_screen_follows_the_harness(self):
         self.client.get("/station")
         until = "2030-01-01T00:00:00+00:00"
@@ -382,6 +420,54 @@ class Routes(unittest.TestCase):
         paths = [r["path"] for r in self.state.snapshot()["requests"]]
         self.assertIn("/panel", paths)
 
+    def test_a_site_that_is_down_answers_nobody_but_the_harness(self):
+        self.client.get("/station")
+        self.client.post("/smoke/control", {"down": True})
+        beat = f"{smoke_stub.PREFIX}/w1_0/tablet"
+        for ask in (
+            lambda: self.client.get("/station/w1_0"),
+            lambda: self.client.post("/smoke/info", {"call": "hello", "path": "/"}),
+            lambda: self.client.post(beat, beat_body()),
+        ):
+            with self.assertRaises(OSError):
+                ask()
+        status, raw, _ = self.client.get("/smoke/state")
+        state = json.loads(raw)
+        self.assertEqual((status, state["down"], state["beats"]), (200, True, []))
+        self.assertEqual(
+            [(u["method"], u["path"], u.get("call")) for u in state["unanswered"]],
+            [
+                ("GET", "/station/w1_0", None),
+                ("POST", "/smoke/info", "hello"),
+                ("POST", beat, None),
+            ],
+        )
+        self.client.post("/smoke/control", {"down": False})
+        self.assertEqual(self.client.post(beat, beat_body())[0], 200)
+
+    def test_a_digit_the_page_took_is_read_while_the_site_is_down(self):
+        self.client.post("/smoke/control", {"down": True})
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot())[0])
+        with self.assertRaises(OSError):
+            self.client.post("/smoke/key", {})
+        self.assertTrue(smoke_stub.typed_reading(self.state.snapshot())[0])
+        self.assertIn('post("/smoke/key"', smoke_stub.PAGE)
+
+    def test_the_browser_may_keep_the_station_page_only_when_told(self):
+        def cache(path: str) -> list[str]:
+            return self.client.get(path)[2].get_all("Cache-Control")
+
+        self.assertEqual(cache("/station"), ["no-store"])
+        self.client.post("/smoke/control", {"keep_page": True})
+        self.assertEqual(cache("/station"), ["max-age=86400"])
+        self.assertEqual(cache("/station/w1_0"), ["no-store"])
+        self.assertEqual(cache("/smoke/state"), ["no-store"])
+        self.assertEqual(self.state.snapshot()["kept_pages"], 1)
+        # Why the smoke plays it: the plant's worker answers `/station` without the site.
+        config = (ROOT / "Frontend" / "vite.config.ts").read_text(encoding="utf-8")
+        denied = config.split("navigateFallbackDenylist: [", 1)[1].split("]", 1)[0]
+        self.assertNotIn("station", denied)
+
     def test_the_page_script_is_well_formed(self):
         page = smoke_stub.PAGE % {"prefix": smoke_stub.PREFIX}
         self.assertNotIn("%(", page)
@@ -414,7 +500,9 @@ def _state(info: dict | None = None, battery: int | None = 100, **over) -> dict:
         ],
         "requests": [],
         "probes_given": 2,
-        "shell_asks": [],
+        "shell_asks": [
+            {"status": 401, "cookie": False, "body": {"device_id": DEVICE, "ap": None}}
+        ],
         "apk_served": 0,
     }
     state.update(over)
@@ -440,6 +528,18 @@ class Readings(unittest.TestCase):
         self.assertEqual(
             (holds, detail), (False, "missing or wrong: the beat's battery")
         )
+        # «Т-17a»: an absent key fails on either road; a null does not.
+        for field in ("ap", "battery_status"):
+            silent = _state()
+            del silent["beats"][0]["body"][field]
+            holds, detail = smoke_stub.table_reading(silent)
+            self.assertEqual(
+                (holds, detail), (False, f"missing or wrong: the beat's {field}")
+            )
+        for asks in ([], [{"status": 200, "body": {"device_id": DEVICE}}]):
+            holds, detail = smoke_stub.table_reading(_state(shell_asks=asks))
+            self.assertFalse(holds)
+            self.assertIn("the shell's own request's ap", detail)
         home_only = _state()
         home_only["infos"][0]["body"]["path"] = "/station"
         self.assertFalse(smoke_stub.table_reading(home_only)[0])
@@ -461,6 +561,35 @@ class Readings(unittest.TestCase):
         self.assertTrue(smoke_stub.served_reading(asked)[0])
         no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
         self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
+
+    def test_kept_and_offline_readings(self):
+        self.assertFalse(smoke_stub.kept_reading(_state())[0])
+        self.assertTrue(smoke_stub.kept_reading(_state(kept_pages=1))[0])
+
+        hello = {"method": "POST", "path": "/smoke/info", "call": "hello"}
+        beat = {"method": "POST", "path": f"{smoke_stub.PREFIX}/w1_0/tablet"}
+        page = {"method": "GET", "path": "/station/w1_0"}
+        for unanswered, holds in (
+            ([hello, beat], True),
+            ([beat, {**hello, "call": "info"}], False),
+            ([hello, beat, page], False),
+            ([], False),
+        ):
+            reading = smoke_stub.offline_reading(_state(unanswered=unanswered))
+            self.assertEqual(reading[0], holds, reading[1])
+
+    def test_the_middle_of_a_button_in_a_window_dump(self):
+        window = (
+            '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+            '<node text="" bounds="[0,0][1280,800]">'
+            '<node text="Не знімати" bounds="[500,600][780,660]" />'
+            "</node></hierarchy>"
+        )
+        self.assertEqual(smoke_stub.centre(window, "Не знімати"), (640, 630))
+        capitals = window.replace("Не знімати", "НЕ ЗНІМАТИ")
+        self.assertEqual(smoke_stub.centre(capitals, "Не знімати"), (640, 630))
+        self.assertIsNone(smoke_stub.centre(window, "Повторити"))
+        self.assertIsNone(smoke_stub.centre("ERROR: could not get idle state.", "x"))
 
     def test_crashes_are_ours_only(self):
         lines = [

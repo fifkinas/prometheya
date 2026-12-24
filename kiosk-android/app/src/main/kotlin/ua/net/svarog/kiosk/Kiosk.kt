@@ -319,11 +319,12 @@ class Store(context: Context) {
 }
 
 /**
- * P-154 D1.3 -- what the screen-lock clear needs, in device-protected storage, so
- * it is readable on a locked boot, before anybody has unlocked the tablet: the
- * reset token (32 random bytes made at the first start as the owner; never in a
- * log or the bridge) and what the last check found. Nothing else lives here; the
- * rest of the shell's state stays in credential-encrypted storage ([Store]).
+ * P-154 D1.3 -- what a locked boot needs, in device-protected storage, so it is
+ * readable before anybody has unlocked the tablet: the reset token (32 random
+ * bytes made at the first start as the owner; never in a log or the bridge), what
+ * the last screen-lock check found, and the mark of an unfinished «Зняти кіоск».
+ * Nothing else lives here; the rest of the shell's state stays in
+ * credential-encrypted storage ([Store]).
  */
 class LockedStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -334,6 +335,15 @@ class LockedStore(context: Context) {
         set(value) {
             val edit = prefs.edit()
             if (value == null) edit.remove(K_RESET_TOKEN) else edit.putString(K_RESET_TOKEN, value.joinToString("") { "%02x".format(it) })
+            edit.commit()
+        }
+
+    /** P-234 A2: «Зняти кіоск» has begun; every start of the shell finishes it before anything else. */
+    var retiring: Boolean
+        get() = prefs.getBoolean(K_RETIRING, false)
+        set(value) {
+            val edit = prefs.edit()
+            if (value) edit.putBoolean(K_RETIRING, true) else edit.remove(K_RETIRING)
             edit.commit()
         }
 
@@ -349,6 +359,7 @@ class LockedStore(context: Context) {
 
     private companion object {
         const val K_RESET_TOKEN = "reset_token"
+        const val K_RETIRING = "retiring"
         const val K_SCREEN_LOCK = "screen_lock"
         const val K_SCREEN_LOCK_AT = "screen_lock_cleared_at"
     }

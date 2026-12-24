@@ -9,12 +9,15 @@ import android.app.admin.SystemUpdatePolicy
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import java.security.SecureRandom
+import ua.net.svarog.kiosk.core.HomeDoor
+import ua.net.svarog.kiosk.core.OpenWindow
+import ua.net.svarog.kiosk.core.PlaceGrant
 import ua.net.svarog.kiosk.core.Restrictions
+import ua.net.svarog.kiosk.core.Retire
 import ua.net.svarog.kiosk.core.UnlockWindow
 
 /**
@@ -35,28 +38,30 @@ object Policies {
 
     fun isOwner(context: Context): Boolean = dpm(context).isDeviceOwnerApp(context.packageName)
 
-    /** P-154 D1.2: the one list, read here and by [Doors.retire]. */
-    fun restrictions(): List<String> = Restrictions.always(Build.VERSION.SDK_INT, release = !BuildConfig.DEBUG)
+    /** The policies hold: the shell is the owner and no «Зняти кіоск» is under way. */
+    fun inForce(context: Context): Boolean = isOwner(context) && !LockedStore(context).retiring
+
+    /** P-154 D1.2: the one list, lifted whole by [Doors.retire]; an open window has its own exception. */
+    private fun restrictions(): List<String> =
+        Restrictions.now(Build.VERSION.SDK_INT, release = !BuildConfig.DEBUG, windowOpen = Kiosk.unlocked)
 
     fun apply(context: Context) {
+        // P-234 A2: a «Зняти кіоск» the last process did not finish is finished here, and nothing is applied.
+        if (Doors.finishRetire(context)) return
         if (!isOwner(context)) return
         val dpm = dpm(context)
         val admin = admin(context)
         val pkg = context.packageName
+        val acts = OwnerCalls(context)
         // Ours alone, always (P-154 D1.1): no Settings package ever joins the lock task.
         step("lock task packages") { dpm.setLockTaskPackages(admin, arrayOf(pkg)) }
         // No home, no recents, no notifications, no power menu inside the lock.
         step("lock task features") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE) }
-        step("persistent HOME") {
-            val home = IntentFilter(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                addCategory(Intent.CATEGORY_DEFAULT)
-            }
-            dpm.addPersistentPreferredActivity(admin, home, ComponentName(context, KioskActivity::class.java))
-        }
+        // Always, door 1's window included: there the activity hands Home on by itself («Т-14f»).
+        HomeDoor.takeBack(OwnerCalls.ours(context), acts)
         step("keyguard") { dpm.setKeyguardDisabled(admin, true) }
         step("status bar") { dpm.setStatusBarDisabled(admin, !Kiosk.unlocked) }
-        for (restriction in restrictions()) step(restriction) { dpm.addUserRestriction(admin, restriction) }
+        for (restriction in restrictions()) acts.setRestriction(restriction, on = true)
         // A release build closes adb (it is in the list); the bench's debug build keeps it open.
         if (BuildConfig.DEBUG) {
             step("debugging open") { dpm.clearUserRestriction(admin, Restrictions.DEBUGGING_FEATURES) }
@@ -81,6 +86,13 @@ object Policies {
                 )
             }
         }
+        // A13-S3: `usbPulse` switches the data lines back on by a timer in memory, the policy
+        // outlives the process, and a scanner without them is dead until somebody says «on».
+        if (Build.VERSION.SDK_INT >= 31) {
+            step("usb data on") { if (!dpm.isUsbDataSignalingEnabled) dpm.setUsbDataSignalingEnabled(true) }
+        }
+        // «Т-17a»: for the access point's id alone (`AccessPoint.kt`).
+        for (refused in PlaceGrant.take(Build.VERSION.SDK_INT, acts)) Log.w(TAG, "not granted: $refused")
         ScreenLock.keep(context)
     }
 
@@ -113,7 +125,7 @@ object ScreenLock {
     const val STUCK = "stuck"
 
     fun keep(context: Context) {
-        if (!Policies.isOwner(context)) return
+        if (!Policies.inForce(context)) return
         val dpm = Policies.dpm(context)
         val admin = Policies.admin(context)
         val secure = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
@@ -152,9 +164,10 @@ object ScreenLock {
 
 /**
  * The way out (P-144 D9 as P-154 D1 and D2 changed it). Door 1 (`open_tablet`)
- * and «Зняти кіоск» (`retire_kiosk`) arrive only as orders the shell fetched itself ([Orders]); the bridge cannot ask for either. The offline door
- * is the PIN on the «Немає зв'язку» card, and opens the shell's own Wi-Fi card
- * ([OfflineCard]) inside the lock task -- never Android's Settings.
+ * and «Зняти кіоск» (`retire_kiosk`) arrive only as orders the shell fetched
+ * itself ([Orders]); the bridge cannot ask for either. The offline door is the PIN
+ * on the «Немає зв'язку» card, and opens the shell's own Wi-Fi card ([OfflineCard])
+ * inside the lock task -- never Android's Settings.
  */
 object Doors {
     const val ACTION_RELOCK = "ua.net.svarog.kiosk.RELOCK"
@@ -170,25 +183,30 @@ object Doors {
         val window = UnlockWindow.open(UnlockWindow.Kind.SITE, minutes, now, Kiosk.boot)
         Kiosk.store.window = window
         Kiosk.activity?.leaveLockTask()
-        if (Policies.isOwner(context)) {
+        if (Policies.inForce(context)) {
             Policies.step("status bar open") { Policies.dpm(context).setStatusBarDisabled(Policies.admin(context), false) }
+            OpenWindow.begin(Build.VERSION.SDK_INT, OwnerCalls(context))
         }
+        // The Home button the window is for has to be seen.
+        Kiosk.activity?.dressSystemBars()
         armRelock(context, window.deadlineElapsedMs)
         return System.currentTimeMillis() + (window.deadlineElapsedMs - now)
     }
 
     /**
      * Ends any window without bringing the page forward: the allowlist back to
-     * ours alone, the status bar off, a screen lock set inside the window cleared
-     * (P-154 D1.3). A boot calls it before anything else.
+     * ours alone, the status bar off, location on and its settings shut, a screen
+     * lock set inside the window cleared (P-154 D1.3). A boot calls it before
+     * anything else.
      */
     fun closeWindow(context: Context) {
         Kiosk.store.window = UnlockWindow.CLOSED
-        if (Policies.isOwner(context)) {
+        if (Policies.inForce(context)) {
             val dpm = Policies.dpm(context)
             val admin = Policies.admin(context)
             Policies.step("lock task packages restored") { dpm.setLockTaskPackages(admin, arrayOf(context.packageName)) }
             Policies.step("status bar closed") { dpm.setStatusBarDisabled(admin, true) }
+            OpenWindow.end(Build.VERSION.SDK_INT, OwnerCalls(context))
             ScreenLock.keep(context)
         }
     }
@@ -206,28 +224,31 @@ object Doors {
      * «Зняти кіоск»: the shell gives up Device Owner, so a tablet can be retired
      * -- and the fleet rescued if the signing key is ever lost -- without a
      * factory reset. Reached only from the native card a person held for three
-     * seconds (P-154 D2.3). Lifts exactly the list [Policies.apply] set.
+     * seconds (P-154 D2.3). Lifts exactly the list [Policies.apply] set; the order
+     * of the steps, and what a kill between two of them does, are [Retire]'s.
      */
     fun retire(context: Context) {
         if (!Policies.isOwner(context)) return
-        val dpm = Policies.dpm(context)
-        val admin = Policies.admin(context)
-        Kiosk.activity?.leaveLockTask()
-        Policies.step("lock task packages cleared") { dpm.setLockTaskPackages(admin, emptyArray()) }
-        Policies.step("HOME cleared") { dpm.clearPackagePersistentPreferredActivities(admin, context.packageName) }
-        Policies.step("status bar") { dpm.setStatusBarDisabled(admin, false) }
-        Policies.step("keyguard") { dpm.setKeyguardDisabled(admin, false) }
-        for (r in Restrictions.everything(Build.VERSION.SDK_INT)) {
-            Policies.step("clear $r") { dpm.clearUserRestriction(admin, r) }
+        Retire.run(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
+        Log.i("PrometheyaKiosk", "retired: still the owner ${Policies.isOwner(context)}")
+        letGo(context)
+    }
+
+    /** P-234 A2: true when the last process left a retire unfinished; it is finished here. */
+    fun finishRetire(context: Context): Boolean {
+        val found = Retire.finish(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
+        if (found) {
+            Log.i("PrometheyaKiosk", "an unfinished retire: still the owner ${Policies.isOwner(context)}")
+            letGo(context)
         }
-        Policies.step("accessibility services") { dpm.setPermittedAccessibilityServices(admin, null) }
-        Policies.step("reset token") {
-            dpm.clearResetPasswordToken(admin)
-            LockedStore(context).resetToken = null
-        }
-        Policies.step("system updates") { dpm.setSystemUpdatePolicy(admin, null) }
-        @Suppress("DEPRECATION")
-        Policies.step("device owner") { dpm.clearDeviceOwnerApp(context.packageName) }
+        return found
+    }
+
+    /** A retired shell is an ordinary app: no service holds its process, the bars are back, and Home leaves it. */
+    private fun letGo(context: Context) {
+        if (Policies.isOwner(context)) return
+        KeepAliveService.stop(context)
+        Kiosk.activity?.dressSystemBars()
     }
 
     private fun relockIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

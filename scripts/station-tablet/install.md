@@ -179,6 +179,13 @@ Each line is done and seen, not assumed.
     dialog. A badge printed before the last «Видати новий бейдж» answers «Бейдж не діє.
     Новий видає бригадир або відділ кадрів.» — that is the old one, and it goes in the bin.
 
+**With our own shell instead of Fully** (A13-S3), once on the first Samsung: «Перезапустити USB» from
+the tablet's row, and within its two seconds the shell killed (the crash is played with
+`adb shell am crash ua.net.svarog.kiosk` on the debug build, with adb over Wi-Fi: the restart cuts
+the cable's adb too). The shell starts again by itself and
+switches the USB data lines on; the scanner must read after it. If it stays dead, the lines are still
+off: write it down before the tablet is restarted.
+
 ## 8. The two weeks (the pilot, «Т-6»)
 
 Read on the one table, written down daily by the brigadier: the battery level at the

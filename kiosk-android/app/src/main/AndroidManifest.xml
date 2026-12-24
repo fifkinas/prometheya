@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The tablet's own kiosk shell («Т-14», P-144). One page, one origin, Android's
-  own lock. No camera, no microphone, no location: the page asks for none of
-  them, so the manifest does not even name them (P-144 D3).
+  own lock. No camera and no microphone: the page asks for neither, so the
+  manifest does not even name them (P-144 D3). The location permission is here
+  for one thing alone, the id of the Wi-Fi access point the tablet is joined to
+  («Т-17a», P-234 D1): Android hides it without the permission. No location
+  service is called (NoLocationServiceTest), and the page gets no location: the
+  WebView's own stays switched off (KioskActivity).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -24,6 +28,18 @@
     <!-- The shell's own Wi-Fi card behind the service PIN (P-154 D1.1): WPA2-PSK, never Settings. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+    <!-- The access point's id («Т-17a»); granted by the Device Owner, handed back by «Зняти кіоск». -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- «Т-14f»: Android 11+ shows an app no other HOME unless it says it will ask. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
 
     <!--
       networkSecurityConfig is "@xml/network_security" (https only, system CAs) in

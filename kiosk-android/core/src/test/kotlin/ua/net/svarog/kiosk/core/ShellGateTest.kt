@@ -64,7 +64,7 @@ class ShellGateTest {
                 "no_install_unknown_sources", "no_factory_reset", "no_network_reset", "no_config_date_time",
                 "no_modify_accounts", "no_config_credentials", "no_control_apps", "no_config_vpn",
                 "no_system_error_dialogs", "no_create_windows", "disallow_config_private_dns",
-                "no_debugging_features",
+                "no_config_location", "no_debugging_features",
             ),
             release,
         )
@@ -72,9 +72,11 @@ class ShellGateTest {
     }
 
     @Test
-    fun `private dns from Android 10 and debugging in a release build only`() {
+    fun `private dns from Android 10, location from Android 11 and debugging in a release build only`() {
         assertFalse(Restrictions.CONFIG_PRIVATE_DNS in Restrictions.always(sdk = 28, release = true))
         assertTrue(Restrictions.CONFIG_PRIVATE_DNS in Restrictions.always(sdk = 29, release = true))
+        assertFalse(Restrictions.CONFIG_LOCATION in Restrictions.always(sdk = 29, release = true))
+        assertTrue(Restrictions.CONFIG_LOCATION in Restrictions.always(sdk = 30, release = true))
         assertFalse(Restrictions.DEBUGGING_FEATURES in Restrictions.always(sdk = 34, release = false))
         assertEquals(14, Restrictions.always(sdk = 28, release = false).size)
         // Retire lifts everything the list can ever hold, on any build.

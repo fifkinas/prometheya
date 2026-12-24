@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -39,6 +40,8 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import ua.net.svarog.kiosk.core.CornerTaps
+import ua.net.svarog.kiosk.core.HomeDoor
 import ua.net.svarog.kiosk.core.Messages
 import ua.net.svarog.kiosk.core.OrdersClient
 import ua.net.svarog.kiosk.core.ScreenClock
@@ -57,6 +60,7 @@ import ua.net.svarog.kiosk.core.ScreenClock
 class KioskActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var card: OfflineCard
+    private lateinit var corner: CornerTaps
     private lateinit var retireView: RetireCardView
     private var web: WebView? = null
     private lateinit var bridge: Bridge
@@ -68,6 +72,9 @@ class KioskActivity : Activity() {
     private var failedUrl: String? = null
     private var failures = 0
     private var pageLoaded = false
+
+    /** A fresh activity, whose own start may be a press of Home still to be passed on. */
+    private var homeWaits = false
 
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -92,7 +99,8 @@ class KioskActivity : Activity() {
         Kiosk.ownWakeAtMs = SystemClock.elapsedRealtime()
         setTurnScreenOn(true)
         root = FrameLayout(this)
-        card = OfflineCard(this, onRetry = { retryNow() })
+        card = OfflineCard(this, onRetry = { retryNow() }, onLeft = { focusPage() })
+        corner = CornerTaps(CornerTaps.CORNER_DP * resources.displayMetrics.density)
         setContentView(root)
         buildWebView()
         root.addView(card.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -105,7 +113,8 @@ class KioskActivity : Activity() {
             registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
         }
         Policies.apply(this)
-        KeepAliveService.start(this)
+        AccessPoint.start(this)
+        if (Policies.isOwner(this)) KeepAliveService.start(this)
         Kiosk.store.shellOffer()?.let { Updater.consider(this, it) }
         loadStart()
         ScreenController.evaluate(this)
@@ -113,19 +122,47 @@ class KioskActivity : Activity() {
         // P-154 D2.2: the shell asks for its own orders at start and every five minutes while lit.
         Orders.ask(this, "start")
         Orders.startLitAsks(this)
+        homeWaits = true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Doors.ACTION_RELOCK) enterLockTask()
+        passHomeOn(intent)
+    }
+
+    /**
+     * «Т-14f»: the shell stays the persistent HOME in door 1's window, on every Android, so
+     * a reboot inside it starts the shell and nothing else. There the shell itself hands the
+     * Home button on to the launcher; so it does after «Зняти кіоск» on Android 14, where
+     * Home can still lead here (`OwnerCalls.preferHome` says why).
+     */
+    private fun passHomeOn(intent: Intent?) {
+        if (intent?.hasCategory(Intent.CATEGORY_HOME) != true) return
+        if (!Kiosk.unlocked && Policies.isOwner(this)) return
+        val launcher = HomeDoor.launcher(OwnerCalls(this).homeApps(), packageName) ?: return
+        Policies.step("Home passed on to ${launcher.pkg}") {
+            startActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .setComponent(ComponentName(launcher.pkg, launcher.activity))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     override fun onResume() {
         super.onResume()
         Kiosk.activity = this
-        hideSystemBars()
-        if (!Kiosk.unlocked) enterLockTask()
+        AccessPoint.inFront = true
+        dressSystemBars()
+        if (Kiosk.unlocked) stayOutOfLockTask() else enterLockTask()
+        if (homeWaits) {
+            homeWaits = false
+            // Android locks a fresh start by itself ([stayOutOfLockTask] has just asked for the way
+            // out, a second from now, before this), and no launcher opens over a lock task.
+            Kiosk.main.postDelayed({ if (!isDestroyed) passHomeOn(intent) }, FRESH_START_MS)
+        }
         showRetireCard()
         focusPage()
     }
@@ -147,6 +184,7 @@ class KioskActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        AccessPoint.inFront = false
         CookieManager.getInstance().flush()
     }
 
@@ -165,7 +203,7 @@ class KioskActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            hideSystemBars()
+            dressSystemBars()
             focusPage()
         }
     }
@@ -177,7 +215,14 @@ class KioskActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) Kiosk.noteActivity()
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            Kiosk.noteActivity()
+            // Seen here, before the page, so no page can stand between a person and the PIN.
+            if (corner.tap(ev.x, ev.y, ev.eventTime)) {
+                card.openPin()
+                return true
+            }
+        }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -393,6 +438,17 @@ class KioskActivity : Activity() {
         }
     }
 
+    /**
+     * «Т-14f»: a shell started anew inside door 1's window is locked by Android itself
+     * (`if_whitelisted` in the manifest), whatever [onResume] thinks. Android reports the
+     * lock a moment after the start, so the second look is a second later; past that,
+     * [guardLock] looks every 30 s.
+     */
+    private fun stayOutOfLockTask() {
+        leaveLockTask()
+        Kiosk.main.postDelayed({ if (Kiosk.unlocked) leaveLockTask() }, FRESH_START_MS)
+    }
+
     fun leaveLockTask() {
         if (!inLockTask()) return
         try {
@@ -402,13 +458,21 @@ class KioskActivity : Activity() {
         }
     }
 
+    /** Android's bars: hidden in the kiosk, back in door 1's window («Т-14f») and on a tablet the shell does not own. */
     @Suppress("DEPRECATION")
-    private fun hideSystemBars() {
+    fun dressSystemBars() {
+        val shown = Kiosk.unlocked || !Policies.isOwner(this)
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.let {
+                if (shown) {
+                    it.show(WindowInsets.Type.systemBars())
+                    return
+                }
                 it.hide(WindowInsets.Type.systemBars())
                 it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
+        } else if (shown) {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         } else {
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -438,17 +502,20 @@ class KioskActivity : Activity() {
     }
 
     /**
-     * Every 30 s: a door past its time (its alarm lost or late) closes, and a
-     * tablet out of the lock task with no door open goes back into it -- whatever
-     * let it out.
+     * Every 30 s: a door past its time (its alarm lost or late) closes, a tablet
+     * out of the lock task with no door open goes back into it -- whatever let it
+     * out -- and one locked inside an open window leaves it.
      */
     private fun guardLock() {
         if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
             Log.w(TAG, "a door outlived its window: relocking")
             Doors.relock(this)
-        } else if (!Kiosk.unlocked && !inLockTask() && Policies.isOwner(this)) {
+        } else if (!Kiosk.unlocked && !inLockTask() && Policies.inForce(this)) {
             Log.w(TAG, "out of the lock task with no door open: relocking")
             Doors.relock(this)
+        } else if (Kiosk.unlocked && inLockTask()) {
+            Log.w(TAG, "in the lock task inside an open window: leaving it")
+            leaveLockTask()
         }
     }
 
@@ -458,5 +525,8 @@ class KioskActivity : Activity() {
         private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
         private const val SILENT_PAGE_MS = 5 * 60_000L
         private const val WATCHDOG_MS = 30_000L
+
+        /** By then Android has put a fresh start into the lock task and says so. */
+        private const val FRESH_START_MS = 1_000L
     }
 }

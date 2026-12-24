@@ -610,6 +610,10 @@ export interface TabletBeatBody {
     outbox?: number;
     /** «СК-56», P-236a D3: `navigator.storage.persisted()`; absent until the page asked. */
     storage_persisted?: boolean;
+    /** «Т-17a»: whether the battery is really charging; `plugged` says only that a cable is in. */
+    battery_status?: 'charging' | 'full' | 'not_charging' | 'discharging' | null;
+    /** «Т-17a»: the Wi-Fi access point as our shell's `info.ap` says it (`docs/stations.md`). */
+    ap?: Record<string, unknown> | null;
 }
 
 /**

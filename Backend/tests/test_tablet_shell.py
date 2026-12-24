@@ -12,6 +12,7 @@ APK offer comes from a manifest that must be well formed.
 
 import hashlib
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -126,6 +127,7 @@ def kiosk_password(monkeypatch):
 @pytest.fixture(autouse=True)
 async def nothing_is_carried_between_tests(monkeypatch, tmp_path):
     tablets.reset()
+    tablet_shell.forget_access_points()
     # No APK lies on a test server unless a test puts one there.
     monkeypatch.setattr(tablet_shell, "MANIFEST", tmp_path / "kiosk_shell.json")
     tablet_shell.forget_manifest()
@@ -159,17 +161,19 @@ async def beat(client, tablet: Tablet, code: str = "sh_1", app: str = SHELL, **f
     )
 
 
-async def home_beat(client, tablet: Tablet, app: str = SHELL):
+async def home_beat(client, tablet: Tablet, app: str = SHELL, **fields):
     return await client.post(
         "/api/v1/production/station/tablet-beat",
-        json={"device_id": tablet.device, "app": app},
+        json={"device_id": tablet.device, "app": app, **fields},
         headers=tablet.cookie,
     )
 
 
-async def orders(client, tablet: Tablet, cookie: dict | None = None):
+async def orders(client, tablet: Tablet, cookie: dict | None = None, **fields):
     return await client.post(
-        ORDERS, json={"device_id": tablet.device}, headers=cookie or tablet.cookie
+        ORDERS,
+        json={"device_id": tablet.device, **fields},
+        headers=cookie or tablet.cookie,
     )
 
 
@@ -530,3 +534,152 @@ async def test_the_screen_lock_line_comes_from_the_shells_info(
     }
     await beat(client, tablet, screen_lock="nonsense")
     assert (await row_on_the_page(client, keeper, tablet_id))["screen_lock"] is None
+
+
+# --------------------------------------------------------------------------
+# «Т-17a»: the access point and the battery's word, before anything reads them
+# --------------------------------------------------------------------------
+
+AP = {
+    "state": "ok",
+    "via": "callback",
+    "id": "9c:53:22:0a:1b:2c",
+    "rssi": -51,
+    "freq": 5180,
+    "age": 4,
+    "grant": True,
+    "can_grant": True,
+    "loc_on": True,
+}
+
+
+def access_point_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "access point:" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"ap": AP, "battery_status": "not_charging"},
+        {"ap": None, "battery_status": None},
+        {"ap": "nonsense", "battery_status": 5},
+        {"ap": [1, {"state": "ok"}], "battery_status": {"a": "b"}},
+        {"ap": {"state": ["ok"], "id": {"x": 1}, "extra": "y" * 5000}},
+    ],
+)
+async def test_the_new_fields_are_taken_in_any_shape_and_change_no_row(db, client, said):
+    await a_table(db)
+    tablet = Tablet()
+    assert (await beat(client, tablet)).status_code == 200
+
+    def kept(row: StationTablet) -> dict:
+        moving = {"last_seen_at", "updated_at"}
+        return {
+            c.key: getattr(row, c.key) for c in StationTablet.__table__.c if c.key not in moving
+        }
+
+    before = kept(await the_row(db))
+    assert (await beat(client, tablet, **said)).status_code == 200
+    assert kept(await the_row(db)) == before, "nothing is stored before «Т-17b»"
+    answered = await home_beat(client, tablet, **said)
+    assert answered.status_code == 200, answered.text
+    asked = await orders(client, tablet, ap=said["ap"])
+    assert asked.status_code == 200, asked.text
+    assert set(asked.json()["data"]) == {"commands", "pin", "shell"}
+
+
+@pytest.mark.asyncio
+async def test_the_log_names_the_access_point_once_per_change(db, client, caplog):
+    await a_table(db)
+    tablet = Tablet()
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        await beat(client, tablet)
+        assert access_point_lines(caplog) == [], "an older shell says nothing"
+        await beat(client, tablet, ap=AP)
+        for aged in (34, 64, 94):
+            await beat(client, tablet, ap={**AP, "age": aged, "rssi": -60})
+        await home_beat(client, tablet, ap=AP)
+        await orders(client, tablet, ap=AP)
+        first = access_point_lines(caplog)
+        assert len(first) == 1, "never one per beat, whichever road it came by"
+        assert (
+            f"tablet {DEVICE} access point: state=ok via=callback id=9c:53:22:0a:1b:2c" in first[0]
+        )
+        assert "grant=True loc_on=True can_grant=True rssi=-51 freq=5180" in first[0]
+        await orders(client, tablet, ap={**AP, "via": "read", "id": "9c:53:22:0a:1b:40"})
+        await beat(client, tablet, ap={**AP, "state": "x\nforged line", "id": "z" * 900})
+    lines = access_point_lines(caplog)
+    assert len(lines) == 3
+    assert "via=read id=9c:53:22:0a:1b:40" in lines[1]
+    assert "\n" not in lines[2] and len(lines[2]) < 400
+
+
+@pytest.mark.asyncio
+async def test_the_log_names_the_batterys_word_once_per_change(db, client, caplog):
+    await a_table(db)
+    tablet = Tablet()
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        for _ in range(2):
+            await beat(client, tablet, ap=AP, battery_status="charging")
+            await orders(client, tablet, ap=AP)
+        assert len(access_point_lines(caplog)) == 1, "the shell's own road carries no such word"
+        await home_beat(client, tablet, ap=AP, battery_status="not_charging")
+        await orders(client, tablet, ap={**AP, "id": "9c:53:22:0a:1b:40"})
+    lines = access_point_lines(caplog)
+    assert len(lines) == 3
+    assert "battery_status=charging" in lines[0]
+    assert "battery_status=not_charging" in lines[1]
+    assert "battery_status=not_charging" in lines[2], "the last word is kept, never lost"
+
+
+def test_a_place_gone_back_or_an_hour_old_is_written_once(caplog):
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+
+        def written(ap: object, battery: object = "full") -> int:
+            caplog.clear()
+            tablet_shell.note_access_point(DEVICE, ap, battery)
+            return len(access_point_lines(caplog))
+
+        assert written(AP) == 1
+        assert [written({**AP, "age": age}) for age in (3599, 3600, 3660, 30000)] == [0, 1, 0, 0]
+        assert [written(gone) for gone in (None, None, "nonsense")] == [1, 0, 0]
+        assert [written({**AP, "age": 30060}), written(AP), written(AP)] == [1, 1, 0]
+        assert written({**AP, "age": "long"}) == 0, "an age that is no number is no news"
+
+
+def test_an_older_shell_says_neither_and_writes_nothing(caplog):
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        tablet_shell.note_access_point(DEVICE, None, None)
+        tablet_shell.note_access_point(DEVICE, None)
+        assert access_point_lines(caplog) == []
+        assert not tablet_shell._access_points
+        tablet_shell.note_access_point(DEVICE, None, "full")
+        assert "access point: none battery_status=full" in access_point_lines(caplog)[0]
+
+
+DEPLOY = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "deploy.yml"
+
+
+@pytest.mark.skipif(not DEPLOY.is_file(), reason="needs the checkout: .github/ is not in the image")
+def test_a_failed_deploys_print_of_the_log_has_no_access_points():
+    printed = [
+        line.strip()
+        for line in DEPLOY.read_text(encoding="utf-8").splitlines()
+        if "docker logs prometheya_backend" in line
+    ]
+    assert printed == [
+        "docker logs prometheya_backend 2>&1 | grep -av ' access point: ' | tail -n 80 || true"
+    ]
+
+
+def test_the_last_words_are_kept_for_five_hundred_devices(caplog):
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        for n in range(tablet_shell.ACCESS_POINT_DEVICES + 1):
+            tablet_shell.note_access_point(f"device-{n:04d}", AP)
+        assert len(tablet_shell._access_points) == tablet_shell.ACCESS_POINT_DEVICES
+        caplog.clear()
+        tablet_shell.note_access_point("device-0500", AP)
+        assert access_point_lines(caplog) == [], "still known"
+        tablet_shell.note_access_point("device-0000", AP)
+        assert len(access_point_lines(caplog)) == 1, "the oldest was let go"
