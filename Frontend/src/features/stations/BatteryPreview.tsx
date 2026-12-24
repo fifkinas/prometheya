@@ -13,8 +13,10 @@ import { Maximize2 } from 'lucide-react';
 import { catalogMediaUrl } from '@/api/catalog.api';
 import type { BatteryCard, StationKind } from '@/api/production.api';
 import { Modal } from '@/components/ui';
+import type { ModelTurn } from '@/features/catalog-media/ModelViewer';
 
 import { StationButton } from './StationButton';
+import { useDragToTurn, useOneLiveModel } from './turnInPlace';
 
 // The panel's own viewer and the same lazy chunk: three.js reaches a station
 // only when an article with a model is on screen.
@@ -68,7 +70,11 @@ const WIDE_HEIGHT = 'h-[clamp(224px,45vh,420px)]';
  * «Р-27x» (14.12.2026): beside a card the model is a picture and nothing else.
  * On the small tablet its legend and its button wrapped to five lines and left
  * the model a strip 20 px high; both are on the whole-screen picture now, one
- * press away, and that is where the model is turned by hand.
+ * press away.
+ *
+ * «Р-27z-3» (the owner, 19.12.2026: «пальцем покрутить нельзя»): beside the
+ * card the model turns under a sideways drag too. The canvas still never gets
+ * the finger; `turnInPlace.ts` decides what the press was.
  */
 export default function BatteryPreview({
     batteryId,
@@ -85,20 +91,35 @@ export default function BatteryPreview({
     const photo = catalogMediaUrl('battery', batteryId, 'photo', media?.photo);
 
     const picture = model ?? photo;
+    // What stands in the model's box while there is no model in it.
+    const still =
+        catalogMediaUrl('battery', batteryId, 'model3d', media?.model3d_thumb, 'thumb') ?? photo;
     if (fill && picture) {
         return (
-            <PressToEnlarge key={picture} name={name} closeOn={closeOn}>
-                {(whole) =>
+            <PressToEnlarge
+                key={picture}
+                name={name}
+                closeOn={closeOn}
+                turnable={model !== undefined}
+                still={still}
+            >
+                {(whole, takeTurn) =>
                     model ? (
                         <Suspense
                             fallback={
-                                <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
-                                    Модель відкривається
-                                </div>
+                                still ? (
+                                    <StillPicture src={still} />
+                                ) : (
+                                    <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
+                                        Модель відкривається
+                                    </div>
+                                )
                             }
                         >
                             <ModelViewer
+                                ref={takeTurn}
                                 url={model}
+                                still={still}
                                 autoRotate
                                 compact
                                 fill
@@ -153,11 +174,29 @@ export default function BatteryPreview({
     ) : null;
 }
 
+/** The model's own picture, in the model's box. */
+function StillPicture({ src }: { src: string }) {
+    return (
+        <img
+            src={src}
+            alt=""
+            className="h-full w-full rounded-lg border border-line bg-surface object-contain"
+        />
+    );
+}
+
 interface PressToEnlargeProps {
     name: string;
     closeOn: unknown;
-    /** The picture; `whole` is true while it has the whole screen. */
-    children: (whole: boolean) => ReactNode;
+    /** The picture is a model: a sideways drag turns it where it stands. */
+    turnable: boolean;
+    /** The still picture that takes a model's place while another one is turned. */
+    still: string | undefined;
+    /**
+     * The picture; `whole` is true while it has the whole screen, and a model
+     * hands its turn to `takeTurn`.
+     */
+    children: (whole: boolean, takeTurn: (turn: ModelTurn | null) => void) => ReactNode;
 }
 
 /**
@@ -169,8 +208,11 @@ interface PressToEnlargeProps {
  * tablet that has memory for one, and drawn afresh it would read and unpack
  * the file again on every press.
  */
-function PressToEnlarge({ name, closeOn, children }: PressToEnlargeProps) {
+function PressToEnlarge({ name, closeOn, turnable, still, children }: PressToEnlargeProps) {
     const [whole, setWhole] = useState(false);
+    const [turn, setTurn] = useState<ModelTurn | null>(null);
+    const { parked, claim } = useOneLiveModel(closeOn);
+    const drag = useDragToTurn(turnable, turn, claim);
     const [picture] = useState(() => {
         const element = document.createElement('div');
         element.className = 'h-full w-full';
@@ -200,15 +242,27 @@ function PressToEnlarge({ name, closeOn, children }: PressToEnlargeProps) {
             <button
                 type="button"
                 aria-label={`Відкрити на весь екран: ${name}`}
-                className="absolute inset-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                onClick={() => setWhole(true)}
+                className="absolute inset-0 touch-pan-y rounded-lg select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                {...drag.handlers}
+                onClick={(event) => {
+                    if (drag.endsDrag(event.detail)) return;
+                    if (parked) claim();
+                    setWhole(true);
+                }}
             >
                 <Maximize2
                     aria-hidden="true"
                     className="absolute right-1.5 bottom-1.5 size-8 rounded-md border border-line bg-surface p-1.5 text-ink"
                 />
             </button>
-            {createPortal(children(whole), picture)}
+            {createPortal(
+                turnable && parked && still !== undefined ? (
+                    <StillPicture src={still} />
+                ) : (
+                    children(whole, setTurn)
+                ),
+                picture,
+            )}
             <Modal
                 isOpen={whole}
                 onClose={close}

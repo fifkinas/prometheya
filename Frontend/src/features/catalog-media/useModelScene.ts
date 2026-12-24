@@ -232,6 +232,12 @@ export interface ModelScene {
     /** The box changed for good: frame the model in it afresh, whoever turned it before. */
     refit: () => void;
     /**
+     * Turn the model on its vertical axis by a sideways drag of `dx` CSS
+     * pixels («Р-27z-3»), at the rate the controls turn it under a hand: one
+     * full turn to the picture's height. Stops the opening turn for good.
+     */
+    turnBy: (dx: number) => void;
+    /**
      * Every part the scene can paint one by one: its glTF node index (the
      * stamp `extras.pid`, else the loader's own record) and the layer the
      * FILE puts it in. Empty until the model is ready.
@@ -1024,6 +1030,22 @@ export function useModelScene({
         stage.resize?.();
     }, []);
 
+    const turnBy = useCallback((dx: number) => {
+        const stage = stageRef.current;
+        if (!stage || stage.disposed) return;
+        stage.controls.autoRotate = false;
+        const height = stage.renderer.domElement.clientHeight;
+        if (!stage.home || !height) return;
+        stage.touched = true;
+        const { camera, controls } = stage;
+        camera.position
+            .sub(controls.target)
+            .applyAxisAngle(camera.up, (-2 * Math.PI * dx) / height)
+            .add(controls.target);
+        // Dispatches «change», which asks for the one frame this needs.
+        controls.update();
+    }, []);
+
     return {
         status,
         error,
@@ -1039,6 +1061,7 @@ export function useModelScene({
         hideAll,
         goHome,
         refit,
+        turnBy,
         parts,
         stageViews,
         setPartStates,

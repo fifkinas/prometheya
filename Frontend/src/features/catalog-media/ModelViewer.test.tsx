@@ -9,13 +9,14 @@ vi.mock('./useModelScene', () => ({ useModelScene: vi.fn() }));
 
 const { useModelScene } = await import('./useModelScene');
 
-import ModelViewer from './ModelViewer';
+import ModelViewer, { type ModelTurn } from './ModelViewer';
 
 const setLayerHidden = vi.fn();
 const showAll = vi.fn();
 const hideAll = vi.fn();
 const goHome = vi.fn();
 const refit = vi.fn();
+const turnBy = vi.fn();
 const setPartStates = vi.fn();
 
 function aGroup(code: string, label: string, parts: number) {
@@ -48,6 +49,7 @@ function aScene(over: Partial<ModelScene> = {}): ModelScene {
         hideAll,
         goHome,
         refit,
+        turnBy,
         parts: [],
         stageViews: null,
         setPartStates,
@@ -105,6 +107,44 @@ describe('the model on a catalogue card', () => {
         render(<ModelViewer url="/model" />);
 
         expect(screen.getByText(sentence)).toBeInTheDocument();
+    });
+
+    it('stands the card’s picture in the box until the model is ready, and after a failure («Р-27z-3»)', () => {
+        const still = (container: HTMLElement) => container.querySelector('img[src="/thumb"]');
+        vi.mocked(useModelScene).mockReturnValue(aScene({ status: 'loading' }));
+        const { container, rerender } = render(<ModelViewer url="/model" bare still="/thumb" />);
+        expect(still(container)).toBeInTheDocument();
+        expect(screen.queryByText('Модель відкривається')).toBeNull();
+
+        const sentence = 'Модель не відкрилася.';
+        vi.mocked(useModelScene).mockReturnValue(aScene({ status: 'failed', error: sentence }));
+        rerender(<ModelViewer url="/model" bare still="/thumb" />);
+        expect(still(container)).toBeInTheDocument();
+        expect(screen.queryByText(sentence)).toBeNull();
+
+        // Whole screen: the reason in words.
+        rerender(<ModelViewer url="/model" still="/thumb" />);
+        expect(still(container)).toBeNull();
+        expect(screen.getByText(sentence)).toBeInTheDocument();
+
+        vi.mocked(useModelScene).mockReturnValue(aScene());
+        rerender(<ModelViewer url="/model" bare still="/thumb" />);
+        expect(still(container)).toBeNull();
+    });
+
+    it('lends the card the turn of its scene («Р-27z-3»)', () => {
+        vi.mocked(useModelScene).mockReturnValue(aScene());
+        let lent: ModelTurn | null = null;
+        render(
+            <ModelViewer
+                url="/model"
+                ref={(turn) => {
+                    lent = turn;
+                }}
+            />,
+        );
+        (lent as ModelTurn | null)?.turnBy(12);
+        expect(turnBy).toHaveBeenCalledWith(12);
     });
 
     it('offers no controls while the model is still opening', () => {

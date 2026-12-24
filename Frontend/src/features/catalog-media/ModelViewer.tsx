@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useImperativeHandle,
+    useMemo,
+    useRef,
+    useState,
+    type Ref,
+} from 'react';
 
 import type { StationKind } from '@/api/production.api';
 import { Button, Switch } from '@/components/ui';
@@ -9,7 +17,14 @@ import { useModelScene } from './useModelScene';
 /** How long a station's touch label stays up after a touch on a part. */
 export const TOUCH_LABEL_MS = 6_000;
 
+/** What a card holds to turn the model without a finger on the canvas. */
+export interface ModelTurn {
+    /** Turn on the vertical axis by a sideways drag of `dx` CSS pixels. */
+    turnBy: (dx: number) => void;
+}
+
 export interface ModelViewerProps {
+    ref?: Ref<ModelTurn> | undefined;
     /** The stored model, relative and carrying its `?v=`. */
     url: string;
     /**
@@ -54,6 +69,12 @@ export interface ModelViewerProps {
      * whole product and nothing more, exactly as before.
      */
     stage?: StationKind | null | undefined;
+    /**
+     * The article's still picture, relative («Р-27z-3»). Stands in the box
+     * until the model is ready, and stays there when it never is, in place of
+     * the sentence. On the whole screen a failure is still said in words.
+     */
+    still?: string | undefined;
 }
 
 /** What a touched part is called on the label: its name, then its layer. */
@@ -80,6 +101,7 @@ const legendLine = (stage: string, labels: readonly string[]): string =>
  * CAD names, which `GLTFLoader` sanitises on the way in.
  */
 export default function ModelViewer({
+    ref,
     url,
     onSnapshot,
     autoRotate,
@@ -88,6 +110,7 @@ export default function ModelViewer({
     fill = false,
     bare = false,
     stage = null,
+    still,
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     // A new object per touch, so the same part touched twice restarts the timer.
@@ -104,7 +127,8 @@ export default function ModelViewer({
         onPick: stage ? onPick : undefined,
     });
     const { status, error, warning, groups, hidden, shown, total, unplaced, unknownParts } = scene;
-    const { parts, stageViews, setPartStates, refit } = scene;
+    const { parts, stageViews, setPartStates, refit, turnBy } = scene;
+    useImperativeHandle(ref, () => ({ turnBy }), [turnBy]);
     const height = fill ? 'min-h-0 flex-1' : (heightClass ?? (compact ? 'h-56' : 'h-72'));
 
     // «ВТК» checks the whole pack, so it has no view to open in.
@@ -156,6 +180,8 @@ export default function ModelViewer({
         return { name: part.name !== null && part.name !== layer ? part.name : null, layer };
     })();
 
+    const showsStill = still !== undefined && status !== 'ready' && (bare || status === 'loading');
+
     return (
         <div className={`flex flex-col gap-3 ${fill ? 'h-full min-h-0' : ''}`}>
             <div
@@ -201,7 +227,14 @@ export default function ModelViewer({
                     </Button>
                 )}
 
-                {status !== 'ready' && (
+                {showsStill && (
+                    <img
+                        src={still}
+                        alt=""
+                        className="absolute inset-0 h-full w-full bg-surface object-contain"
+                    />
+                )}
+                {status !== 'ready' && !showsStill && (
                     <div className="absolute inset-0 flex items-center justify-center bg-surface p-4">
                         <p className="text-center text-sm text-ink-muted">
                             {status === 'loading' && 'Модель відкривається'}

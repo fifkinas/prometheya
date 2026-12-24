@@ -699,6 +699,10 @@ This section is here so that the numbers above are not read as more than they ar
 
 The first deploy is when to measure all four: open one battery card on a wall tablet and one on a phone from the floor, time the first load, and look at the pack against the picture this document describes.
 
+## Turned from outside the canvas («Р-27z-3», 24.12.2026)
+
+A station's card never gives the canvas a finger: a button lies over it. `useModelScene` therefore has `turnBy(dx)`, a turn on the vertical axis at the controls' own rate (one full turn to the picture's height), and `ModelViewer` lends it through its `ref`. It stops the opening turn, marks the camera as taken (so a resize does not reframe it; `refit` does) and asks for one frame, never a loop. The gesture itself is the station's: `docs/stations.md` «Р-27x».
+
 ## The frame of a turning pack («Р-27x», 14.12.2026)
 
 The catalogue frames a pack's bounding sphere, which holds at every angle a hand can turn it to. A station (`autoRotate`) frames less: the pack only turns on its vertical axis there, and on a small glass the sphere's empty poles are room given away. `turntableFit` walks the circle the corners run along and returns the closest camera that keeps all of them in the picture, plus how far under the pack's middle to look, because the near lower corner is what runs out of room first. For the plant's 8S4P (0.46 x 0.70 x 1.91) at the card's 321 x 224 px the camera comes from 3.54 to 2.72, about 30 % larger. The answer is asked of the `autoRotate` prop and not of the controls: the turn stops by itself after a while, and a picture opened whole after that must not shrink. `useModelScene.test.ts` checks the corners through the whole turn.
