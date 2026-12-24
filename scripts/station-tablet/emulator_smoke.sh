@@ -491,6 +491,8 @@ seven_taps() {
     local started
     started=$(date +%s%N)
     adb_sh 'for i in 1 2 3 4 5 6 7; do input tap 40 40; done' > /dev/null
+    # The box's minute runs from here; the window's dump below may take ten seconds of it.
+    TAPPED=$SECONDS
     log "seven taps in the corner took $((($(date +%s%N) - started) / 1000000)) ms"
     on_screen pin_title
 }
@@ -573,14 +575,14 @@ s11_left_alone() {
     local opened
     opened=$SECONDS
     type_pin || bad+="the right PIN did not open the Wi-Fi card: $(pin_tries); "
-    sleep $((opened + 100 - SECONDS))
+    sleep $((opened + 100 > SECONDS ? opened + 100 - SECONDS : 0))
     on_screen wifi_title || bad+="the Wi-Fi card closed before its two minutes; "
     adb_sh input text 4820000123457 > /dev/null
     wait_for 60 page_is_back || bad+="the Wi-Fi card left alone did not give the page back; "
 
     wait_for 60 seven_taps || bad+="the PIN box did not open for its minute; "
-    opened=$SECONDS
-    sleep 40
+    opened=$TAPPED
+    sleep $((opened + 40 > SECONDS ? opened + 40 - SECONDS : 0))
     on_screen pin_title || bad+="the PIN box closed before its minute; "
     adb_sh input text 4820000123457 > /dev/null
     wait_for $((opened + 90 - SECONDS)) page_is_back || bad+="the PIN box left alone did not give the page back; "
