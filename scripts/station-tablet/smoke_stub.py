@@ -82,6 +82,8 @@ BEAT_FIELDS = {
     "screen_lock": (str, 16),
     "screen_lock_cleared_at": (int, None),
     "dark_proven": (bool, None),
+    "outbox": (int, None),
+    "storage_persisted": (bool, None),
 }
 
 
