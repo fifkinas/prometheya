@@ -66,7 +66,7 @@ from core.security import (
 )
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal, get_db
-from services import catalog_tuning_service, telegram_service
+from services import catalog_tuning_service, contact_losses, telegram_service
 from services import changes as changes_service
 from services.assistant import sweep_stale_answers
 from services.health_service import floor_quiet as floor_quiet_read
@@ -79,6 +79,18 @@ from services.ws_manager import manager
 
 # Initialised before the application is created, so startup errors are caught too.
 init_sentry()
+
+
+async def record_backend_start() -> None:
+    """«ЗС-1a»: this start, kept for good, so a table's silence can be told from a deploy.
+
+    A failure is a line: the plant works without it, a dead backend does not.
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            await contact_losses.record_start(db, changes_service.app_version())
+    except Exception as exc:
+        logger.warning("[CONTACT] This start of the backend was not recorded: %r", exc)
 
 
 async def restamp_models_at_startup() -> None:
@@ -147,6 +159,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
         except Exception as exc:
             logger.warning("[RELEASE] The release line was not written: %s", exc)
+
+    await record_backend_start()
 
     # The kiosk password binds the QR screen to the plant's own tablets. With
     # none in force every kiosk and station gate is locked (M2-21a, F9 + F18),
@@ -806,6 +820,38 @@ CONSTRAINT_MESSAGES = {
     # «СК-4»: the pilot's two numbers kept in the tablet's row.
     "ck_station_tablets_battery_min": "Найменший заряд за день - від 0 до 100 відсотків",
     "ck_station_tablets_beats_missed": "Пропущених сигналів планшета не може бути менше нуля",
+    # «ЗС-1a»: the devices' contact by day and the lost connections. The server
+    # alone writes them, after the beat; the sentences are for a second way in.
+    "ck_station_contact_days_kind": "Пристрій столу - це планшет або комп'ютер",
+    "ck_station_contact_days_beats": "День зв'язку пристрою має хоча б один сигнал",
+    "ck_station_contact_days_order": "Останній сигнал пристрою не може бути раніше першого",
+    "ck_station_contact_days_counts": (
+        "Кількість запусків сторінки і втрачених записів не може бути менше нуля"
+    ),
+    "ck_station_contact_days_rssi": "Сигнал Wi-Fi планшета - від -120 до 0 дБм",
+    "fk_station_contact_days_workplace": "Такого столу немає - оновіть сторінку столу",
+    "uq_station_contact_losses_client": "Цей обрив зв'язку вже записано",
+    "uq_station_contact_losses_server": "Це мовчання пристрою вже записано",
+    "ck_station_contact_losses_kind": "Пристрій столу - це планшет або комп'ютер",
+    "ck_station_contact_losses_table": "Обрив зв'язку записується лише для пристрою за столом",
+    "ck_station_contact_losses_order": "Обрив зв'язку не може закінчитися раніше, ніж почався",
+    "ck_station_contact_losses_cause": (
+        "Причина обриву - мережа, сервер, сторінка спала, перезапуск, "
+        "екран вимкнено за планом або невідомо"
+    ),
+    "ck_station_contact_losses_source": "Обрив записує або сторінка столу, або сервер",
+    "ck_station_contact_losses_cause_source": (
+        "Мережу, сервер і сон сторінки називає сторінка столу, решту причин - сервер"
+    ),
+    "ck_station_contact_losses_client_iff_page": (
+        "Номер запису має лише обрив, який записала сторінка столу"
+    ),
+    "ck_station_contact_losses_battery": "Заряд планшета - від 0 до 100 відсотків",
+    "ck_station_contact_losses_ap": (
+        "Адреса точки Wi-Fi - шість пар малих літер і цифр через двокрапку, "
+        "наприклад 5c:62:8b:0a:1f:e2"
+    ),
+    "fk_station_contact_losses_workplace": "Такого столу немає - оновіть сторінку столу",
     # «Т-13a»: when the tablets' screens are on, one row for all of them.
     "ck_tablet_screen_settings_singleton": "Розклад екранів планшетів зберігається одним записом",
     "ck_tablet_screen_settings_hours": (

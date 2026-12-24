@@ -80,7 +80,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
 from database.models import Workplace
-from services import scan_replay, station_touches
+from services import contact_losses, scan_replay, station_touches
 
 # A page silent this long is gone from the list: three missed beats.
 PAGE_TTL_SECONDS = 180
@@ -200,8 +200,11 @@ async def beat(
     bound: str | None = None,
     kid: str | None = None,
     storage_persisted: bool | None = None,
-) -> dict:
+) -> tuple[dict, contact_losses.Beat]:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
+
+    The page's answer, and beside it the beat as `contact_losses` needs it
+    («ЗС-1a»): the line below lives three minutes, the PC's days for good.
 
     `touches` is the page's count since its last beat («Т-6a»), added to the
     table's day after the line is written -- a Redis hiccup costs the count,
@@ -235,7 +238,14 @@ async def beat(
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
     await scan_replay.record_contact(table.code, device_id=device_id, tid=tid, declared=declared)
-    return result
+    return result, contact_losses.Beat(
+        device_id=device_id,
+        kind=contact_losses.PC,
+        at=_now(),
+        workplace_id=table.id,
+        workplace_code=table.code,
+        address=address,
+    )
 
 
 async def beat_unseated(

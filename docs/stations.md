@@ -362,6 +362,60 @@ a touch monitor, or nothing but the worker's own phone. Two numbers answer it at
   (one `MGET` over the active tables), so a table whose page moved, whose PC is off, or that
   has no screen at all keeps its days; and every table a device stands at now, even at zero.
 
+### Lost connections, device by device («ЗС-1a»)
+
+The question is whether a table's Wi-Fi is good enough or the table needs a cable. What was
+there could not answer it: `scan_replay.record_contact` notes that a TABLE was silent, for
+72 hours, so a living tablet hid a dead PC beside it, a table that never beat read as «без
+обривів», and no silence had a cause. `services/contact_losses.py` keeps both halves for
+good; no screen reads them yet («ЗС-2»).
+
+- **One row a device, day and table** (`station_contact_days`): how many beats came, the
+  first and the last. Only a device with a row was on contact that day. A tablet on the bare
+  `/station` with no table has a row under the code `''`.
+- **One row a silence** (`station_contact_losses`, `source` 'server'): a beat more than
+  150 s after the device's previous one, two missed beats and half a beat of patience. It
+  carries the table where the silence BEGAN: a tablet carried to another bench overnight
+  charges the bench it left, and one that began at no table is nobody's loss. Beside it: a
+  tablet's charge, «на зарядці» and screen at both ends, and `backend_started_inside`.
+- **The cause is what the server can know.** `dark`: the tablets' screen plan
+  (`tablet_screen`) kept the tablet dark all that time. The two ends of such a night are
+  beats of a lit tablet, up to a minute before «Вимикати о» and after «Вмикати о», so a lit
+  piece of up to 150 s is let through; a manual «вимкнути всі» counts from the last change of
+  the plan (the press, or hours saved after it). A tablet in a bare browser cannot be darkened
+  and never reads `dark`. Everything else is `unknown`: a dead network and a tablet switched
+  off look the same from here. **Never read `unknown` as «мережа»**; only the page can say
+  that («ЗС-1b»). A PC has no screen plan, so its nights are `unknown`.
+- **After the beat, never inside it.** The beat's service commits, the route hands the beat
+  to `contact_losses.record` on the same session, and a failure there is a rollback and one
+  `[CONTACT]` warning; the page is answered as ever. A held row is given up after 3 s, and
+  that beat is written before the device's next one (kept in memory, sixty beats a device), so
+  up to an hour of failed records neither reads as a silence nor hides one; a restart of the
+  backend forgets them.
+- **A PC page's id is its own**, minted again by a page whose storage fails and free to any
+  caller on the LAN. An id not seen for 30 days gets a row only while fewer than 300 PC ids
+  have one; over that the beat is answered, nothing is written, and the log says so once a day.
+- **A PC that lost its table** (it was renamed, retired or the page forgot it) shows a page
+  with no table, and nothing vouches for that page's id. Its beat moves the last beat of the
+  row the PC already has TODAY, from the same address, and does nothing else. Two effects:
+  a PC still unseated the next day gets, once somebody seats it, one `unknown` loss on its OLD
+  table from that day's last beat, though the page was beating; and a silence that ends at
+  such a page is not written at all.
+- **How to read it until the screen exists**, on the plant, inside `BEGIN READ ONLY`:
+
+```sql
+SELECT workplace_code, device_kind, left(device_id, 8) AS device,
+       started_at AT TIME ZONE 'Europe/Kyiv' AS began,
+       ended_at - started_at AS lasted, cause, backend_started_inside,
+       battery_before, plugged_before
+FROM station_contact_losses
+WHERE started_at > now() - interval '7 days' AND cause <> 'dark'
+ORDER BY workplace_code, started_at;
+```
+
+  Nights of a PC, hours outside the shift and the days a PC stood without a table are in it;
+  the shift's window is «ЗС-2»'s work.
+
 ### The tablet's own shell («Т-14»)
 
 The owner, 16.11.2026: «без фули мы не можем? Fully мы можем самим написать? потому что это 50000 на 100 мест». Fully PLUS is

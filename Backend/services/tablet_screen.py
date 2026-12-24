@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 import secrets
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -138,6 +138,42 @@ def target(settings: ScreenSettings, now: datetime) -> tuple[str, datetime | Non
     if override_active(settings, now):
         return settings.override or WANT_ON, settings.override_until
     return by_schedule(settings, now)
+
+
+def dark_through(
+    settings: ScreenSettings, start: datetime, end: datetime, lit_at_most: timedelta
+) -> bool:
+    """Whether the plan, as it stands now, kept the screens dark from `start` to `end` («ЗС-1a»).
+
+    Asked of a silence, whose two ends are beats of a lit tablet: the last one
+    before «Вимикати о» and the first one after «Вмикати о». So a lit piece up
+    to `lit_at_most` is let through, and a longer one says «no».
+
+    A manual override speaks from the row's `updated_at`, the press or a later
+    change of the hours; before it only the schedule is known, an earlier
+    override is not kept. All in UTC: two Kyiv moments subtract by the clock on
+    the wall, an hour wrong over the night the clocks change.
+    """
+    at, end = as_aware(start).astimezone(UTC), as_aware(end).astimezone(UTC)
+    pressed = as_aware(settings.updated_at).astimezone(UTC) if settings.updated_at else None
+    lit_from: datetime | None = None
+    while at < end:
+        if settings.override is not None and pressed is not None and at < pressed:
+            want, until = by_schedule(settings, at)
+            until = pressed if until is None else min(until, pressed)
+        else:
+            want, until = target(settings, at)
+        stop = end if until is None else as_aware(until).astimezone(UTC)
+        # In the hour the clocks repeat a boundary may lie behind: always go on.
+        stop = min(stop if stop > at else at + timedelta(minutes=1), end)
+        if want == WANT_ON:
+            lit_from = at if lit_from is None else lit_from
+            if stop - lit_from > lit_at_most:
+                return False
+        else:
+            lit_from = None
+        at = stop
+    return True
 
 
 def next_on(settings: ScreenSettings, now: datetime) -> datetime | None:

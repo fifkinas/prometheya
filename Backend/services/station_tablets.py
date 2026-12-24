@@ -55,7 +55,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.timeutils import KYIV_TZ
 from database.models import AdminActionLog, StationTablet, Worker, Workplace
-from services import pilot_meter, tablet_screen, tablet_shell
+from services import contact_losses, pilot_meter, tablet_screen, tablet_shell
 
 JOURNAL = "Пристрої"
 
@@ -728,8 +728,12 @@ async def record_beat(
     dark_proven: bool | None = None,
     outbox: int = 0,
     storage_persisted: bool | None = None,
-) -> dict:
-    """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
+) -> tuple[dict, contact_losses.Beat]:
+    """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»).
+
+    The page's answer, and beside it what the route hands to `contact_losses`
+    once this has committed («ЗС-1a»).
+    """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
     table = (await db.execute(select(Workplace).where(Workplace.code == code))).scalar_one_or_none()
@@ -772,7 +776,7 @@ async def record_home_beat(
     dark_proven: bool | None = None,
     outbox: int = 0,
     storage_persisted: bool | None = None,
-) -> dict:
+) -> tuple[dict, contact_losses.Beat]:
     """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
 
     `bound` is the table the kiosk cookie names; the answer's `bound` is that
@@ -786,7 +790,7 @@ async def record_home_beat(
         if bound
         else None
     )
-    result = await _record(
+    result, beat = await _record(
         db,
         table,
         device_id=device_id,
@@ -804,7 +808,7 @@ async def record_home_beat(
         outbox=outbox,
         storage_persisted=storage_persisted,
     )
-    return {**result, "bound": table.code if table is not None else None}
+    return {**result, "bound": table.code if table is not None else None}, beat
 
 
 async def _record(
@@ -825,8 +829,11 @@ async def _record(
     dark_proven: bool | None = None,
     outbox: int = 0,
     storage_persisted: bool | None = None,
-) -> dict:
+) -> tuple[dict, contact_losses.Beat]:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
+
+    The second value is the beat as `contact_losses` needs it («ЗС-1a»): what
+    the tablet said before this beat, which the upsert overwrites, and now.
 
     `bursts` is what the page's wedge meter heard since the last beat; it goes
     to the pilot's measure (`pilot_meter`) after the row is committed, so a
@@ -850,6 +857,12 @@ async def _record(
         if before is None
         else (tablet_state(before), before.plugged, before.workplace_id, before.battery)
     )
+    said_before = (
+        contact_losses.Said()
+        if before is None
+        else contact_losses.Said(before.battery, before.plugged, before.screen_on)
+    )
+    can_darken = before is not None and tablet_screen.can_darken(before)
 
     now = _now()
     charge = _battery(battery)
@@ -934,7 +947,16 @@ async def _record(
     # they are -- the page carries the mark to the bridge, the shell asks itself.
     if tablet_screen.carrier_of(_printable(app, APP_LEN)) == tablet_screen.CARRIER_SHELL:
         answer["shell_mark"] = await tablet_shell.shell_mark(db, tablet_id)
-    return answer
+    return answer, contact_losses.Beat(
+        device_id=device_id,
+        kind=contact_losses.TABLET,
+        at=now,
+        workplace_id=table_id,
+        workplace_code=table.code if table is not None else "",
+        can_darken=can_darken,
+        before=said_before,
+        now=contact_losses.Said(charge, plugged, screen_on),
+    )
 
 
 def _note_lock(tablet_id: int, state: str | None, cleared_ms: int | None) -> bool:

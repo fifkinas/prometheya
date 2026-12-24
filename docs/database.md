@@ -3485,6 +3485,20 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Down** switches off every slot for one day that is still on, because the image below knows no dates and would play it every day; it counts them and the plays it forgets.
 - **Proof.** `scripts/check_migration_repairs.py` [97/98]: both CHECKs and the key bite at head and after the way back up, a deleted slot leaves its play, down switches off the dated slot and leaves the daily one on.
 
+## Every device's contact by day and every silence (`station_contact_days`, `backend_starts`, `station_contact_losses`, `c6e1a9f4d273`)
+
+«ЗС-1a», 24.12.2026 (plan P-250, `p250-table-contact-losses.md`). One migration after `b9d5f3a1c7e2`. The rules and how to read it: `docs/stations.md` «Lost connections, device by device».
+
+- **`station_contact_days`**: one row a device, Kyiv day and table; the key is (`device_id`, `day`, `workplace_code`), '' for a tablet at no table. This is the exposure: only a device with a row was on contact that day. No serial id, because the row is upserted every minute and an upsert burns a sequence value each time. `last_addr` (String(45), as `print_agents.address`) is the address of a PC's beats, NULL for a tablet. `boot_id`, `boots`, `reports_losses` and `records_dropped` wait for «ЗС-1b», `rssi_min`, `rssi_sum` and `rssi_n` for «Т-17b» of P-234.
+- **`backend_starts`**: one row a start of the app, with its version, kept for good; a silence is told from a deploy by it.
+- **`station_contact_losses`**: one row a loss. This half writes only the server's rows (`source` 'server': causes 'dark' and 'unknown'); the page's rows, with a `client_id` of its own and the causes 'network', 'server', 'stall', join in «ЗС-1b», and so does 'restart'. `ck_station_contact_losses_cause_source` keeps the two sides apart. `uq_station_contact_losses_server` is partial (`source = 'server'`) over (`device_id`, `started_at`): two beats that judge one silence write one row. `ap_before` and `ap_after` are lower-case MACs by `ck_station_contact_losses_ap`.
+- **Text, not keys**, for the device and the table's code: «Забути планшет» deletes the tablet's row and a table can go, and the history stays. `workplace_id` is SET NULL.
+- **Indexes**: the days' key serves the one read a beat makes (the device's newest row, a backward scan of the key), `ix_station_contact_days_day` the period; the losses have (`workplace_code`, `started_at`) and `started_at`. No index serves «a loss that overlaps the period» by its end; «ЗС-2» measures before it adds one.
+- **Growth.** ≈ 130 devices on 26 days are ≈ 40 000 day rows a year and one update a device a minute; `fillfactor` stays the default until «ЗС-2» reads it. Nothing is pruned («Ш»).
+- **No repair.** The tables are new and empty; nothing is guessed about the days before.
+- **Down** counts the losses, days and starts it forgets, and drops the three.
+- **Proof.** `scripts/check_migration_repairs.py` [99/100]: every CHECK bites at head and after the way back up, one silence is one row, a deleted table leaves its history with its code, and the way down is counted.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

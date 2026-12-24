@@ -67,6 +67,7 @@ from database.config import get_db
 from database.models import Worker, Workplace
 from services import (
     canvas_service,
+    contact_losses,
     device_admin,
     label_run,
     norm_balance,
@@ -851,7 +852,7 @@ async def tablet_beat(
     an old start URL `/station/<code>` keeps working as it did.
     """
     identity = kiosk_device_id(kiosk_token)
-    result = await station_tablets.record_beat(
+    result, beat = await station_tablets.record_beat(
         db,
         code,
         device_id=data.device_id,
@@ -875,6 +876,7 @@ async def tablet_beat(
     await station_touches.add_touches(code, data.touches)
     # The server's record of contact with this table («СК-20», the evidence).
     await scan_replay.record_contact(code)
+    await contact_losses.record(db, beat)
     return _ok(result)
 
 
@@ -894,7 +896,7 @@ async def tablet_home_beat(
     this beat comes in `commands`, and the page goes there rather than to `bound`.
     """
     identity = kiosk_device_id(kiosk_token)
-    result = await station_tablets.record_home_beat(
+    result, beat = await station_tablets.record_home_beat(
         db,
         kiosk_table(kiosk_token),
         device_id=data.device_id,
@@ -913,6 +915,7 @@ async def tablet_home_beat(
     )
     _follow_tablet_move(response, identity, result["commands"])
     tablet_shell.note_access_point(data.device_id, data.ap)
+    await contact_losses.record(db, beat)
     return _ok(result)
 
 
@@ -993,7 +996,7 @@ async def pc_beat(
     command only.
     """
     identity = kiosk_device_id(kiosk_token)
-    result = await station_pages.beat(
+    result, beat = await station_pages.beat(
         db,
         code,
         data.device_id,
@@ -1011,6 +1014,7 @@ async def pc_beat(
     move_to = command.get("move_to") if isinstance(command, dict) else None
     if isinstance(move_to, str) and move_to and identity is not None:
         _bind_cookie(response, identity, move_to)
+    await contact_losses.record(db, beat)
     return _ok(result)
 
 
@@ -1042,18 +1046,24 @@ _pc_beat_unseated_addr_rate = Depends(RateLimit("pc_beat_unseated_addr", limit=6
     dependencies=[Depends(station_lan_gate), _pc_beat_rate, _pc_beat_unseated_addr_rate],
 )
 async def unseated_pc_beat(
-    data: PcBeat, request: Request, kiosk_token: str | None = Cookie(None)
+    data: PcBeat,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
 ) -> dict:
     """The beat of a PC page that knows no table yet: seated from «Пристрої» («О-4c»).
 
     «СК-29»: whatever kiosk cookie came along (usually none) names the
     identity kept on the line and matched against a move's addressee.
+
+    «ЗС-1a»: a PC that lost its table today still counts as heard.
     """
-    return _ok(
-        await station_pages.beat_unseated(
-            data.device_id, client_ip(request), data.touches, kid=kiosk_device_id(kiosk_token)
-        )
+    address = client_ip(request)
+    result = await station_pages.beat_unseated(
+        data.device_id, address, data.touches, kid=kiosk_device_id(kiosk_token)
     )
+    await contact_losses.heard_unseated(db, data.device_id, address)
+    return _ok(result)
 
 
 @router.post(

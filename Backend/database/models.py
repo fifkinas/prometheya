@@ -3844,6 +3844,172 @@ class StationTablet(Base):
     )
 
 
+class StationContactDay(Base):
+    """One station device's contact with the server on one Kyiv day at one table («ЗС-1a», P-250).
+
+    The exposure behind every number about lost connections: only a device with
+    a row was on contact that day, so a table without one never reads as one
+    «без обривів». Written by `contact_losses.record` after each beat's own
+    commit, whichever of the three beats it was; upserted every minute, so there
+    is no serial id. `workplace_code` is '' for a tablet at no table. The device and
+    the table are kept as text and there is no key to `station_tablets`:
+    «Забути планшет» deletes the tablet's row and its days stay. Kept forever.
+
+    `last_addr` is the address a PC's beats came from: a silent page has no
+    other tie to its row on «Пристрої» (`print_agents.address`). NULL for a tablet.
+
+    `boot_id` / `boots` are the page's load and how many there were; no beat
+    carries one until «ЗС-1b», which also fills `reports_losses` (the bundle
+    keeps its own record of losses) and `records_dropped`. The three `rssi_*`
+    are the day's Wi-Fi signal, written from «Т-17b» of P-234 on.
+    """
+
+    __tablename__ = "station_contact_days"
+
+    device_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    workplace_code: Mapped[str] = mapped_column(
+        Text, primary_key=True, server_default=sa_text("''")
+    )
+    device_kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_station_contact_days_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    beats: Mapped[int] = mapped_column(Integer, nullable=False)
+    first_beat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_beat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_addr: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    boot_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    boots: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
+    reports_losses: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    records_dropped: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("0")
+    )
+    rssi_min: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    rssi_sum: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rssi_n: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("device_kind IN ('tablet', 'pc')", name="ck_station_contact_days_kind"),
+        CheckConstraint("beats >= 1", name="ck_station_contact_days_beats"),
+        CheckConstraint("last_beat_at >= first_beat_at", name="ck_station_contact_days_order"),
+        CheckConstraint(
+            "boots >= 0 AND records_dropped >= 0", name="ck_station_contact_days_counts"
+        ),
+        CheckConstraint(
+            "rssi_min IS NULL OR rssi_min BETWEEN -120 AND 0", name="ck_station_contact_days_rssi"
+        ),
+        Index("ix_station_contact_days_day", "day"),
+    )
+
+
+class BackendStart(Base):
+    """One start of the backend («ЗС-1a»): what tells a lost network from a deploy, for good."""
+
+    __tablename__ = "backend_starts"
+
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class StationContactLoss(Base):
+    """One stretch a station device was without the server («ЗС-1a», P-250).
+
+    `source` says who saw it. The server writes a row when a beat comes more
+    than 150 s after the device's previous one: it cannot tell a dead network
+    from a tablet switched off, so its cause is 'dark' (the tablets' screen plan
+    kept it dark all that time) or 'unknown'; 'restart' waits for «ЗС-1b», whose
+    beats say when a page has just loaded. The page's own records join there
+    too, under a `client_id` it makes, with the three causes only a running page
+    can know. The CHECKs hold the two apart. No person is here.
+
+    The device and the table are text, as in `StationContactDay`, so the row
+    outlives both; the table is the one the stretch BEGAN at. The charge,
+    «на зарядці» and the screen at the two ends are a tablet's; `ap_*`, the
+    access point at the two ends, wait for «ЗС-3». Kept forever.
+    """
+
+    __tablename__ = "station_contact_losses"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    client_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    device_id: Mapped[str] = mapped_column(Text, nullable=False)
+    device_kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workplaces.id", name="fk_station_contact_losses_workplace", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    workplace_code: Mapped[str] = mapped_column(Text, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cause: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+    gateway_answered: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    backend_started_inside: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    spans_reload: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    battery_before: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    battery_after: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    plugged_before: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    plugged_after: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    screen_before: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    screen_after: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ap_before: Mapped[str | None] = mapped_column(String(17), nullable=True)
+    ap_after: Mapped[str | None] = mapped_column(String(17), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("client_id", name="uq_station_contact_losses_client"),
+        CheckConstraint("device_kind IN ('tablet', 'pc')", name="ck_station_contact_losses_kind"),
+        CheckConstraint("workplace_code <> ''", name="ck_station_contact_losses_table"),
+        CheckConstraint("ended_at >= started_at", name="ck_station_contact_losses_order"),
+        CheckConstraint(
+            "cause IN ('network', 'server', 'stall', 'restart', 'dark', 'unknown')",
+            name="ck_station_contact_losses_cause",
+        ),
+        CheckConstraint("source IN ('page', 'server')", name="ck_station_contact_losses_source"),
+        CheckConstraint(
+            "(source = 'page') = (cause IN ('network', 'server', 'stall'))",
+            name="ck_station_contact_losses_cause_source",
+        ),
+        CheckConstraint(
+            "(client_id IS NOT NULL) = (source = 'page')",
+            name="ck_station_contact_losses_client_iff_page",
+        ),
+        CheckConstraint(
+            "(battery_before IS NULL OR battery_before BETWEEN 0 AND 100) "
+            "AND (battery_after IS NULL OR battery_after BETWEEN 0 AND 100)",
+            name="ck_station_contact_losses_battery",
+        ),
+        CheckConstraint(
+            "(ap_before IS NULL OR ap_before ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$') "
+            "AND (ap_after IS NULL OR ap_after ~ '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$')",
+            name="ck_station_contact_losses_ap",
+        ),
+        # Two beats that judge the same silence write one row.
+        Index(
+            "uq_station_contact_losses_server",
+            "device_id",
+            "started_at",
+            unique=True,
+            postgresql_where=sa_text("source = 'server'"),
+        ),
+        Index("ix_station_contact_losses_table_started", "workplace_code", "started_at"),
+        Index("ix_station_contact_losses_started", "started_at"),
+    )
+
+
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):
     __tablename__ = "admin_action_logs"

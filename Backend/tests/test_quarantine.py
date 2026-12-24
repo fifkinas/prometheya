@@ -385,6 +385,7 @@ def lifespan_parts(monkeypatch):
         "refresh_printers",
         "refresh_kiosk_settings",
         "close_stale_bindings",
+        "record_backend_start",
     ):
         monkeypatch.setattr(main, name, nothing)
     monkeypatch.setattr(main, "kiosk_gate_report", lambda: None)
