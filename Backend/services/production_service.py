@@ -73,7 +73,7 @@ from core.route import (
 from core.schemas import post_label
 from core.serials import ALL_ZERO_SERIAL, BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
-from core.stealth import is_masked_for, mask_person
+from core.stealth import is_masked_for, is_unknown_to, mask_person
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -2784,8 +2784,14 @@ async def discard_labels(
     `expected` is the number the confirm showed. The rows are locked, counted
     again inside the transaction, and a disagreement refuses the whole sweep —
     a screen that has gone stale must not decide how much paper is binned.
+
+    A hidden person below the stealth gate is a person with no labels («Ж-15c»):
+    a refusal that counted them, or a sweep, would say whose number it is. The
+    sweep of everybody takes them, as the page's own total counts them.
     """
     start_day, end_day = _range_days(start_day, end_day)
+    if isinstance(worker_id, int) and is_unknown_to(actor, await db.get(Worker, worker_id)):
+        raise ConflictError(DISCARD_NOTHING)
     start = start_of_day_kyiv(start_day)
     end = start_of_day_kyiv(end_day + timedelta(days=1))
     units = list(

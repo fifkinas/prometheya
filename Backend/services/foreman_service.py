@@ -2949,10 +2949,14 @@ async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
 
 
 async def remove_work_log(db: AsyncSession, log_id: int, current_user: Worker) -> None:
-    """Deletes one output entry, if the caller may edit the shift it belongs to."""
+    """Deletes one output entry, if the caller may edit the shift it belongs to.
+
+    A hidden person's entry is left out of the shift this caller reads, so by its
+    number it is an entry nobody has («Ж-15c»).
+    """
     res = await db.execute(select(WorkLog).where(WorkLog.id == log_id))
     log = res.scalar_one_or_none()
-    if not log:
+    if not log or (await stealth_mask(db, current_user)).hides(log.worker_id):
         raise HTTPException(status_code=404, detail="Запис виробітку не знайдено")
 
     # Permission to delete is decided by the owner of the SHIFT the row belongs to:

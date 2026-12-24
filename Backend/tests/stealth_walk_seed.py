@@ -550,6 +550,9 @@ class Seed:
             discarded_by_name=SCRIBE,
         )
         rows["discarded_serial"] = binned.serial
+        # An unused label of each: what the sweep of the panel bins.
+        await self.unit("marker")
+        await self.unit("seen")
         number = (
             await self.db.execute(text("SELECT nextval('battery_unit_serial_seq')"))
         ).scalar_one()
@@ -658,14 +661,34 @@ class Seed:
             "shift_id",
             Shift(foreman_id=scribe, date=self.today, status="closed", submitted_at=self.now),
         )
-        own = Shift(foreman_id=self.person("below"), date=self.today, status="draft")
+        own = await self.add(
+            "below_shift_id",
+            Shift(foreman_id=self.person("below"), date=self.today, status="draft"),
+        )
+        # A book of the shipped foreman's own, for the writes he may send.
+        await self.add(
+            "below_plain_shift_id",
+            Shift(foreman_id=self.person("below_plain"), date=self.today, status="draft"),
+        )
         yesterday = Shift(
             foreman_id=scribe,
             date=self.today - timedelta(days=1),
             status="closed",
             submitted_at=self.now,
         )
-        await self.all(own, yesterday)
+        await self.all(yesterday)
+        # Written before he was hidden, in a book its foreman still edits.
+        for reader in ("below", "below_plain"):
+            await self.add(
+                f"{reader}_log_id",
+                WorkLog(
+                    shift_id=self.out.rows[f"{reader}_shift_id"],
+                    worker_id=self.person("marker"),
+                    battery_name=self.card.name,
+                    task_type=TaskType.WELDING.value,
+                    amount=2,
+                ),
+            )
         await self.add("att_id", self.mark(shift, "marker", comment="запізнився"))
         await self.all(
             self.mark(shift, "seen"),
@@ -793,6 +816,9 @@ class Seed:
                 paid_at=self.now,
             )
             await self.all(payout, voided, premium)
+            if who == "marker":
+                self.out.rows["payout_id"] = payout.id
+                self.out.rows["premium_payout_id"] = premium.id
             await self.all(
                 PaidDay(
                     payout_id=payout.id,
@@ -934,6 +960,9 @@ class Seed:
                 removed_by_name=SCRIBE,
                 plan={"card": {}},
             ),
+        )
+        await self.add(
+            "post_request_id",
             PostDeletionRequest(
                 spec_code="welder",
                 spec_label="Зварник",
@@ -1130,7 +1159,7 @@ class Seed:
                 timestamp=self.now,
             ),
         )
-        self.out.rows["warehouse_id"] = store.id
+        self.out.rows["warehouse_id"], self.out.rows["material_id"] = store.id, goods.id
 
     async def accesses(self) -> None:
         access = await self.add(
@@ -1144,12 +1173,15 @@ class Seed:
                 last_rotated_by_id=self.person("scribe"),
             ),
         )
-        await self.all(
+        await self.add(
+            "holder_id",
             SharedAccessHolder(
                 access_id=access.id,
                 worker_id=self.person("marker"),
                 granted_by_id=self.person("scribe"),
             ),
+        )
+        await self.all(
             SharedAccessHolder(
                 access_id=access.id,
                 worker_id=self.person("seen"),
@@ -1171,6 +1203,18 @@ class Seed:
                     done_at=self.now,
                 )
             )
+            if who == "leaver":
+                await self.add(
+                    "step_id",
+                    OffboardingStep(
+                        offboarding_id=leaving.id,
+                        title="Закрити сховище",
+                        kind="vault",
+                        assignee_worker_id=self.person("marker"),
+                        status="open",
+                        due_at=self.now,
+                    ),
+                )
 
     # -- «Система» ----------------------------------------------------------
 
