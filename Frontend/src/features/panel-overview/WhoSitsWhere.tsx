@@ -129,7 +129,9 @@ function SeatTile({
         </>
     );
     const who = seat.worker;
-    if (who && onPersonClick) {
+    // A masked sitter has no card this reader may open («Ж-15c»): plain text.
+    const personId = who?.id ?? null;
+    if (who && personId !== null && onPersonClick) {
         const words =
             seat.state === 'expected'
                 ? `Відкрити картку: ${who.name}, очікується за столом «${seat.label}»`
@@ -139,7 +141,7 @@ function SeatTile({
                 <button
                     type="button"
                     aria-label={words}
-                    onClick={() => onPersonClick(who.id)}
+                    onClick={() => onPersonClick(personId)}
                     className={`${tile} w-full hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent`}
                 >
                     {face}
@@ -612,7 +614,8 @@ export default function WhoSitsWhere({
                                             ? listOf(tables.data).find((t) => t.id === tableId)
                                                   ?.binding
                                             : null;
-                                    if (sitter && onPersonClick) onPersonClick(sitter.worker_id);
+                                    const personId = sitter?.worker_id ?? null;
+                                    if (personId !== null) onPersonClick?.(personId);
                                 }}
                                 onChange={() => undefined}
                                 label="План залу: хто за яким столом зараз."

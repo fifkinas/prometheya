@@ -313,6 +313,7 @@ describe('StationApp', () => {
                 {
                     effective_kind: 'welding',
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -357,6 +358,7 @@ describe('StationApp', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -462,6 +464,7 @@ describe('StationApp', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -550,6 +553,7 @@ describe('StationApp', () => {
                 {
                     effective_kind: null,
                     binding: {
+                        seat_id: 1009,
                         worker_id: 9,
                         full_name: 'Пакувальник Петро',
                         post_label: 'Пакувальник',
@@ -649,6 +653,7 @@ describe('StationApp', () => {
         vi.spyOn(productionApi, 'getStation').mockImplementation(
             stationByCode({
                 binding: {
+                    seat_id: 1007,
                     worker_id: 7,
                     full_name: 'Коваленко Олег',
                     post_label: 'Зварник',
@@ -1090,6 +1095,7 @@ describe('StationApp: the free table shows who is planned, large («Р-27n»)', 
                 {
                     plan: plan([PLANNED]),
                     binding: {
+                        seat_id: 1041,
                         worker_id: 41,
                         full_name: 'Тестенко Петро',
                         post_label: 'Зварник',

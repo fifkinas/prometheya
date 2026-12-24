@@ -22,7 +22,7 @@ A station draws **one** rotating code, bound to its table: `{action:'get_table_q
 - **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, up to the code's absolute life of 11 min («A code has an absolute life» below), and a claimed table code moves from its screen's index to the claimed one, so the 30-second redraw cannot evict it (cap 5 of its own).
 - **The first claim redraws the screen.** The first `/auth/check` that claims it sends `{type:'qr_claimed', session_id}` to the station, which draws the next code at once — the person behind in the queue is never shown a code a phone already has open.
 - **One device owns it.** `QrSessionStore.take(sid, owner)`: `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран столу не показує код? Увійдіть паролем для столу чи бейджем або покличте бригадира.» (`auth_service.SCREEN_GONE`, «СК-55» E1): that screen is dark or deaf and draws no fresh code, so the sentence names the ways in that need none. Only `CODE_USED` keeps «відскануйте новий код з екрана», because there the screen has already drawn the next code; `tests/test_sign_in_words.py` holds both.
-- **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_occupant_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього столу».
+- **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_seat_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього столу».
 - **Without one** `POST /auth/login {session_id, contact_info}` sets the cookie AND seats in one transaction (`bind_worker` commits both); a seat it cannot make (occupied, «present today», a table's own rule) leaves the login whole and says why in `seat`.
 - **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». A plain code — bound to no table, drawn only by the wall kiosk's `get_qr` until «СК-9b» — is still spent while one lives (15 min at most), and its frame says `seated: false, workplace_code: null`.
 - **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset, as on the plant today, or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. The table password (`/auth/station-login`) and both badges, printed and «Мій бейдж» (`/auth/station-badge`), do not ask it: they call `bind_worker` straight, because each is typed or shown at the station itself. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
@@ -35,7 +35,7 @@ Every phone login spends a live QR session (`require_qr_session`), and until «�
 
 - **No new endpoint, no new Redis shape.** The station holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`) and asks for its table's code on that socket, on every open, every `refresh_ms`, and at once after `qr_claimed` or `auth_success`. The station's side is `docs/stations.md`.
 - **The limits are a screen's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate stand in front of `get_table_qr`. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
-- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
+- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` and, since «Ж-15c», `worker_id: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
 - **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on screen` for a socket with no station topic — read from the socket's own topics (`ConnectionManager.screen_kind`). It was once to be the proof «СК-9b» waited for; plan P-102 replaced that with the browser spec `Frontend/e2e/table-login.spec.ts` («СК-44») and the first real login read from `worker_sessions.proved_station_code` / `proved_at`, which survive a redeploy where a container log does not.
 
 ## One door: `/auth/identify`
@@ -1041,7 +1041,7 @@ locker types a payroll number and 4-6 digits on the station itself. The
 columns and their repair are `docs/database.md`, «The table PIN».
 
 **`POST /api/v1/auth/station-login`** `{payroll_number, pin, workplace_code,
-displace?, expected_occupant_id?}`:
+displace?, expected_seat_id?}`:
 
 - Behind the STATION gate (`station_gate`, the production router's: factory
   LAN, then the kiosk cookie, locked while no kiosk password is set) and
@@ -1160,7 +1160,7 @@ rather than bcrypt: this is 83 bits of randomness, not a human secret, and the
 scan must answer in milliseconds.
 
 **`POST /api/v1/auth/station-badge`** `{code, workplace_code, displace?,
-expected_occupant_id?}`:
+expected_seat_id?}`:
 
 - Behind the STATION gate and `RateLimit("station_badge", 30, 600)` per
   address. There is no per-badge counter: with 83 bits there is nothing to
@@ -1171,7 +1171,7 @@ expected_occupant_id?}`:
   which an archived owner would never get).
 - Then exactly what the PIN route does after its check: `bind_worker`,
   `occupied` as an answer with the person named, `displace` with the
-  occupant's id, the «Стіл {code}» session of 12 hours with
+  sitting shown, the «Стіл {code}» session of 12 hours with
   `worker_sessions.station_code` set, ended with the seat
   (`_end_station_sessions`), and a password-and-Telegram post seated but not
   signed in. The person's journal gets «Увійшов бейджем на столі «{label}»».
@@ -2894,6 +2894,50 @@ The reader comes from `request.state`, where `get_current_user` leaves `RequestR
 other people's refusals too.
 
 **Decided and not built yet**: the walk over every GET route.
+
+### A sitting has its own key («Ж-15c», 24.12.2026)
+
+The person's id beside a «приховано» named a hidden sitter to anybody who could read
+that id elsewhere, and nulling it alone would not do: the table's screens ran on it, and
+a null id already meant «the table is free». So a sitting is named by itself (plan
+`p237` 8.14, decision 2), and the id leaves in the deploy after this one.
+
+- **`seat_id`** is the number of the open row of `workplace_bindings`. It is new at every
+  sitting and is no person's number. It stands in every answer that says who sits at a
+  table: the bind answers (`binding`, `occupant`), the station's `binding`, the phone's
+  table and table list, the panel's table list, «Мій день» (beside `person_id`). A free
+  table has none.
+- **A scan carries it when it is of this sitting**: `last_scan.seat_id` of the station and
+  `credited.seat_id` of the scan's answer are the open sitting's when the scan is its
+  sitter's and not older than `bound_at`, else null (`production_service._sitting_of`).
+- **`expected_seat_id`** says whom the page drew, on six doors: `/production/bind` with and
+  without a table's code, the panel's seat, `/auth/station-login`, `/auth/station-badge`
+  and the wall's label run. The server alone turns it into the person
+  (`_is_somebody_else`), so the rules are the old ones: the same person who sat down again
+  is still whom the page showed, null asserts nothing, and a sitting at another table or
+  one that never was is «the table changed».
+- **The browser keys and compares by `seat_id` alone**: the sitting on screen
+  (`features/stations/sitting.ts`), the open cabinet, the caches of the cabinet and of «Мій
+  день», «somebody else sat down meanwhile», and what a displacing request names. The
+  person's id answers two questions only, «is it me» on a phone and «which photo», and both
+  take null for «not me» and «no photo» (`workerPhotoUrl`). A held table is one whose
+  occupant is not null, never one whose occupant has an id. `src/test/seat-key.test.ts`
+  keeps it: the person's id stands in the sources of the station, the phone's table and the
+  phone only in the files it lists, each with a count and a reason. A masked sitter opens
+  nobody's card.
+- **The old fields** `expected_occupant_id` and `expected_worker_id` (the person's id) are
+  accepted for pages not yet reloaded. They go not before 08.01.2027, as a row of their
+  own.
+- **Whoever reads the answer is the one it is masked for** (24.12.2026). The panel's table
+  list takes its reader; the «occupied» answer is read by the actor at the panel
+  (`seated_by`), else by the person sitting down; a scan at a table has no reader, so it
+  says «Зараховано: приховано.» with a masked event and `credited`, and the table's
+  `last_scan` follows it; the same defect sent from the person's own cabinet names him to
+  himself. The `auth_success` frame leaves `worker_id`, the payroll number, empty whenever
+  it leaves the name empty. The journal's lines keep the real name. The person's own id
+  stays beside the word until the deploy after this one.
+- A label run that meets a newcomer masked for the wall says «За столом тепер інша людина.
+  Оновіть сторінку і надрукуйте знову.», without a name.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

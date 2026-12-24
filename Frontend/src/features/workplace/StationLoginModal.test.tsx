@@ -27,6 +27,7 @@ const REFUSED =
     'Номер або пароль невірні. Пароль для столу задається у «Мій профіль» або у відділі кадрів.';
 
 const ME: BoundWorker = {
+    seat_id: 1042,
     worker_id: 42,
     full_name: 'Тест Людина',
     post_label: 'Зварник',
@@ -35,6 +36,7 @@ const ME: BoundWorker = {
 };
 
 const COLLEAGUE: BoundWorker = {
+    seat_id: 1077,
     worker_id: 77,
     full_name: 'Петренко Олена',
     post_label: 'Зварниця',
@@ -42,7 +44,12 @@ const COLLEAGUE: BoundWorker = {
     bound_at: '2026-09-11T05:12:00Z',
 };
 
-const LATECOMER: BoundWorker = { ...COLLEAGUE, worker_id: 88, full_name: 'Коваль Андрій' };
+const LATECOMER: BoundWorker = {
+    ...COLLEAGUE,
+    seat_id: 1088,
+    worker_id: 88,
+    full_name: 'Коваль Андрій',
+};
 
 const view = makeStationView();
 
@@ -147,14 +154,44 @@ describe('StationLoginModal', () => {
         await user.click(screen.getByRole('button', { name: 'Пересісти сюди' }));
 
         await waitFor(() => expect(onClose).toHaveBeenCalled());
-        // The same credentials, with the id of the person who was shown.
+        // The same credentials, with the sitting that was shown.
         expect(authApi.stationLogin).toHaveBeenLastCalledWith({
             payroll_number: '042',
             pin: '4821',
             workplace_code: 'weld_1',
             displace: true,
-            expected_occupant_id: 77,
+            expected_seat_id: 1077,
         });
+    });
+
+    it('asks about a masked person too, and tells the next masked one apart («Ж-15c»)', async () => {
+        const masked = (seatId: number): BoundWorker => ({
+            ...COLLEAGUE,
+            seat_id: seatId,
+            worker_id: null,
+            full_name: 'приховано',
+            photo_version: null,
+        });
+        vi.mocked(authApi.stationLogin)
+            .mockResolvedValueOnce(answer('occupied', masked(2001)))
+            .mockResolvedValueOnce(answer('occupied', masked(2002)));
+        const user = userEvent.setup();
+        renderModal();
+
+        await typeCredentials(user);
+        await user.click(screen.getByRole('button', { name: 'Увійти і зайняти стіл' }));
+        expect(await screen.findByText('Стіл «Зварювання 1» зайнятий')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Пересісти сюди' }));
+
+        expect(authApi.stationLogin).toHaveBeenLastCalledWith({
+            payroll_number: '042',
+            pin: '4821',
+            workplace_code: 'weld_1',
+            displace: true,
+            expected_seat_id: 2001,
+        });
+        expect(await screen.findByRole('alert')).toHaveTextContent('За столом тепер інша людина.');
     });
 
     it('says so when somebody else sat down before «Пересісти сюди» landed', async () => {

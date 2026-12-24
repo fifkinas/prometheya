@@ -22,14 +22,15 @@ export type WorkerPhotoSize = 'thumb' | 'full';
  *
  * `version` comes from the roster (`photo_version`). Undefined or null means
  * «no photograph», which is the ordinary state and not an error: the caller
- * hands the undefined straight to `Avatar`, which draws initials.
+ * hands the undefined straight to `Avatar`, which draws initials. A person
+ * masked for this reader has no id («Ж-15c»), and so no address either.
  */
 export function workerPhotoUrl(
-    workerId: number,
+    workerId: number | null,
     size: WorkerPhotoSize,
     version: number | null | undefined,
 ): string | undefined {
-    if (version == null) return undefined;
+    if (workerId === null || version == null) return undefined;
     return `/api/v1/workers/${workerId}/photo?size=${size}&v=${version}`;
 }
 

@@ -700,8 +700,9 @@ class ConnectionManager:
         print action; labels are printed over HTTP only.
 
         «СК-9a» (24.10.2026): a station is a hall screen anybody walking past
-        reads, so a hidden worker's name is never sent: the screen says
-        «Вхід виконано» without it.
+        reads, so a hidden worker's name is never sent, and since «Ж-15c»
+        neither is his number, which names him as well: both are empty, and
+        the screen says «Вхід виконано» without them.
 
         «СК-23»: `seated_at` names the table a table code just seated the
         person at; the frame then says `seated: true` and the table, so the
@@ -720,7 +721,7 @@ class ConnectionManager:
             await websocket.send_json(
                 {
                     "type": "auth_success",
-                    "worker_id": worker_id,
+                    "worker_id": "" if is_hidden else worker_id,
                     "worker_full_name": "" if is_hidden else worker_full_name,
                     "seated": seated_at is not None,
                     "workplace_code": seated_at,

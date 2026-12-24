@@ -134,7 +134,10 @@ export default function WorkplaceBindScreen() {
     // A plain boolean and not a type guard: a guard's false branch would narrow
     // «somebody else holds it» down to «nobody holds it».
     // By the card's id («И-6h»): the occupant arrives without a payroll number.
-    const isMine = (person: BoundWorker): boolean => person.worker_id === (auth.workerId ?? selfId);
+    // A sitter with no id is masked, so never me: one's own seat is not masked,
+    // and a phone that does not know its own card yet holds null as well.
+    const isMine = (person: BoundWorker): boolean =>
+        person.worker_id !== null && person.worker_id === (auth.workerId ?? selfId);
 
     const taking = useTakeTable({
         isMine,

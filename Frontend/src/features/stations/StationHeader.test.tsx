@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { ApiError, NetworkError } from '@/api/client';
-import { productionApi, TablePrinterSchema, type StationView } from '@/api/production.api';
+import {
+    productionApi,
+    TablePrinterSchema,
+    type BoundWorker,
+    type StationView,
+} from '@/api/production.api';
 
 import * as idb from 'idb-keyval';
 
@@ -67,6 +72,7 @@ function seatedView(worker_id: number, full_name: string): StationView {
         {},
         {
             binding: {
+                seat_id: 1000 + worker_id,
                 worker_id,
                 full_name,
                 post_label: 'Зварник',
@@ -119,6 +125,7 @@ describe('StationHeader «Увійти паролем»', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1051,
                         worker_id: 51,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -151,6 +158,7 @@ describe('StationHeader «Увійти паролем»', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1051,
                         worker_id: 51,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -338,7 +346,7 @@ describe('StationHeader badge', () => {
         );
     });
 
-    it('names whoever holds the table before taking it, then sends their id', async () => {
+    it('names whoever holds the table before taking it, then sends their sitting', async () => {
         const user = userEvent.setup();
         const holder = seatedView(52, 'Шевченко Ірина').binding;
         vi.mocked(authApi.stationBadge)
@@ -363,8 +371,46 @@ describe('StationHeader badge', () => {
             code: BADGE,
             workplace_code: 'weld_1',
             displace: true,
-            expected_occupant_id: 52,
+            expected_seat_id: 1052,
         });
+    });
+
+    it('takes a table over from a masked person, and opens a masked person’s cabinet («Ж-15c»)', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyTable).mockImplementation(() =>
+            Promise.reject(new ApiError(401, null)),
+        );
+        const masked = (seatId: number): BoundWorker => ({
+            seat_id: seatId,
+            worker_id: null,
+            full_name: 'приховано',
+            post_label: null,
+            photo_version: null,
+            bound_at: '2026-10-02T05:12:00Z',
+        });
+        vi.mocked(authApi.stationBadge)
+            .mockResolvedValueOnce({
+                ...boundAnswer(52, 'приховано'),
+                result: 'occupied',
+                binding: null,
+                occupant: masked(2001),
+            })
+            .mockResolvedValueOnce({ ...boundAnswer(51, 'приховано'), binding: masked(2002) });
+        const { rerenderWith } = renderHeader(makeStationView({}, { binding: masked(2001) }));
+
+        await scan(BADGE);
+        await user.click(await screen.findByRole('button', { name: 'Пересісти сюди' }));
+
+        expect(authApi.stationBadge).toHaveBeenLastCalledWith({
+            code: BADGE,
+            workplace_code: 'weld_1',
+            displace: true,
+            expected_seat_id: 2001,
+        });
+        rerenderWith(makeStationView({}, { binding: masked(2002) }));
+        expect(await screen.findByRole('complementary', { name: 'Мій кабінет' })).toHaveTextContent(
+            'приховано',
+        );
     });
 
     it('shows the server’s sentence for a badge that does not work', async () => {

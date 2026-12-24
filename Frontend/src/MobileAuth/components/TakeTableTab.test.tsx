@@ -75,7 +75,12 @@ const WELD_TAKEN = table({
     code: 'w1_2',
     label_uk: 'Зварка 1_2',
     on_plan: true,
-    occupant: { worker_id: 77, full_name: 'Петренко Олена', bound_at: '2026-09-26T05:12:00Z' },
+    occupant: {
+        seat_id: 1077,
+        worker_id: 77,
+        full_name: 'Петренко Олена',
+        bound_at: '2026-09-26T05:12:00Z',
+    },
 });
 const SOLDER = table({
     id: 3,
@@ -130,6 +135,7 @@ const PLACE: Workplace = {
 };
 
 const COLLEAGUE: BoundWorker = {
+    seat_id: 1077,
     worker_id: 77,
     full_name: 'Петренко Олена',
     post_label: 'Зварниця',
@@ -139,6 +145,7 @@ const COLLEAGUE: BoundWorker = {
 
 const ME: BoundWorker = {
     ...COLLEAGUE,
+    seat_id: 1042,
     worker_id: 42,
     full_name: 'Тест Людина',
 };
@@ -245,9 +252,9 @@ describe('TakeTableTab', () => {
         expect(productionApi.bind).not.toHaveBeenCalled();
 
         fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
-        // The person shown travels with the request.
+        // The sitting shown travels with the request.
         await waitFor(() =>
-            expect(productionApi.bind).toHaveBeenCalledWith('w1_2', true, COLLEAGUE.worker_id),
+            expect(productionApi.bind).toHaveBeenCalledWith('w1_2', true, COLLEAGUE.seat_id),
         );
     });
 

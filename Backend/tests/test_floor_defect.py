@@ -143,7 +143,7 @@ async def found_event(db, unit: BatteryUnit) -> StageEvent:
 async def test_a_welder_records_a_defect_with_the_table_the_holder_and_the_pass(db, make_worker):
     welder = await make_worker("worker", specialization="welder")
     table = await make_workplace(db, "welding")
-    await production.bind_worker(db, welder, table.code)
+    seat = (await production.bind_worker(db, welder, table.code))["binding"]
     unit = await make_unit(db, rework_pass=2)
     reason = await make_reason(db)
 
@@ -159,7 +159,11 @@ async def test_a_welder_records_a_defect_with_the_table_the_holder_and_the_pass(
     assert result["unit"]["current_stage"] == "defect"
     assert result["unit"]["defect_reason"] == reason
     assert result["event"]["source"] == "found"
-    assert result["credited"] == {"worker_id": welder.id, "full_name": welder.full_name}
+    assert result["credited"] == {
+        "seat_id": seat["seat_id"],
+        "worker_id": welder.id,
+        "full_name": welder.full_name,
+    }
     assert result["message"] == (
         f"Брак записано: {unit.serial}, {reason}, етап Збірка. Пакет - на полицю браку."
     )

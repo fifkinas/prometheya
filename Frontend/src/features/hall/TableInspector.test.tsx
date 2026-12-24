@@ -51,6 +51,7 @@ const ROW: WorkplaceWithBinding = {
     can_delete: false,
     allowed_posts: null,
     binding: {
+        seat_id: 1005,
         worker_id: 5,
         full_name: 'Тестова Людина',
         post_label: 'Складальник',
@@ -218,6 +219,29 @@ describe('TableInspector in its three homes', () => {
         expect(screen.getByRole('button', { name: 'Наклейка столу' })).toBeInTheDocument();
         expect(screen.getByText(/Зараз за столом: Тестова Людина, з /)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Прибрати зі схеми' })).toBeInTheDocument();
+    });
+});
+
+describe('TableInspector and a masked sitter («Ж-15c»)', () => {
+    it('says the table is held and offers to release it', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+            {
+                ...ROW,
+                binding: {
+                    seat_id: 2001,
+                    worker_id: null,
+                    full_name: 'приховано',
+                    post_label: null,
+                    photo_version: null,
+                    bound_at: '2026-11-26T06:10:00Z',
+                },
+            },
+        ]);
+        render(wrap(<TableInspector workplaceId={12} canProduction canDevices seatActions />));
+
+        expect(await screen.findByText(/Зараз за столом: приховано, з /)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Звільнити' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Пересадити' })).toBeInTheDocument();
     });
 });
 
