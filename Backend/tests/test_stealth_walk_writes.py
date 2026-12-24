@@ -14,6 +14,7 @@ Rows of one person reached by the ROW's id carry no name a rule could find.
 They are `ROW_WRITES`, kept by hand.
 """
 
+import asyncio
 import re
 from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager
@@ -31,6 +32,7 @@ from core.spec_registry import refresh_specs
 from core.timeutils import today_kyiv
 from database.models import Base, TaskType
 from main import app
+from services import printer_service
 from services.post_requests import DECIDE_REFUSAL
 from tests import stealth_walk_seed as seed
 from tests.stealth_walk_seed import Plant, clear_budgets
@@ -477,7 +479,9 @@ class Writer:
 
 
 @pytest_asyncio.fixture
-async def writer(walker) -> Writer:
+async def writer(walker, monkeypatch) -> Writer:
+    # A queue of our own: a label left on the module's one is the next test's.
+    monkeypatch.setattr(printer_service, "print_queue", asyncio.Queue())
     return Writer(walker)
 
 
