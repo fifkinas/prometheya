@@ -85,7 +85,21 @@ class OrdersClientTest {
         assertEquals("/api/v1/production/station/tablet-shell", hit.path)
         assertEquals("POST", hit.method)
         assertEquals("kiosk_token=abc", hit.cookie)
-        assertEquals("""{"device_id":"${"d".repeat(32)}"}""", hit.body)
+        assertEquals("""{"device_id":"${"d".repeat(32)}","ap":null}""", hit.body, "nothing is known of the access point yet")
+    }
+
+    @Test
+    fun `the request carries the access point as the page's beat does`() {
+        val keeper = WifiPlaceKeeper(sdk = 36)
+        keeper.read(interactive = true, resumed = true, nowMs = 1_000) {
+            WifiPlace.Raw(joined = true, bssid = "9c:53:22:0a:1b:2c", rssi = -51, freq = 5180)
+        }
+        client().fetch("d1234567", null, keeper.report(61_000, grant = true, canGrant = true, locOn = true))
+        assertEquals(
+            """{"device_id":"d1234567","ap":{"state":"ok","via":"read","id":"9c:53:22:0a:1b:2c","rssi":-51,""" +
+                """"freq":5180,"age":60,"grant":true,"can_grant":true,"loc_on":true}}""",
+            hits.single().body,
+        )
     }
 
     @Test

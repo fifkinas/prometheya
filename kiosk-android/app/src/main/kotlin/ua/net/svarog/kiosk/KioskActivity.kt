@@ -105,6 +105,7 @@ class KioskActivity : Activity() {
             registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
         }
         Policies.apply(this)
+        AccessPoint.start(this)
         KeepAliveService.start(this)
         Kiosk.store.shellOffer()?.let { Updater.consider(this, it) }
         loadStart()
@@ -124,6 +125,7 @@ class KioskActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Kiosk.activity = this
+        AccessPoint.inFront = true
         hideSystemBars()
         if (!Kiosk.unlocked) enterLockTask()
         showRetireCard()
@@ -147,6 +149,7 @@ class KioskActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        AccessPoint.inFront = false
         CookieManager.getInstance().flush()
     }
 
@@ -446,7 +449,7 @@ class KioskActivity : Activity() {
         if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
             Log.w(TAG, "a door outlived its window: relocking")
             Doors.relock(this)
-        } else if (!Kiosk.unlocked && !inLockTask() && Policies.isOwner(this)) {
+        } else if (!Kiosk.unlocked && !inLockTask() && Policies.inForce(this)) {
             Log.w(TAG, "out of the lock task with no door open: relocking")
             Doors.relock(this)
         }

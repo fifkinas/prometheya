@@ -9,8 +9,11 @@ import java.net.URL
  * P-154 D2.2 -- the orders that open, retire or re-key a tablet arrive only by
  * the shell's own request to our server, never through the page.
  *
- * `POST <beat prefix>/tablet-shell`, body `{device_id}`, the kiosk cookie read
- * from the WebView's `CookieManager`. The answer:
+ * `POST <beat prefix>/tablet-shell`, body `{device_id, ap}`, the kiosk cookie read
+ * from the WebView's `CookieManager`. `ap` is the access point ([WifiPlaceKeeper.report],
+ * «Т-17a»), null while nothing is known: the second road beside the page's beat,
+ * for a tablet whose page is dead.
+ * The answer:
  * `{commands: [{id, kind, minutes?}], pin: {salt, hash, iterations} | null,
  * shell: {version_code, sha256, path} | null}` -- bare, or inside the site's
  * usual `{status: "success", data: …}`. A script on the page can make the shell
@@ -129,8 +132,9 @@ class OrdersClient(
         data class Refused(val reason: String) : Acked()
     }
 
-    fun fetch(deviceId: String, cookie: String?): Fetched {
-        val response = when (val r = post(ordersUrl, Json.write(mapOf("device_id" to deviceId)), cookie)) {
+    fun fetch(deviceId: String, cookie: String?, ap: Map<String, Any?>? = null): Fetched {
+        val body = linkedMapOf("device_id" to deviceId, "ap" to ap)
+        val response = when (val r = post(ordersUrl, Json.write(body), cookie)) {
             is Outcome.Failed -> return Fetched.Refused(r.reason)
             is Outcome.Answered -> r
         }

@@ -34,6 +34,20 @@ function setFully(bridge: Record<string, unknown>): void {
     (window as unknown as { fully?: unknown }).fully = bridge;
 }
 
+/** Our shell, answering every call with the same `info`. */
+function setShellInfo(info: Record<string, unknown>): void {
+    const port = {
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+        postMessage(text: string) {
+            const { id } = JSON.parse(text) as { id: string };
+            queueMicrotask(() =>
+                port.onmessage?.({ data: JSON.stringify({ id, ok: true, value: info }) }),
+            );
+        },
+    };
+    (window as unknown as { PrometheyaKiosk?: unknown }).PrometheyaKiosk = port;
+}
+
 /** A wedge scanner's burst, typed at once and ended by Enter. */
 function typeBurst(text: string): void {
     const press = (key: string) =>
@@ -58,6 +72,7 @@ afterEach(() => {
     Reflect.deleteProperty(navigator, 'userAgent');
     Reflect.deleteProperty(navigator, 'getBattery');
     Reflect.deleteProperty(window, 'fully');
+    Reflect.deleteProperty(window, 'PrometheyaKiosk');
     localStorage.clear();
     vi.useRealTimers();
     vi.clearAllMocks();
@@ -248,6 +263,18 @@ describe('useTabletBeat', () => {
             await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
         });
         expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2);
+    });
+
+    it('carries the access point and the battery word of our shell («Т-17a»)', async () => {
+        const ap = { state: 'ok', via: 'callback', id: '9c:53:22:0a:1b:2c', age: 4 };
+        setShellInfo({ device_id: 'f'.repeat(32), battery_status: 'not_charging', ap });
+        renderHook(() => useTabletBeat('1_1', false));
+        await waitFor(() =>
+            expect(productionApi.tabletBeat).toHaveBeenCalledWith(
+                '1_1',
+                expect.objectContaining({ battery_status: 'not_charging', ap }),
+            ),
+        );
     });
 
     it('acts on a command from the answer once, however often it comes back', async () => {

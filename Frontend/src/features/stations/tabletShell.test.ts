@@ -77,6 +77,18 @@ const SHELL_INFO = {
     // `Bridge.kt` says the moment as ISO.
     screen_lock_cleared_at: '2025-11-17T11:52:00Z',
     device_owner: true,
+    battery_status: 'not_charging',
+    ap: {
+        state: 'ok',
+        via: 'callback',
+        id: '9c:53:22:0a:1b:2c',
+        rssi: -51,
+        freq: 5180,
+        age: 4,
+        grant: true,
+        can_grant: true,
+        loc_on: true,
+    },
 };
 const CLEARED_MS = Date.parse('2025-11-17T11:52:00Z');
 
@@ -137,6 +149,30 @@ describe('our shell', () => {
             screen_on: false,
             screen_lock: 'cleared',
             screen_lock_cleared_at: CLEARED_MS,
+            battery_status: 'not_charging',
+            ap: SHELL_INFO.ap,
+        });
+    });
+
+    it('sends the access point and the battery word as nothing when the shell says neither', async () => {
+        const { ap: _ap, battery_status: _word, ...older } = SHELL_INFO;
+        let info: Record<string, unknown> = older;
+        fakeShell({
+            hello: () => ({ ok: true, value: info }),
+            info: () => ({ ok: true, value: info }),
+            alive: () => ({ ok: true, value: null }),
+        });
+        // An older shell gives no such fields; the keys are still there, empty.
+        expect(await tabletCarrier().read()).toMatchObject({ battery_status: null, ap: null });
+        for (const ap of [null, 'ok', 5, ['ok']]) {
+            info = { ...older, ap, battery_status: 'exploding' };
+            expect(await tabletCarrier().read()).toMatchObject({ battery_status: null, ap: null });
+        }
+        // The object goes on whole: what the page does not know is the server's to read.
+        info = { ...older, ap: { state: 'refused', later: 1 }, battery_status: 'full' };
+        expect(await tabletCarrier().read()).toMatchObject({
+            battery_status: 'full',
+            ap: { state: 'refused', later: 1 },
         });
     });
 

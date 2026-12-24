@@ -4,6 +4,7 @@ package ua.net.svarog.kiosk.core
  * P-154 D1.2 -- one list of user restrictions, always on. Not «for the window»:
  * a restriction lifted and set again is one that a single crash leaves lifted.
  * `Policies.apply` sets exactly this list and `Doors.retire` lifts exactly it.
+ * The one exception is [CONFIG_LOCATION] ([liftedInWindow]).
  *
  * The values are Android's own `UserManager.DISALLOW_*` strings, kept here so the
  * list is tested on the JVM; the app's unit test holds each one equal to the
@@ -31,6 +32,13 @@ object Restrictions {
     /** Android 10+: a private DNS typed by a helpful hand would break the plant's split DNS. */
     const val CONFIG_PRIVATE_DNS = "disallow_config_private_dns"
     const val CONFIG_PRIVATE_DNS_SINCE_SDK = 29
+
+    /**
+     * Android 11+ («Т-17a», P-234 D1): location stays switched on, because without it
+     * Android hides the access point's id. The owner's own call still works under it.
+     * Lifted for door 1's ten minutes (A9): Google's accuracy switch lives behind it.
+     */
+    const val CONFIG_LOCATION = "no_config_location"
 
     /** A release build only; the bench's debug build keeps adb. */
     const val DEBUGGING_FEATURES = "no_debugging_features"
@@ -68,8 +76,17 @@ object Restrictions {
         addAll(TODAY_FIVE)
         addAll(ADDED)
         if (sdk >= CONFIG_PRIVATE_DNS_SINCE_SDK) add(CONFIG_PRIVATE_DNS)
+        if (sdk >= WifiPlace.SINCE_SDK) add(CONFIG_LOCATION)
         if (release) add(DEBUGGING_FEATURES)
     }
+
+    /** What door 1 lifts for its ten minutes; its end and every later start set it again. */
+    fun liftedInWindow(sdk: Int): List<String> =
+        if (sdk >= WifiPlace.SINCE_SDK) listOf(CONFIG_LOCATION) else emptyList()
+
+    /** What a start of the shell sets now: the whole list, less what an open window has lifted. */
+    fun now(sdk: Int, release: Boolean, windowOpen: Boolean): List<String> =
+        if (windowOpen) always(sdk, release) - liftedInWindow(sdk).toSet() else always(sdk, release)
 
     /**
      * What «Зняти кіоск» lifts: everything [always] can ever hold. A debug build

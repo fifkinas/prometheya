@@ -29,6 +29,7 @@ class RestrictionsPlatformTest {
             Restrictions.SYSTEM_ERROR_DIALOGS to UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS,
             Restrictions.CREATE_WINDOWS to UserManager.DISALLOW_CREATE_WINDOWS,
             Restrictions.CONFIG_PRIVATE_DNS to UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+            Restrictions.CONFIG_LOCATION to UserManager.DISALLOW_CONFIG_LOCATION,
             Restrictions.DEBUGGING_FEATURES to UserManager.DISALLOW_DEBUGGING_FEATURES,
             Restrictions.INSTALL_APPS to UserManager.DISALLOW_INSTALL_APPS,
             Restrictions.ADJUST_VOLUME to UserManager.DISALLOW_ADJUST_VOLUME,

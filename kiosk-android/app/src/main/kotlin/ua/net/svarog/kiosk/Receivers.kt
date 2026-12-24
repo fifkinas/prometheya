@@ -16,6 +16,8 @@ import android.util.Log
  */
 class AdminReceiver : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
+        // A new enrolment: whatever an old «Зняти кіоск» left behind is over.
+        LockedStore(context).retiring = false
         Kiosk.init(context)
         Policies.apply(context)
     }
@@ -86,6 +88,8 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) return
         Kiosk.init(context)
         Log.i("PrometheyaKiosk", "start after ${intent.action}")
+        // P-234 A2: a «Зняти кіоск» cut short by the reboot ends here, and nothing is applied after it.
+        if (Doors.finishRetire(context)) return
         // A door left open across a reboot or an update ends here: its alarm did not survive.
         Doors.closeWindow(context)
         Policies.apply(context)

@@ -807,6 +807,10 @@ class TabletBeat(BaseModel):
     # refused; and the browser's answer to `persist()` (P-236a D3).
     outbox: int = 0
     storage_persisted: bool | None = None
+    # «Т-17a»: what the shell says of its battery and of its Wi-Fi access point.
+    # Taken in any shape and kept nowhere before «Т-17b»; `ap` moves one log line.
+    battery_status: Any | None = None
+    ap: Any | None = None
 
 
 class TabletAck(BaseModel):
@@ -866,6 +870,7 @@ async def tablet_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
+    tablet_shell.note_access_point(data.device_id, data.ap)
     # After the row: `record_beat` has proved the table exists («Т-6a»).
     await station_touches.add_touches(code, data.touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -907,6 +912,7 @@ async def tablet_home_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
+    tablet_shell.note_access_point(data.device_id, data.ap)
     return _ok(result)
 
 
@@ -914,6 +920,8 @@ class ShellAsk(BaseModel):
     """The shell's own request for its orders («Т-14», P-154 D2.2)."""
 
     device_id: str = Field(min_length=8, max_length=64)
+    # «Т-17a»: the access point by the second road, for a tablet whose page is dead.
+    ap: Any | None = None
 
 
 # The shell asks every five minutes while lit and at once on a new mark, not
@@ -934,7 +942,9 @@ async def tablet_shell_orders(
     null. A device the site does not know answers 404, which the shell reads
     as «no orders».
     """
-    return _ok(await tablet_shell.orders(db, data.device_id, kiosk_device_id(kiosk_token)))
+    result = await tablet_shell.orders(db, data.device_id, kiosk_device_id(kiosk_token))
+    tablet_shell.note_access_point(data.device_id, data.ap)
+    return _ok(result)
 
 
 class PcBeat(BaseModel):
