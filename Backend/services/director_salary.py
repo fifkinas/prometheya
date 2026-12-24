@@ -25,7 +25,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.money import PER_HOUR, per_hour
-from core.stealth import stealth_mask
+from core.stealth import copied_name, stealth_mask
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
     SalaryReportRun,
@@ -589,7 +589,7 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
             "generated_at": to_kyiv(run.generated_at).isoformat(),
             # The name as it was, not a join: the person may be archived or
             # deleted by the time somebody reads this list.
-            "generated_by": run.generated_by_name,
+            "generated_by": copied_name(run.generated_by_name, run.generated_by_id),
             "rate_high": run.rate_high,
             "rate_low": run.rate_low,
             "pricing_note": run.pricing_note,

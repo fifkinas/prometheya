@@ -407,6 +407,28 @@ async def test_a_pay_answer_says_hidden_for_whoever_signed_it(
 
 
 @pytest.mark.db
+@pytest.mark.parametrize("read", PAY_READS)
+async def test_a_hidden_author_renamed_since_is_masked_by_the_id(
+    client, db, cast, paid, auth_cookie, read
+):
+    """The rows copied the name of that day; the card carries another one now."""
+    boss = await db.get(Worker, cast["ids"]["ghost_boss"])
+    boss.full_name = "Начальниця Нова"
+    await db.commit()
+    url = read.format(
+        seen=paid["seen"],
+        month=today_kyiv().replace(day=1).isoformat(),
+        first=(today_kyiv() - timedelta(days=7)).isoformat(),
+        today=today_kyiv().isoformat(),
+    )
+
+    below = await client.get(url, headers=auth_cookie(cast["below"]))
+
+    assert below.status_code == 200, below.text
+    assert GHOST_BOSS not in below.text and "Начальниця Нова" not in below.text
+
+
+@pytest.mark.db
 async def test_ones_own_pay_tab_does_not_name_a_hidden_hand(client, cast, paid, auth_cookie):
     res = await client.get("/api/v1/auth/profile/pay", headers=auth_cookie(cast["seen"]))
     assert res.status_code == 200, res.text

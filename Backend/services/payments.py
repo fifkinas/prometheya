@@ -38,7 +38,7 @@ from core.days_phrase import days_phrase
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia, per_hour
 from core.post_groups import POST_GROUP_LABELS
-from core.stealth import stealth_mask
+from core.stealth import copied_name, stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -140,21 +140,21 @@ async def _voided_by_date(db: AsyncSession, worker_id: int) -> dict[date, list[d
     """
     rows = (
         await db.execute(
-            select(PaidDay, Payout.voided_by_name)
+            select(PaidDay, Payout.voided_by_name, Payout.voided_by_id)
             .join(Payout, Payout.id == PaidDay.payout_id)
             .where(PaidDay.worker_id == worker_id, PaidDay.voided_at.isnot(None))
             .order_by(desc(PaidDay.voided_at), desc(PaidDay.id))
         )
     ).all()
     found: dict[date, list[dict]] = {}
-    for line, voided_by_name in rows:
+    for line, voided_by_name, voided_by_id in rows:
         found.setdefault(line.work_date, []).append(
             {
                 "payout_id": line.payout_id,
                 "hours": line.hours.quantize(Decimal("0.01")),
                 "amount": line.amount,
                 "voided_at": line.voided_at.isoformat(),
-                "voided_by_name": voided_by_name,
+                "voided_by_name": copied_name(voided_by_name, voided_by_id),
             }
         )
     return found

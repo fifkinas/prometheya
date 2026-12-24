@@ -169,6 +169,27 @@ AUTHOR_KEYS = frozenset(
 )
 
 
+class CopiedName(str):
+    """A name a row copied when somebody acted, with the id of whoever it was.
+
+    The words stay as they were written, and the person may be renamed since:
+    `mask_authors` asks the id, so a hidden author's former name is masked as
+    well («Ж-15c»). To everybody else, JSON included, it is the plain string.
+    """
+
+    worker_id: int | None
+
+    def __new__(cls, name: str, worker_id: int | None) -> CopiedName:
+        copied = super().__new__(cls, name)
+        copied.worker_id = worker_id
+        return copied
+
+
+def copied_name(name: str | None, worker_id: int | None) -> CopiedName | None:
+    """`name` as the row kept it, still knowing whose it is; None for an empty column."""
+    return CopiedName(name, worker_id) if name is not None else None
+
+
 def _names_an_author(key: Any, keys: frozenset[str] | None) -> bool:
     if keys is not None:
         return key in keys
@@ -184,11 +205,11 @@ def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str] | None = Non
     field of an answer that already goes through here is masked without being
     listed; `keys` narrows it to the ones named.
     """
-    if not mask.names:
+    if not mask.ids and not mask.names:
         return data
     if isinstance(data, dict):
         return {
-            key: mask.author(value)
+            key: mask.author(value, getattr(value, "worker_id", None))
             if _names_an_author(key, keys) and isinstance(value, str)
             else mask_authors(value, mask, keys)
             for key, value in data.items()

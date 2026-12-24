@@ -2802,8 +2802,10 @@ author by «приховано» under every `*_by_name` key and the keys of `AU
 (`marked_by`, `paid_by`, `voided_by`, `generated_by` …) in the month, the period, one
 person's payments, one's own pay tab, the pay rates, the premiums and their receipts
 and the built workbooks; the premium sheet of the salary workbook and the refusals
-that say who was first («вже скасовано … - …») go through the same mask. **The people
-who are paid are not narrowed**, as above.
+that say who was first («вже скасовано … - …») go through the same mask. A name the
+row copied carries its author's id to the mask (`core.stealth.copied_name`), so a
+hidden author renamed since is masked too. **The people who are paid are not
+narrowed**, as above.
 
 **Accepted.** A line's `id` is a sequence, so a reader below the gate can count what
 is missing, not what it says. A namesake of a hidden person is left out too.
