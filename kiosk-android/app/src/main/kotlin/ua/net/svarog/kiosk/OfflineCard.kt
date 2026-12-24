@@ -40,6 +40,10 @@ import ua.net.svarog.kiosk.core.WifiCard
  * P-154 D1.1 the right PIN opens the shell's own Wi-Fi card, never Android's
  * Settings: two fields that join a network, inside the lock task. Five wrong
  * PINs close the door for five minutes, doubling.
+ *
+ * Neither box stays open by itself: a minute without a touch closes the PIN's, two
+ * the Wi-Fi card, and a dark screen both, with what was typed thrown away. A scan
+ * made meanwhile lands in the box and is lost, so the page must get its focus back.
  */
 class OfflineCard(
     private val activity: Activity,
@@ -73,6 +77,10 @@ class OfflineCard(
     private var wifiState: WifiCard.State = WifiCard.State.Form
     private var networkWatch: ConnectivityManager.NetworkCallback? = null
     private val wifiTick = Runnable { tickWifi() }
+    private val idle = Runnable { closeBoxes() }
+
+    /** The key going through now is a scanner's, not a hand's on the touch keyboard ([KioskActivity.dispatchKeyEvent]). */
+    var scanning = false
 
     val visible: Boolean get() = view.visibility == View.VISIBLE
 
@@ -155,7 +163,11 @@ class OfflineCard(
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = refreshConnect()
+            override fun afterTextChanged(s: Editable?) {
+                refreshConnect()
+                // The touch keyboard is a window of its own: a password typed on it touches nothing here.
+                if (!scanning) touched()
+            }
         }
         ssidField.addTextChangedListener(watcher)
         passwordField.addTextChangedListener(watcher)
@@ -255,6 +267,26 @@ class OfflineCard(
         pinMessage.text = ""
         pinField.setText("")
         pinField.requestFocus()
+        touched()
+    }
+
+    /** A hand is here: the open box has its whole time again. */
+    fun touched() {
+        Kiosk.main.removeCallbacks(idle)
+        val time = when {
+            pinBox.visibility == View.VISIBLE -> PinDoor.IDLE_MS
+            wifiBox.visibility == View.VISIBLE -> WifiCard.IDLE_MS
+            else -> return
+        }
+        Kiosk.main.postDelayed(idle, time)
+    }
+
+    /** Nobody is here, or the screen went dark: as «Скасувати» and «Закрити». */
+    fun closeBoxes() {
+        Kiosk.main.removeCallbacks(idle)
+        closePin()
+        closeWifi()
+        leavePage()
     }
 
     /** A box closed by hand over a page that did load uncovers it; over a failed load the card stays. */
@@ -295,6 +327,7 @@ class OfflineCard(
                     is PinAttempt.Wrong -> pinMessage.text = activity.getString(R.string.pin_wrong, result.triesLeft)
                     is PinAttempt.Locked ->
                         pinMessage.text = activity.getString(R.string.pin_locked, clock(result.untilMs, seconds = false))
+                    is PinAttempt.Empty -> pinMessage.text = activity.getString(R.string.pin_empty)
                     is PinAttempt.NoPin -> pinMessage.text = activity.getString(R.string.pin_none)
                 }
             }
@@ -313,6 +346,7 @@ class OfflineCard(
         wifiBox.visibility = View.VISIBLE
         ssidField.requestFocus()
         refreshConnect()
+        touched()
     }
 
     private fun closeWifi() {

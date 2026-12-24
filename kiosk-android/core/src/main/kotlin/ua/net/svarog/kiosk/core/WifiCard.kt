@@ -18,6 +18,9 @@ package ua.net.svarog.kiosk.core
 object WifiCard {
     const val CONNECT_TIMEOUT_MS = 30_000L
 
+    /** The card closes by itself after so long without a touch, so nobody finds it open behind the PIN. */
+    const val IDLE_MS = 120_000L
+
     /** `addNetwork` gave no id (below Android 12, which has no status code to name). */
     const val ADD_REFUSED = -1
 
