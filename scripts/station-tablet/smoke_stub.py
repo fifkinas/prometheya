@@ -35,8 +35,13 @@ Beside them, the harness's own routes under `/smoke/`, which the shell never
 calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
 `/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
 the script reads `GET /smoke/state` and steers the screen, the offer and the one
-waiting command by `POST /smoke/control`. A request to any other path is answered 404 and kept,
-so a document the load gate should have refused shows up in the state.
+waiting command by `POST /smoke/control`, which can also let the browser keep
+`/station` (`keep_page`) and take the site away (`down`): then nobody but the
+script gets an answer, and the page loads without the site. The plant's page does
+so from its service worker, which `http://10.0.2.2`, no secure context, cannot
+have; to the shell the two are the same load that does not fail. A request to any
+other path is answered 404 and kept, so a document the load gate should have
+refused shows up in the state.
 """
 
 from __future__ import annotations
@@ -75,6 +80,9 @@ NO_COOKIE = "Стіл заблоковано. Введіть пароль пла
 # The load-gate probes handed to the station page, in order (P-154 D2.4): a link
 # and a form post, both to a document of our origin outside `/station`.
 PROBES = [{"method": "GET", "path": "/panel"}, {"method": "POST", "path": "/panel"}]
+
+# The harness's own two addresses: they answer also while the site is `down`.
+HARNESS = ("/smoke/state", "/smoke/control")
 
 # The two acts of the site's shell box (`ShellCommand` in `ShellOrders.kt`).
 COMMANDS = ("open_tablet", "retire_kiosk")
@@ -175,11 +183,20 @@ class State:
         self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
+        self.keep_page = False
+        self.kept_pages = 0
+        self.down = False
+        self.unanswered: list[dict] = []
 
     def control(self, change: dict) -> dict:
         """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
-        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int}`."""
+        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, keep_page?: bool,
+        down?: bool}`."""
         with self.lock:
+            if "keep_page" in change:
+                self.keep_page = bool(change["keep_page"])
+            if "down" in change:
+                self.down = bool(change["down"])
             if change.get("screen") in ("on", "off"):
                 self.screen = change["screen"]
                 self.screen_until = change.get("until")
@@ -211,6 +228,8 @@ class State:
                 "until": self.screen_until,
                 "offer": self.offer,
                 "command": self.command,
+                "keep_page": self.keep_page,
+                "down": self.down,
             }
 
     def snapshot(self) -> dict:
@@ -229,6 +248,9 @@ class State:
                 "acks": list(self.acks),
                 "apk_served": self.apk_served,
                 "probes_given": self.probes_given,
+                "kept_pages": self.kept_pages,
+                "down": self.down,
+                "unanswered": list(self.unanswered),
             }
 
 
@@ -253,6 +275,10 @@ PAGE = """<!doctype html>
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
     return;
   }
+  // A scanner is a keyboard: a digit reaches the page only while the page has the focus.
+  document.addEventListener("keydown", function (e) {
+    if (/^[0-9]$/.test(e.key)) post("/smoke/key", {});
+  });
   var next = 0;
   var waiting = {};
   port.onmessage = function (event) {
@@ -378,8 +404,7 @@ def make_handler(state: State, log):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for name, value in (extra or {}).items():
+            for name, value in {"Cache-Control": "no-store", **(extra or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
@@ -400,9 +425,25 @@ def make_handler(state: State, log):
                     }
                 )
 
+        def _gone(self) -> bool:
+            """While the site is `down`: the connection is closed without a word, and that is kept."""
+            path = self.path.split("?", 1)[0]
+            if not state.down or path in HARNESS:
+                return False
+            body = self._body() if path == "/smoke/info" else None
+            entry = {"at": now_iso(), "method": self.command, "path": path}
+            if isinstance(body, dict):
+                entry["call"] = body.get("call")
+            with state.lock:
+                state.unanswered.append(entry)
+            self.close_connection = True
+            return True
+
         # -- verbs -----------------------------------------------------------
 
         def do_GET(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             if path == "/station" or TABLE_RE.match(path):
@@ -411,6 +452,10 @@ def make_handler(state: State, log):
                     extra["Set-Cookie"] = (
                         f"{KIOSK_COOKIE}=smoke-{secrets.token_hex(8)}; Path=/; HttpOnly; SameSite=Lax"
                     )
+                with state.lock:
+                    if state.keep_page and path == "/station":
+                        extra["Cache-Control"] = "max-age=86400"
+                        state.kept_pages += 1
                 page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
                 self._send(200, page, "text/html; charset=utf-8", extra)
                 return
@@ -432,6 +477,8 @@ def make_handler(state: State, log):
             self._send(404, b"not here", "text/plain")
 
         def do_POST(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -729,8 +776,44 @@ def acked_reading(state: dict, kind: str, count: int) -> tuple[bool, str]:
     return said.count("done") >= count, f"{kind}: acks {said}"
 
 
+def kept_reading(state: dict) -> tuple[bool, str]:
+    """S11: `/station` went out as a page the browser may keep, so the next load needs no site."""
+    kept = state.get("kept_pages", 0)
+    return kept > 0, f"/station sent to be kept {kept}x"
+
+
+def offline_reading(state: dict) -> tuple[bool, str]:
+    """S11: a page loaded and ran with the site away, and no document was asked of the site.
+
+    A freshly loaded page says `hello` first, so its unanswered `hello` is a page that began
+    after the site went; a `GET /station` among the unanswered means it was not the cache's.
+    """
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    asked = [
+        u.get("path")
+        for u in unanswered
+        if u.get("method") == "GET"
+        and re.match(r"/station(/|$)", str(u.get("path", "")))
+    ]
+    if asked:
+        return False, f"the page was asked of the site: {', '.join(map(str, asked))}"
+    if not any(u.get("call") == "hello" for u in unanswered):
+        return False, f"no page began without the site ({len(unanswered)} unanswered)"
+    return (
+        True,
+        f"a page began without the site, from its cache ({len(unanswered)} unanswered)",
+    )
+
+
+def typed_reading(state: dict) -> tuple[bool, str]:
+    """S11: digits the page took while the site was away, so no box of the shell's had the focus."""
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    took = sum(u.get("path") == "/smoke/key" for u in unanswered)
+    return took > 0, f"the page took {took} digits"
+
+
 def centre(window: str, text: str) -> tuple[int, int] | None:
-    """S9: the middle of the view saying [text] in a `uiautomator dump`, or None."""
+    """S9, S11: the middle of the view saying [text] in a `uiautomator dump`, or None."""
     try:
         root = ElementTree.fromstring(window)
     except ElementTree.ParseError:
@@ -832,6 +915,12 @@ def _read(argv: list[str]) -> int:
         holds, detail = served_reading(state)
     elif name == "acked":
         holds, detail = acked_reading(state, rest[0], int(rest[1]))
+    elif name == "kept":
+        holds, detail = kept_reading(state)
+    elif name == "offline":
+        holds, detail = offline_reading(state)
+    elif name == "typed":
+        holds, detail = typed_reading(state)
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -850,8 +939,8 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served <state.json>, version <state.json> <code>, "
-        "or acked <state.json> <kind> <count>",
+        help="table|gate|served|kept|offline|typed <state.json>, "
+        "version <state.json> <code>, or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")
     middle.add_argument("window", type=Path)
