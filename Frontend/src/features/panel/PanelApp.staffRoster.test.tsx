@@ -50,11 +50,17 @@ vi.mock('@/features/control-panel/sections/people/PeopleRoster', () => ({
     default: ({
         workers,
         canPrintBadges,
+        onOpenPhotoOnly,
     }: {
         workers: StaffMember[] | null;
         canPrintBadges: boolean;
+        onOpenPhotoOnly?: (workerId: number) => void;
     }) => (
-        <ul aria-label="roster" data-badge-sheet={String(canPrintBadges)}>
+        <ul
+            aria-label="roster"
+            data-badge-sheet={String(canPrintBadges)}
+            data-photo-only={String(onOpenPhotoOnly !== undefined)}
+        >
             {(workers ?? []).map((worker) => (
                 <li key={worker.id}>{worker.full_name}</li>
             ))}
@@ -125,12 +131,14 @@ class FakeSocket {
 /**
  * The HR bundle `hr` as the plant holds it: «Люди» without the panel's door.
  * `assign_roles` left it with «Ж-13» (P-239, migration f5a2c8e1d473), and
- * `view_people_logs` came with «Ж-14» (migration a7c4e2f9d318).
+ * `view_people_logs` came with «Ж-14» (migration a7c4e2f9d318),
+ * `edit_any_photo` with «Ж-16b» (migration b9d5f3a1c7e2).
  */
 const HR_BUNDLE = [
     'answer_staff_requests',
     'archive_workers',
     'download_excel',
+    'edit_any_photo',
     'export_salary',
     'lead_everyone',
     'manage_pay_rates',
@@ -393,6 +401,119 @@ describe('the HR officer’s screens after «Ж-13»', () => {
             'data-badge-sheet',
             'true',
         );
+    });
+});
+
+/**
+ * «Ж-16b» (24.12.2026): the HR officer changes anybody's photograph and opens
+ * nothing else about a person she may not manage. The page is the real one;
+ * every request is recorded, and none may name such a person.
+ */
+describe('the card of a person the HR officer may not manage («Ж-16b»)', () => {
+    const HIDDEN = {
+        id: 9,
+        full_name: 'Прихований Тарас',
+        post_label: 'Програміст',
+        photo_version: null,
+    };
+    let requested: string[];
+    let photoOnly: () => Response;
+
+    const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+        });
+
+    beforeEach(() => {
+        requested = [];
+        photoOnly = () => json({ status: 'success', data: [HIDDEN] });
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+                const url =
+                    typeof input === 'string'
+                        ? input
+                        : input instanceof URL
+                          ? input.href
+                          : input.url;
+                requested.push(`${init?.method ?? 'GET'} ${url}`);
+                return Promise.resolve(
+                    url.includes('/people/photo-only')
+                        ? photoOnly()
+                        : json({ status: 'success', data: [] }),
+                );
+            }),
+        );
+    });
+
+    /** The photo part and nothing of the whole card. */
+    const expectPhotoAlone = async (name: string, post: string, id: number) => {
+        expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument();
+        expect(screen.getByText(post)).toBeInTheDocument();
+        expect(screen.getByText('Вам доступна лише зміна фото цієї людини.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Додати фото' })).toBeInTheDocument();
+        await settled();
+        expect(screen.queryByRole('tablist', { name: 'Про людину' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+        expect(screen.queryByText(/№/)).not.toBeInTheDocument();
+        expect(requested.filter((line) => line.includes(`/${String(id)}`))).toEqual([]);
+    };
+
+    it('draws a hidden person by the photo-only list, even when the roster names them', async () => {
+        vi.mocked(adminApi.getStaff).mockResolvedValue([
+            ...PLANT,
+            { ...person(9, 'Прихований Тарас'), is_hidden: true },
+        ]);
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/9');
+
+        await expectPhotoAlone('Прихований Тарас', 'Програміст', 9);
+    });
+
+    it('draws a visible person of her own rank the same way', async () => {
+        vi.mocked(adminApi.getStaff).mockResolvedValue([
+            ...PLANT,
+            { ...person(8, 'Лідер Групи'), specialization: 'director', role_rank: 4 },
+        ]);
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/8');
+
+        await expectPhotoAlone('Лідер Групи', 'Директор', 8);
+    });
+
+    it('leaves the card of a person below her whole', async () => {
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/1');
+
+        expect(await screen.findByRole('tablist', { name: 'Про людину' })).toBeInTheDocument();
+        expect(
+            screen.queryByText('Вам доступна лише зміна фото цієї людини.'),
+        ).not.toBeInTheDocument();
+    });
+
+    it('says a refused list as a refusal, not as somebody else’s card', async () => {
+        photoOnly = () => json({ detail: 'Недостатньо прав' }, 403);
+        vi.mocked(adminApi.getStaff).mockResolvedValue([
+            { ...person(9, 'Прихований Тарас'), is_hidden: true },
+        ]);
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/9');
+
+        expect(await screen.findByText(/Недостатньо прав/)).toBeInTheDocument();
+        expect(screen.queryByRole('tablist', { name: 'Про людину' })).not.toBeInTheDocument();
+    });
+
+    it('asks for the list on the right alone', async () => {
+        withSession(HR_BUNDLE.filter((right) => right !== 'edit_any_photo'));
+        renderList();
+
+        expect(await screen.findByRole('list', { name: 'roster' })).toHaveAttribute(
+            'data-photo-only',
+            'false',
+        );
+        await settled();
+        expect(requested.filter((line) => line.includes('photo-only'))).toEqual([]);
     });
 });
 

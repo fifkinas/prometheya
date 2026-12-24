@@ -201,6 +201,16 @@ OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (
 # right on `role_permissions` / `workers.granted_permissions`).
 EXTERNAL_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.VIEW_FLOOR,)
 
+# The rights given with the key to the posts with rights and never by whoever
+# merely holds them («Ж-16b», 24.12.2026). `edit_any_photo` reaches the card of
+# everybody on the plant, so «grant what you hold» would let the HR officer
+# hand it on, and «every right» would put it on the bundles that outrank a
+# person anyway. So no bundle of rank 5 and up holds it, the third written
+# exception to «they hold every right» (`test_permissions.py`), and
+# `admin_authority.grantable_rights` adds it for a holder of
+# `assign_office_posts` and takes it out for everybody else.
+OFFICE_KEY_PERMISSIONS: tuple[Permission, ...] = (Permission.EDIT_ANY_PHOTO,)
+
 EXTERNAL_ONLY_REFUSAL = (
     "Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера - "
     "завод бачить цех у своїх розділах"
@@ -705,6 +715,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # registration, post, data, archive, pay -- on «Люди › Журнал» and
             # in a card. Never the «Права» lines, which stay VIEW_ACTION_LOGS's.
             Permission.VIEW_PEOPLE_LOGS,
+            # «Ж-16b»: the photograph on anybody's card, the hidden and the
+            # ones above her included, and nothing else on those cards.
+            Permission.EDIT_ANY_PHOTO,
         ],
     ),
     # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our

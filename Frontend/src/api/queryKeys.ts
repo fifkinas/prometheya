@@ -193,6 +193,9 @@ export const staffKeys = {
     mergePreview: (removedId: number, keptId: number) =>
         ['staff', 'roster', 'merge-preview', removedId, keptId] as const,
     emptyPreview: (workerId: number) => ['staff', 'roster', 'empty-preview', workerId] as const,
+    /** «Ж-16b»: the people «Люди» hides from a holder of `edit_any_photo`,
+     *  for the photograph alone. Under `roster` for the same reason. */
+    photoOnly: () => ['staff', 'roster', 'photo-only'] as const,
     specializations: () => ['staff', 'specializations'] as const,
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */

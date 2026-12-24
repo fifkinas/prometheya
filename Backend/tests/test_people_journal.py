@@ -113,7 +113,8 @@ async def test_the_right_reads_people_and_needs_the_people_list_not_the_door():
     (people,) = [group for group in PERMISSION_GROUPS if group.code == "people"]
     assert RIGHT in people.members
     assert PERMISSION_REQUIRES[RIGHT] == (Permission.VIEW_ALL_LOGS,)
-    assert list(Permission)[-1] is RIGHT
+    # Last until «Ж-16b» (24.12.2026) appended `edit_any_photo` behind it.
+    assert list(Permission)[-2:] == [RIGHT, Permission.EDIT_ANY_PHOTO]
 
 
 async def test_every_builtin_journal_reader_and_hr_carry_it_in_code():

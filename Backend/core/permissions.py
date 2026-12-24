@@ -375,6 +375,16 @@ class Permission(str, Enum):
     # bundle and every bundle holding VIEW_ACTION_LOGS (migration
     # a7c4e2f9d318).
     VIEW_PEOPLE_LOGS = "view_people_logs"
+    # «Ж-16b» (the owner, 19.12.2026: the HR officer reaches everybody, the
+    # director and the programmer included, to change the avatar and nothing
+    # else): the photo operations of `photo_service` on a card the rank ladder
+    # or the stealth gate shuts, and the photo-only rows of «Люди»
+    # (`services/photo_only.py`). No other route reads it. Held by
+    # «HR-Менеджер» and the bundle of the post «HR-менеджер» alone (migration
+    # b9d5f3a1c7e2): whoever outranks a person changes that photo already. Its
+    # holder cannot pass it on -- it is given with the key to the posts with
+    # rights (`role_registry.OFFICE_KEY_PERMISSIONS`).
+    EDIT_ANY_PHOTO = "edit_any_photo"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -447,6 +457,7 @@ PERMISSION_LABELS = {
     Permission.MANAGE_ASSISTANT: "Налаштовує асистента: модель, ліміти, бюджет",
     Permission.MANAGE_PAY_RATES: "Ставки та правила оплати",
     Permission.VIEW_PEOPLE_LOGS: "Читає журнал дій з людьми",
+    Permission.EDIT_ANY_PHOTO: "Змінювати фото будь-кого",
 }
 
 
@@ -595,6 +606,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # «Ж-14»: reading back what was done to people, beside the rights
             # that do it.
             Permission.VIEW_PEOPLE_LOGS,
+            # «Ж-16b»: the one act on a card its holder may not open.
+            Permission.EDIT_ANY_PHOTO,
             # Not named by the owner: rewriting somebody else's attendance.
             Permission.OVERRIDE_ATTENDANCE,
             # «Х-9»: the same correction on a day already on Drive.
@@ -651,6 +664,8 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     # «Ж-14»: «Люди › Журнал» and the card's tab are the people list's, which
     # opens on VIEW_ALL_LOGS without the door.
     Permission.VIEW_PEOPLE_LOGS: (Permission.VIEW_ALL_LOGS,),
+    # «Ж-16b»: the four photo routes stay behind REGISTER_WORKERS.
+    Permission.EDIT_ANY_PHOTO: (Permission.REGISTER_WORKERS,),
     # The card «Доступи та офбординг» is drawn on «Система».
     Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
     # «ПМ-1a» S3: the card «Асистент» is drawn on «Система» too.
@@ -718,6 +733,11 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
     Permission.MERGE_WORKERS: (
         "Діє лише на картки, які людина може редагувати за посадою, - обидві. "
         "Власну картку об'єднує інший керівник."
+    ),
+    # «Ж-16b»: what the right opens and what it does not.
+    Permission.EDIT_ANY_PHOTO: (
+        "Фото в картці будь-якої людини, також прихованих і вищих за посадою. "
+        "Більше нічого в цих картках не відкриває."
     ),
     # «ЗВ-4»: the refusal `role_registry.EXTERNAL_ONLY_REFUSAL` says, in advance.
     Permission.VIEW_FLOOR: (

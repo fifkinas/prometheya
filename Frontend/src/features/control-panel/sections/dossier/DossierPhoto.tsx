@@ -21,8 +21,8 @@ interface DossierPhotoProps {
  * The face at the top of a dossier.
  *
  * Presentational, like every other section in this folder: the upload, the
- * deletion and the question that guards it live in `useWorkerDossier`, so the
- * modal and the card in «Люди» cannot grow two opinions about them.
+ * deletion and the question that guards it live in `usePersonPhoto`, so the
+ * card in «Люди» and the photo-only card cannot grow two opinions about them.
  *
  * The caller decides whether to draw it at all. `register_workers` is the
  * right the routes behind these buttons are gated on, and a control that is

@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 
 import type { StaffMember } from '@/api/admin.api';
+import type { PhotoOnlyRow } from '@/features/control-panel/sections/people/photoOnly';
 import { Avatar, Badge, Input } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { formatStartDate, hasStarted, todayKyivISO } from '@/lib/date';
@@ -12,8 +13,21 @@ interface PeopleListProps {
     workers: StaffMember[];
     selectedId: number | null;
     onSelect: (id: number) => void;
+    /**
+     * «Ж-16b»: people this reader opens for the photograph alone, with their
+     * place among the staff (`placePhotoOnly`). Marked «лише фото», without a
+     * number: the server sends none.
+     */
+    photoOnly?: readonly PhotoOnlyRow[];
+    onSelectPhotoOnly?: ((id: number) => void) | undefined;
     className?: string;
 }
+
+const NOBODY: readonly PhotoOnlyRow[] = [];
+
+type Row = { staff: StaffMember; photo?: undefined } | { staff?: undefined; photo: PhotoOnlyRow };
+
+const isPartner = (row: Row | undefined): boolean => !!row?.staff?.is_external;
 
 /**
  * Everybody on the plant, findable.
@@ -36,6 +50,8 @@ export default function PeopleList({
     workers,
     selectedId,
     onSelect,
+    photoOnly = NOBODY,
+    onSelectPhotoOnly,
     className = '',
 }: PeopleListProps) {
     const [query, setQuery] = useState('');
@@ -55,12 +71,19 @@ export default function PeopleList({
                       w.unique_code.toLowerCase().includes(needle),
               )
             : workers;
+        const faces = photoOnly.filter((p) => p.full_name.toLowerCase().includes(needle));
         // A copy: `workers` is the query's cached array, and sorting in place
         // would reorder it for every other panel reading the same object.
-        return [...matched].sort(
-            (a, b) => Number(!!a.is_external) - Number(!!b.is_external) || compareWorkers(a, b),
+        const rows: Row[] = [
+            ...matched.map((staff) => ({ staff })),
+            ...faces.map((photo) => ({ photo })),
+        ];
+        return rows.sort(
+            (a, b) =>
+                Number(isPartner(a)) - Number(isPartner(b)) ||
+                compareWorkers(a.staff ?? a.photo, b.staff ?? b.photo),
         );
-    }, [workers, query]);
+    }, [workers, photoOnly, query]);
 
     return (
         <div className={`flex flex-col gap-3 ${className}`}>
@@ -78,9 +101,38 @@ export default function PeopleList({
                 taller than this list on a wide screen and shorter on a narrow
                 one, and neither should drag the other. */}
             <div className="flex max-h-[70vh] flex-col gap-1 overflow-y-auto pr-1">
-                {found.map((w, index) => {
+                {found.map((row, index) => {
+                    if (row.photo) {
+                        const { photo } = row;
+                        return (
+                            <button
+                                key={photo.id}
+                                type="button"
+                                onClick={() => onSelectPhotoOnly?.(photo.id)}
+                                className="flex w-full items-center justify-between gap-3 rounded-md border border-transparent px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-raised"
+                            >
+                                <Avatar
+                                    name={photo.full_name}
+                                    src={workerPhotoUrl(photo.id, 'thumb', photo.photo_version)}
+                                    size="sm"
+                                />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-semibold text-ink">
+                                        {photo.full_name}
+                                    </span>
+                                    <span className="block truncate text-xs text-ink-muted">
+                                        {photo.post_label ?? specLabel('')}
+                                    </span>
+                                </span>
+                                <Badge tone="neutral" size="sm">
+                                    лише фото
+                                </Badge>
+                            </button>
+                        );
+                    }
+                    const w = row.staff;
                     const isSelected = w.id === selectedId;
-                    const firstPartner = w.is_external && !found[index - 1]?.is_external;
+                    const firstPartner = isPartner(row) && !isPartner(found[index - 1]);
                     return (
                         <Fragment key={w.id}>
                             {firstPartner && (

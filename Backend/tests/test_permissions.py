@@ -18,6 +18,7 @@ import pytest
 from core.role_registry import (
     BUILTIN_ROLES,
     EXTERNAL_ONLY_PERMISSIONS,
+    OFFICE_KEY_PERMISSIONS,
     OWNERS_ONLY_PERMISSIONS,
     PROGRAMMER_ONLY_PERMISSIONS,
     SUPERVISOR_RANK,
@@ -245,8 +246,12 @@ def test_every_bundle_of_rank_five_and_up_holds_every_right_but_the_programmers_
     «ЗВ-4» (P-127): the external-only rights are nobody's on the plant -- an
     outside partner's bundle alone may hold them -- so «every right» reads
     «every plant right».
+
+    «Ж-16b» (24.12.2026): `edit_any_photo` is HR's alone -- whoever outranks
+    a person changes that photograph by the ladder -- and is given with the
+    office key (`OFFICE_KEY_PERMISSIONS`).
     """
-    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS)
+    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS) - set(OFFICE_KEY_PERMISSIONS)
     expected = everything - set(PROGRAMMER_ONLY_PERMISSIONS)
     supervisors = {
         code: record for code, record in BUILTIN_ROLES.items() if record.rank >= SUPERVISOR_RANK
@@ -309,10 +314,12 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
 
     «ЗВ-4»: «every right» is every plant right -- `view_floor` is an outside
     partner's alone, and the programmer gives it without holding it
-    (`admin_authority.grantable_rights`).
+    (`admin_authority.grantable_rights`). «Ж-16b»: the same goes for
+    `edit_any_photo`, HR's alone and given with the office key.
     """
     assert set(EXTERNAL_ONLY_PERMISSIONS) == {Permission.VIEW_FLOOR}
-    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS)
+    assert set(OFFICE_KEY_PERMISSIONS) == {Permission.EDIT_ANY_PHOTO}
+    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS) - set(OFFICE_KEY_PERMISSIONS)
     assert set(ROLE_PERMISSIONS["programmer"]) == everything
     assert not set(EXTERNAL_ONLY_PERMISSIONS) & {
         p for record in BUILTIN_ROLES.values() for p in record.permissions

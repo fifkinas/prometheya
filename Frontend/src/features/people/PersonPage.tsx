@@ -4,7 +4,8 @@ import { ArrowLeft } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { peopleApi } from '@/api/people.api';
-import { peopleKeys } from '@/api/queryKeys';
+import { peopleKeys, staffKeys } from '@/api/queryKeys';
+import { staffApi, type PhotoOnlyPerson } from '@/api/staff.api';
 import { Card, FullScreenLoader } from '@/components/ui';
 import {
     useDirectorData,
@@ -13,9 +14,12 @@ import {
 import PanelDayControl from '@/features/panel/PanelDayControl';
 import { usePanelDay } from '@/features/panel/panelDay';
 import { usePanelSession } from '@/features/panel/usePanelSession';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
+import { canManageRank, rankOf } from '@/lib/roles';
 
 import { PersonProfile, ProfileLoadError } from './PersonProfile';
 import PersonPageBody from './PersonPageBody';
+import PhotoOnlyCard from './PhotoOnlyCard';
 import { mayHandOutTableSignIn } from './tableSignIn';
 import type { PersonPageState } from './usePersonOpener';
 
@@ -66,6 +70,11 @@ function highlightFrom(state: unknown): readonly string[] {
  * which the floor read carries for every reader of «Люди»
  * (`useDirectorData`, its 120 s safety net untouched); a person the read does
  * not bring gets the card and one sentence instead.
+ *
+ * «Ж-16b» (24.12.2026): a holder of `edit_any_photo` opens a person they may
+ * not manage, hidden or of their own rank or above, for the photograph alone
+ * (`PhotoOnlyCard`): neither the body nor the card above is mounted, so no
+ * tab of such a person is asked for.
  */
 interface PersonPageProps {
     /** The person, as the panel resolved it from the address. */
@@ -103,6 +112,13 @@ export default function PersonPage({ workerId }: PersonPageProps) {
     }
     const data = dayData ?? held?.data;
     const dataDay = dayData ? attDate : (held?.day ?? attDate);
+    const holdsPhotoRight = permissions.includes('edit_any_photo');
+    const photoOnly = useQuery({
+        queryKey: staffKeys.photoOnly(),
+        queryFn: staffApi.getPhotoOnlyPeople,
+        enabled: isReady && holdsPhotoRight,
+    });
+    const specLabel = useSpecLabels();
 
     if (isAuthChecking || !isReady) return <FullScreenLoader label="Відкриваємо картку" />;
 
@@ -110,7 +126,37 @@ export default function PersonPage({ workerId }: PersonPageProps) {
     const can = (right: string) => permissions.includes(right);
     // The server's roster rule (`person_profile.subject_for`): no
     // `submit_reports`, no card but one's own.
-    const readsCards = can('submit_reports') || String(workerId) === adminCode;
+    const isSelf = String(workerId) === adminCode;
+    const readsCards = can('submit_reports') || isSelf;
+
+    // The person as the photo-only card needs them: from its own list for a
+    // person the roster hides, the same four fields of the roster row for one
+    // it shows. Null for everybody the reader opens as before.
+    let forPhoto: PhotoOnlyPerson | null = null;
+    if (holdsPhotoRight && !isSelf) {
+        forPhoto = photoOnly.data?.find((p) => p.id === workerId) ?? null;
+        if (
+            !forPhoto &&
+            worker &&
+            !canManageRank(viewerRank ?? 0, rankOf(worker.role_rank, worker.system_role))
+        ) {
+            forPhoto = {
+                id: worker.id,
+                full_name: worker.full_name,
+                post_label: worker.specialization ? specLabel(worker.specialization) : null,
+                photo_version: worker.photo_version ?? null,
+            };
+        }
+    }
+    // Until that list has answered, and when it was refused, nobody the roster
+    // hides is drawn as anybody else.
+    const photoListPending = holdsPhotoRight && !isSelf && !forPhoto && photoOnly.isPending;
+    const photoListFailed =
+        holdsPhotoRight &&
+        !isSelf &&
+        !forPhoto &&
+        photoOnly.isError &&
+        (!worker || worker.is_hidden);
 
     return (
         <div className="flex w-full min-w-0 flex-col gap-4">
@@ -121,12 +167,29 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                 <ArrowLeft size={16} aria-hidden="true" />
                 Люди
             </Link>
-            {/* Below 768 px there is no bar: the panel's day is a row here. */}
-            <div className="md:hidden">
-                <PanelDayControl row />
-            </div>
+            {/* Below 768 px there is no bar: the panel's day is a row here. A
+                photograph has no day. */}
+            {!forPhoto && (
+                <div className="md:hidden">
+                    <PanelDayControl row />
+                </div>
+            )}
 
-            {worker ? (
+            {forPhoto ? (
+                <PhotoOnlyCard
+                    key={forPhoto.id}
+                    person={forPhoto}
+                    onChanged={() => void loadData()}
+                />
+            ) : photoListPending ? (
+                <p className="m-0 text-[15px] text-ink-muted">Читаємо дані людини…</p>
+            ) : photoListFailed ? (
+                <ProfileLoadError
+                    error={photoOnly.error}
+                    onRetry={() => void photoOnly.refetch()}
+                    retrying={photoOnly.isFetching}
+                />
+            ) : worker ? (
                 <PersonPageBody
                     // Remounted per person: the dossier hook snapshots its
                     // subject on mount, and one person's half-typed

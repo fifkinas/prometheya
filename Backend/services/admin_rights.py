@@ -78,6 +78,7 @@ from services.admin_authority import (
     refresh_post_facts,
     role_grant_refusal,
     self_role_change_refusal,
+    ungrantable_sentence,
     wears_programmer,
     who_gives_post,
 )
@@ -606,8 +607,10 @@ async def set_worker_permission(
     # partner's card it belongs on his bundle, where the programmer ticks it.
     if enabled and permission in EXTERNAL_ONLY_PERMISSIONS:
         raise ValidationError(EXTERNAL_ONLY_REFUSAL)
-    if enabled and permission not in permissions_for(current_user):
-        raise ForbiddenError(f"Не можна видати право, якого немає у вас: {label}")
+    # `grantable_rights` and not the actor's own set: «Ж-16b»'s photo right is
+    # given with the office key and never by a person who only holds it.
+    if enabled and permission not in grantable_rights(current_user):
+        raise ForbiddenError(ungrantable_sentence([permission]))
     if (
         enabled
         and permission in TOP_TIER_ONLY_PERMISSIONS

@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
@@ -99,6 +100,7 @@ describe('«Огляд › Сьогодні» on a chosen day', () => {
                 shape="cards"
                 ctx={ctxOn('2026-11-16')}
             />,
+            { wrapper: MemoryRouter },
         );
 
         expect(reads.days).toContain('2026-11-17');
@@ -114,6 +116,7 @@ describe('«Огляд › Сьогодні» on a chosen day', () => {
                 shape="cards"
                 ctx={ctxOn('2026-11-17')}
             />,
+            { wrapper: MemoryRouter },
         );
 
         expect(reads.days).toEqual([]);
@@ -129,6 +132,7 @@ describe('«Огляд › Сьогодні» on a chosen day', () => {
                 shape="cards"
                 ctx={ctxOn('2026-11-16')}
             />,
+            { wrapper: MemoryRouter },
         );
 
         expect(reads.days).toEqual([]);

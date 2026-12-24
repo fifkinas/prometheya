@@ -68,6 +68,7 @@ from services.admin_authority import (
     grantable_rights,
     holds_external_key,
     holds_office_key,
+    ungrantable_sentence,
     wears_programmer,
 )
 
@@ -183,8 +184,7 @@ def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) 
     held = grantable_rights(actor)
     missing = [p for p in permissions if p not in held]
     if missing:
-        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
-        raise ForbiddenError(f"Не можна видати право, якого немає у вас: {names}")
+        raise ForbiddenError(ungrantable_sentence(missing))
 
 
 class _KeepSections(enum.Enum):

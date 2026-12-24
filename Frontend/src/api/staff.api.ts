@@ -793,6 +793,19 @@ export const DuplicatesSchema = z.object({
 });
 export type Duplicates = z.infer<typeof DuplicatesSchema>;
 
+/**
+ * One person of «Люди» whose card the reader opens for the photograph alone
+ * («Ж-16b», `edit_any_photo`): four fields, and the server's test holds them.
+ */
+export const PhotoOnlyPersonSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    post_label: z.string().nullable(),
+    /** The photograph's version for `workerPhotoUrl`; null when there is none. */
+    photo_version: z.number().nullable(),
+});
+export type PhotoOnlyPerson = z.infer<typeof PhotoOnlyPersonSchema>;
+
 /** A card that is gone (P-159 D8): merged into `kept`, or removed empty. */
 export const WorkerRemovalSchema = z.object({
     id: z.number(),
@@ -1503,6 +1516,17 @@ export const staffApi = {
             '/api/v1/admin/workers/duplicates',
         );
         return validate(DuplicatesSchema, res.data, 'admin/workers/duplicates');
+    },
+
+    /**
+     * «Ж-16b»: the people this reader's list hides, in the one order of people.
+     * Only a holder of `edit_any_photo` is answered; everybody else is refused.
+     */
+    getPhotoOnlyPeople: async (): Promise<PhotoOnlyPerson[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/people/photo-only',
+        );
+        return validate(z.array(PhotoOnlyPersonSchema), res.data, 'admin/people/photo-only');
     },
 
     /** «ДЛ-1c» S1 block 3: the merged and removed cards, newest first. */

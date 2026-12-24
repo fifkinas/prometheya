@@ -8,11 +8,13 @@ import { staffKeys } from '@/api/queryKeys';
 import { Button, Card, EmptyState, Modal } from '@/components/ui';
 import BadgeSheetDialog from '@/features/control-panel/sections/people/BadgeSheetDialog';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
+import { placePhotoOnly } from '@/features/control-panel/sections/people/photoOnly';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import DuplicatesPanel from '@/features/staff/DuplicatesPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import TraineeEmploymentPanel from '@/features/staff/TraineeEmploymentPanel';
+import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { TRADE_GROUPS, tradeGroupOf, type TradeGroup } from '@/lib/roles';
 
 /** The filters of the one list: who is on it, never a second screen. */
@@ -57,6 +59,12 @@ interface PeopleRosterProps {
     earliestKindSince?: string | null | undefined;
     /** Open a person: the drawer, or the page with the blanks to ring (`usePersonOpener`). */
     onOpen: (workerId: number, highlight?: readonly string[]) => void;
+    /**
+     * edit_any_photo («Ж-16b») - open a person this list hides, for the
+     * photograph alone. Given, «Працюють» draws those people too, marked
+     * «лише фото»; absent, no request is sent. No other list here has them.
+     */
+    onOpenPhotoOnly?: ((workerId: number) => void) | undefined;
     /** A person the search or «Розподіл» asked for, opened as if tapped. */
     focusWorkerId?: number | null | undefined;
 }
@@ -127,6 +135,7 @@ export default function PeopleRoster({
     canSetEmployment,
     earliestKindSince = null,
     onOpen,
+    onOpenPhotoOnly,
     focusWorkerId = null,
 }: PeopleRosterProps) {
     const [filter, setFilter] = useState<RosterFilter>('working');
@@ -157,6 +166,30 @@ export default function PeopleRoster({
         enabled: canMerge && workers !== null,
     });
     const duplicateCount = duplicates.data?.open.length ?? 0;
+    // «Ж-16b»: the people the reader opens for the photograph alone, put where
+    // the one order of people has them (`placePhotoOnly`).
+    const seesPhotoOnly = onOpenPhotoOnly !== undefined && workers !== null;
+    const photoOnly = useQuery({
+        queryKey: staffKeys.photoOnly(),
+        queryFn: staffApi.getPhotoOnlyPeople,
+        enabled: seesPhotoOnly,
+    });
+    const directory = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        enabled: seesPhotoOnly,
+        staleTime: 1000 * 60 * 60,
+    });
+    const specLabel = useSpecLabels();
+    const photoRows = useMemo(() => {
+        const listed = new Set((workers ?? []).map((w) => w.id));
+        return placePhotoOnly(
+            (photoOnly.data ?? []).filter((p) => !listed.has(p.id)),
+            workers ?? [],
+            directory.data?.posts ?? [],
+            specLabel,
+        );
+    }, [photoOnly.data, workers, directory.data, specLabel]);
 
     // A person the search or the board named: opened once per ask. The panel
     // puts the ask back to null whenever the search opens, so the same
@@ -179,7 +212,11 @@ export default function PeopleRoster({
         workers === null
             ? []
             : [
-                  { id: 'working', label: 'Працюють', count: workers.length },
+                  {
+                      id: 'working',
+                      label: 'Працюють',
+                      count: workers.length + photoRows.length,
+                  },
                   { id: 'trainees', label: 'Стажери', count: trainees.length },
                   ...(canArchive ? [{ id: 'archive' as const, label: 'Архів' }] : []),
                   ...(canMerge
@@ -259,6 +296,11 @@ export default function PeopleRoster({
                                 workers={shown}
                                 selectedId={null}
                                 onSelect={(id) => onOpen(id)}
+                                // A trade's chip lists the trade: the server
+                                // sends no trade with a photo-only row.
+                                {...(filter === 'working' &&
+                                    trade === 'all' && { photoOnly: photoRows })}
+                                onSelectPhotoOnly={onOpenPhotoOnly}
                             />
                         )}
                     </Card>

@@ -10,6 +10,7 @@ authority had nobody able to correct either of them. Since 07.10.2026
 programmer's to edit, and the bundle is a programmer's to grant.
 """
 
+from collections.abc import Iterable
 from datetime import date, timedelta
 from typing import Any
 
@@ -23,6 +24,7 @@ from core.role_registry import (
     DEFAULT_ROLE_CODE,
     EXTERNAL_ONLY_PERMISSIONS,
     FULL_AUTHORITY_RANK,
+    OFFICE_KEY_PERMISSIONS,
     SUPERVISOR_RANK,
     is_external_role,
     refresh_roles,
@@ -214,11 +216,35 @@ def grantable_rights(actor: Worker) -> set[Permission]:
     (`assign_external_posts`) gives it, onto the partner's bundle alone
     (`role_service.assert_external_only`). The rights editors read this set as
     `viewer_permissions`, so the row is live for him and grey for everybody else.
+
+    «Ж-16b» adds the second, and it works both ways: a right of
+    `OFFICE_KEY_PERMISSIONS` is given by the holder of the key to the posts
+    with rights (`assign_office_posts`), whether or not he holds it, and never
+    by a person who holds only the right.
     """
     held = set(permissions_for(actor))
     if holds_external_key(actor):
         held |= set(EXTERNAL_ONLY_PERMISSIONS)
+    if holds_office_key(actor):
+        held |= set(OFFICE_KEY_PERMISSIONS)
+    else:
+        held -= set(OFFICE_KEY_PERMISSIONS)
     return held
+
+
+def ungrantable_sentence(missing: Iterable[Permission]) -> str:
+    """Why these rights are not the actor's to give, in the words a person reads.
+
+    A right given with the office key is named first and by who gives it: its
+    holder reads «немає у вас» as a lie, and the way out is a colleague.
+    """
+    refused = list(missing)
+    keyed = [p for p in refused if p in OFFICE_KEY_PERMISSIONS]
+    if keyed:
+        names = ", ".join(f"«{PERMISSION_LABELS.get(p, p.value)}»" for p in keyed)
+        return f"Право {names} видає керівник зміни, груп-лідер, директор або програміст"
+    names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in refused)
+    return f"Не можна видати право, якого немає у вас: {names}"
 
 
 def external_refusal(actor: Worker, *codes: str | None) -> str | None:

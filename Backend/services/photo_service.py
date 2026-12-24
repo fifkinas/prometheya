@@ -40,6 +40,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import NotFoundError, ValidationError
 from core.image_formats import CLIENT_IMAGE_FORMATS
 from core.logger import logger
+from core.permissions import Permission
+from core.security import permissions_for
 from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
 
@@ -500,13 +502,22 @@ def recrop_photo(original: bytes, box: CropBox) -> tuple[bytes, bytes, CropBox]:
 
 
 async def _load_target(db: AsyncSession, worker_id: int, current_user: Worker) -> Worker:
+    """The person whose photograph this act is about, or the refusal.
+
+    The one gate of upload, re-crop, the source frame and removal. It opens
+    for whoever may manage the person, and since «Ж-16b» for a holder of
+    `edit_any_photo`: the HR officer changes the photograph of the director,
+    the programmer and the hidden people. The right is read here and in
+    `services/photo_only.py`, and by no other route about a person.
+    """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
         raise NotFoundError("Співробітника не знайдено")
     # The same ladder that guards the rest of the card: a foreman must not be
     # able to put a photograph on the director's profile.
-    assert_can_manage(current_user, worker)
+    if Permission.EDIT_ANY_PHOTO not in permissions_for(current_user):
+        assert_can_manage(current_user, worker)
     return worker
 
 

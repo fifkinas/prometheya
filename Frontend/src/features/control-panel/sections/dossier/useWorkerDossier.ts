@@ -13,7 +13,6 @@ import {
 import {
     adminApi,
     type EmploymentBlock,
-    type PhotoCrop,
     type StaffMember,
     type WorkerContacts,
 } from '@/api/admin.api';
@@ -27,9 +26,8 @@ import { foremanApi } from '@/api/foreman.api';
 import { ApiError } from '@/api/client';
 import { postOptions, similarFromRefusal, staffApi, type SimilarPerson } from '@/api/staff.api';
 import { useSimilarPeople } from '@/features/staff/useSimilarPeople';
-import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
+import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
-import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
 import {
     emailError,
     firstError,
@@ -44,6 +42,7 @@ import {
     draftFromRecord,
     type OverrideDraft,
 } from '@/features/control-panel/sections/dossier/attendance.utils';
+import { usePersonPhoto } from '@/features/control-panel/sections/dossier/usePersonPhoto';
 import { todayLocalISO } from '@/lib/date';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { RESET_NEXT_STEP } from '@/features/auth/signInWords';
@@ -296,24 +295,6 @@ export function useWorkerDossier({
         staleTime: 0,
         gcTime: 0,
     });
-
-    // Held here rather than read back off the roster, for the same reason the
-    // subject itself is a snapshot: `loadData()` decides when the roster comes
-    // round again, and a face that appears two minutes after it was uploaded
-    // reads as an upload that did not work.
-    const [photoVersion, setPhotoVersion] = useState<number | null>(worker.photo_version ?? null);
-    /**
-     * The window the current photograph was cut at, once this session knows it.
-     *
-     * Undefined for a photograph that was already on the card when the dossier
-     * opened: the roster carries the version and nothing else about the
-     * picture, and the editor asks the source-frame route for the window it
-     * does not have. Set here only so an upload and the crop that follows it
-     * do not need a round trip in between.
-     */
-    const [photoCrop, setPhotoCrop] = useState<PhotoCrop | undefined>(undefined);
-    /** Set by an upload, cleared by «Так» — see AvatarPicker's `crop` prop. */
-    const [cropUnchecked, setCropUnchecked] = useState(false);
 
     const storedPhone = contacts?.phone ?? null;
     const storedEmail = contacts?.email ?? null;
@@ -993,66 +974,17 @@ export function useWorkerDossier({
         onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
     });
 
-    /**
-     * The photograph is stored the moment it is chosen, not by «Зберегти».
-     *
-     * It has nothing to do with the payroll number or the rates beside it, and
-     * a half-filled form must not hold a face hostage — nor should closing the
-     * dossier without saving quietly throw one away.
-     */
-    const photoUploadMutation = useMutation({
-        mutationFn: (file: File) => adminApi.uploadWorkerPhoto(worker.id, file),
-        onSuccess: (result) => {
-            setPhotoVersion(result.version);
-            setPhotoCrop(result.crop);
-            setCropUnchecked(true);
+    // «Фото»: the upload, the crop and the removal, shared with the photo-only
+    // card («Ж-16b»).
+    const photo = usePersonPhoto({
+        workerId: worker.id,
+        name: worker.full_name,
+        version: worker.photo_version ?? null,
+        onChanged: () => {
             setModalError(null);
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
             loadData();
-            toast.success(
-                result.bg_removed ? 'Фото оновлено' : 'Фото збережено, але фон прибрати не вдалося',
-            );
         },
-        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
-    });
-
-    const photoRemoveMutation = useMutation({
-        mutationFn: () => adminApi.deleteWorkerPhoto(worker.id),
-        onSuccess: () => {
-            setPhotoVersion(null);
-            setPhotoCrop(undefined);
-            setCropUnchecked(false);
-            setModalError(null);
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            loadData();
-            toast.success('Фото видалено');
-        },
-        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
-    });
-
-    const handleRemovePhoto = async () => {
-        const ok = await confirm({
-            title: 'Видалити фото?',
-            message: `Замість обличчя ${worker.full_name} скрізь будуть ініціали. Можна завантажити нове будь-коли.`,
-            confirmLabel: 'Так, видалити',
-            danger: true,
-        });
-        if (ok) photoRemoveMutation.mutate();
-    };
-
-    const photoCropMutation = useMutation({
-        mutationFn: (box: PhotoCrop) => adminApi.recropWorkerPhoto(worker.id, box),
-        onSuccess: (result) => {
-            setPhotoVersion(result.version);
-            setPhotoCrop(result.crop);
-            // The question has been answered by doing something about it.
-            setCropUnchecked(false);
-            setModalError(null);
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            loadData();
-            toast.success('Кадр збережено');
-        },
-        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
+        onError: setModalError,
     });
 
     // «Ш-3»: the archive, the only way off the roster. The dialog asking for
@@ -1353,24 +1285,7 @@ export function useWorkerDossier({
         undoEmployment: () => undoEmploymentMutation.mutate(),
         isUndoingEmployment: undoEmploymentMutation.isPending,
         /** «Фото», ready to spread into DossierPhoto. */
-        photo: {
-            name: worker.full_name,
-            version: photoVersion,
-            isBusy: photoUploadMutation.isPending || photoRemoveMutation.isPending,
-            onPick: (file: File) => photoUploadMutation.mutate(file),
-            onRemove: () => void handleRemovePhoto(),
-            awaitingCropCheck: cropUnchecked,
-            onAcceptCrop: () => setCropUnchecked(false),
-            crop:
-                photoVersion === null
-                    ? undefined
-                    : {
-                          sourceUrl: workerPhotoSourceUrl(worker.id, photoVersion),
-                          current: photoCrop,
-                          isSaving: photoCropMutation.isPending,
-                          onSave: (box: PhotoCrop) => photoCropMutation.mutate(box),
-                      },
-        },
+        photo,
 
         /** «Контакти», ready to spread into DossierContacts. */
         contacts: {

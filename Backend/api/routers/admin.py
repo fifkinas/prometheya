@@ -57,6 +57,7 @@ from services import (
     label_layout_admin,
     pay_rates,
     people_journal,
+    photo_only,
     photo_service,
     post_requests,
     printer_admin_service,
@@ -2649,7 +2650,8 @@ async def upload_worker_photo(
     The right itself is
     `register_workers` — the same one that gates the contacts and the payroll
     number — and the rank ladder inside the service decides whose card, so a
-    foreman cannot put a photograph on the director's.
+    foreman cannot put a photograph on the director's. `edit_any_photo`
+    («Ж-16b») lifts the ladder there for the photograph alone.
 
     The body is read with a cap rather than in full. `UploadFile` spools to
     disk past a megabyte, so an unbounded read is not a memory problem — it is
@@ -2665,6 +2667,20 @@ async def upload_worker_photo(
     # A new photograph is a new face for the terminal (the face rule, «ХК-1»).
     hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
+
+
+@router.get("/people/photo-only")
+async def get_photo_only_people(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EDIT_ANY_PHOTO)),
+):
+    """The people «Люди» does not show this reader, for the photograph alone («Ж-16b»).
+
+    Four keys a row and never a fifth (`services/photo_only.py`): the roster,
+    the pickers, the hall, attendance and pay do not read this route, and a
+    reader who sees hidden people in the roster gets an empty list.
+    """
+    return {"status": "success", "data": await photo_only.photo_only_people(db, current_user)}
 
 
 class PhotoCropIn(BaseModel):

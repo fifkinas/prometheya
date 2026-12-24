@@ -1,5 +1,6 @@
 import { lazy, useMemo, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 
 import { Button, Card, EmptyState } from '@/components/ui';
 import {
@@ -47,6 +48,7 @@ import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardD
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
 import { mayHandOutTableSignIn } from '@/features/people/tableSignIn';
+import { personPagePath } from '@/features/people/personPageLink';
 import { usePersonOpener } from '@/features/people/usePersonOpener';
 import FloorHall from '@/features/panel-floor/FloorHall';
 import FloorStock from '@/features/panel-floor/FloorStock';
@@ -317,6 +319,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
     // R4: every list of people opens the one card — the drawer, or the page
     // for a viewer the server reads no cards for (`usePersonOpener`).
     const openPerson = usePersonOpener(permissions);
+    const navigate = useNavigate();
     const can = (right: string) => permissions.includes(right);
     const has = (part: string) => open.includes(part);
 
@@ -447,6 +450,11 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             canSetEmployment={can('export_salary')}
             earliestKindSince={ctx.guards?.employment?.earliest_since ?? null}
             onOpen={openPerson}
+            // «Ж-16b»: always the page, whose photo-only card is the one thing
+            // drawn for such a person; the drawer would read the profile.
+            {...(can('edit_any_photo') && {
+                onOpenPhotoOnly: (id: number) => void navigate(personPagePath(id)),
+            })}
             focusWorkerId={ctx.focusWorkerId}
         />
     );

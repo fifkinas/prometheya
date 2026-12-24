@@ -50,6 +50,8 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
             resolveTraineePromotion: vi.fn(),
             // «До заповнення»: asked only with register_workers (night smoke).
             getIncompleteWorkers: vi.fn(),
+            // «Ж-16b»: asked only when the panel hands `onOpenPhotoOnly`.
+            getPhotoOnlyPeople: vi.fn(),
         },
     };
 });
@@ -108,6 +110,7 @@ interface Overrides {
     workers?: StaffMember[];
     showTodo?: boolean;
     canSeeIncomplete?: boolean;
+    onOpenPhotoOnly?: (workerId: number) => void;
 }
 
 const cardProps = (over: Overrides = {}) => ({
@@ -153,6 +156,7 @@ function Harness(over: Overrides) {
                     setOpenId(id);
                 }}
                 {...(over.focusWorkerId === undefined ? {} : { focusWorkerId: over.focusWorkerId })}
+                onOpenPhotoOnly={over.onOpenPhotoOnly}
             />
             {open && (
                 <PersonPageBody
@@ -1175,5 +1179,77 @@ describe('the one list as the HR manager reads it', () => {
         renderTab({ workers: HR_STAFF, canArchive: false });
         await user.click(screen.getByText('Пайщик Павло'));
         expect(screen.queryByRole('button', { name: /Архівувати/ })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-16b»: the people this list hides, for a reader who changes anybody's
+ * photograph: rows marked «лише фото» in «Працюють», in the one order.
+ */
+describe('the rows «лише фото»', () => {
+    const PHOTO_ONLY = [
+        { id: 90, full_name: 'Прихований Тарас', post_label: 'Програміст', photo_version: 3 },
+        { id: 91, full_name: 'Леськів Леся', post_label: 'Паяльник', photo_version: null },
+    ];
+    const names = () =>
+        screen
+            .getAllByRole('button')
+            .map((b) => b.querySelector('.truncate.font-semibold')?.textContent)
+            .filter(Boolean);
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getPhotoOnlyPeople).mockResolvedValue(PHOTO_ONLY);
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльник' }],
+        });
+    });
+
+    it('stand in the one order, marked, without a number, and open the page', async () => {
+        const user = userEvent.setup();
+        const onOpenPhotoOnly = vi.fn();
+        renderTab({ onOpenPhotoOnly });
+
+        const row = (await screen.findByText('Леськів Леся')).closest('button') as HTMLElement;
+        await waitFor(() =>
+            expect(names()).toEqual([
+                'Прихований Тарас',
+                'Іваненко Іван',
+                'Леськів Леся',
+                'Петренко Петро',
+                'Яременко Юрій',
+            ]),
+        );
+        expect(within(row).getByText('лише фото')).toBeInTheDocument();
+        expect(row.querySelector('.font-mono')).toBeNull();
+        expect(screen.getAllByText('лише фото')).toHaveLength(2);
+        expect(screen.getByText('Усього: 5')).toBeInTheDocument();
+
+        await user.click(row);
+        expect(onOpenPhotoOnly).toHaveBeenCalledWith(91);
+        expect(onOpen).not.toHaveBeenCalled();
+    });
+
+    it('are found by name, and stand in no other list of the screen', async () => {
+        const user = userEvent.setup();
+        renderTab({ onOpenPhotoOnly: vi.fn() });
+        await screen.findByText('Леськів Леся');
+
+        await user.type(screen.getByLabelText('Пошук працівника'), 'тарас');
+        expect(names()).toEqual(['Прихований Тарас']);
+        await user.clear(screen.getByLabelText('Пошук працівника'));
+
+        await user.click(within(chips()).getByRole('button', { name: /Стажери/ }));
+        expect(screen.queryByText('Леськів Леся')).not.toBeInTheDocument();
+        await user.click(within(chips()).getByRole('button', { name: /Працюють/ }));
+        const trades = screen.getByRole('group', { name: 'Цех' });
+        await user.click(within(trades).getAllByRole('button')[1]!);
+        expect(screen.queryByText('лише фото')).not.toBeInTheDocument();
+    });
+
+    it('are not asked for without the right', () => {
+        renderTab();
+
+        expect(staffApi.getPhotoOnlyPeople).not.toHaveBeenCalled();
+        expect(screen.queryByText('лише фото')).not.toBeInTheDocument();
     });
 });

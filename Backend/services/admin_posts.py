@@ -21,7 +21,9 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
 from core.post_groups import MANAGEMENT_GROUP, OFFICE_GROUP, POST_GROUP_LABELS, group_label
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
+    EXTERNAL_ONLY_PERMISSIONS,
     FULL_AUTHORITY_RANK,
+    OFFICE_KEY_PERMISSIONS,
     SUPERVISOR_RANK,
     get_role,
     permissions_for_role,
@@ -42,9 +44,11 @@ from services import pay_rates
 from services.admin_authority import (
     SIGN_IN_FIRST_REFUSAL,
     external_refusal,
+    grantable_rights,
     office_reach,
     office_refusal,
     post_group_refusal,
+    ungrantable_sentence,
 )
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
@@ -250,8 +254,14 @@ async def _rights_source(
             f"Права {source.label} стоять на рівні {role.rank} - не нижче за ваш. "
             "Оберіть інше джерело прав або попросіть того, хто стоїть вище."
         )
-    held = set(permissions_for(actor)) | set(permissions_for_role(DEFAULT_ROLE_CODE))
+    # `grantable_rights`: a copied bundle gives its rights as surely as a tick
+    # does, so «Ж-16b»'s photo right asks for the office key here too. The
+    # partner's own read stays out as before: the clone never carries it.
+    held = grantable_rights(actor) - set(EXTERNAL_ONLY_PERMISSIONS)
+    held |= set(permissions_for_role(DEFAULT_ROLE_CODE))
     missing = [p for p in source.permissions if p not in held]
+    if any(p in OFFICE_KEY_PERMISSIONS for p in missing):
+        raise ForbiddenError(ungrantable_sentence(missing))
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
         raise ForbiddenError(
