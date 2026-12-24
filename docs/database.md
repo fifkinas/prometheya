@@ -509,7 +509,7 @@ nothing leaves this table at all and the cosmetic class below is a label.
 
 ### Whom a line is about (`admin_action_logs.subject_worker_id`, `c3e8a5d1f794`)
 
-Nullable, `fk_admin_action_logs_subject` to `workers`, **`ON DELETE SET NULL`**: the
+Nullable, `fk_admin_action_logs_subject_worker` to `workers`, **`ON DELETE SET NULL`**: the
 journal is kept forever, so a line outlives the card it was about. «Ж-15c» reads it
 to leave a hidden person's lines out below the stealth gate (`docs/auth.md`).
 

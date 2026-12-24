@@ -277,7 +277,9 @@ async def test_an_archived_card_stays_behind_the_ladder(client, db, cast, make_w
         assert (await upload(client, below_id, cookie)).status_code == 200
 
 
-async def test_the_change_is_in_the_general_journal_alone(client, db, cast, auth_cookie):
+async def test_the_change_is_in_the_general_journal_alone(
+    client, db, cast, make_worker, auth_cookie
+):
     """D6: the general journal says who changed whose photograph, a hidden
     person's to a reader at the stealth gate alone («Ж-15c»).
     «Люди › Журнал» holds no photograph line at all, for her or for anybody."""
@@ -302,6 +304,13 @@ async def test_the_change_is_in_the_general_journal_alone(client, db, cast, auth
     above = await client.get(whole, headers=auth_cookie(cast["people"]["director"]))
     assert above.status_code == 200, above.text
     assert "Прихований Тарас" in above.text
+
+    journal_right = [Permission.VIEW_ACTION_LOGS.value]
+    reader = await make_worker("hr", granted_permissions=journal_right)
+    await db.commit()
+    below = await client.get(whole, headers=auth_cookie(reader))
+    assert below.status_code == 200, below.text
+    assert "Прихований Тарас" not in below.text
 
 
 # ---------------------------------------------------------------------------

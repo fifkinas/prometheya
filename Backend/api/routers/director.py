@@ -2898,7 +2898,7 @@ async def list_worker_requests(
     ask on top, and a short answered tail. `kinds` names the parts this reader
     holds, so the panel draws only their tabs."""
     kinds = _request_kinds(current_user)
-    data = await worker_requests.list_requests(db, kinds)
+    data = await authors_for(db, current_user, await worker_requests.list_requests(db, kinds))
     return {"status": "success", "data": {**data, "kinds": list(kinds)}}
 
 
@@ -2913,7 +2913,7 @@ async def see_worker_request(
         db, request_id, actor=current_user, kinds=_request_kinds(current_user)
     )
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": data}
+    return {"status": "success", "request": await authors_for(db, current_user, data)}
 
 
 @router.post("/worker-requests/{request_id}/handover")
@@ -2932,7 +2932,7 @@ async def hand_over_worker_request(
         kinds=_request_kinds(current_user),
     )
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": data}
+    return {"status": "success", "request": await authors_for(db, current_user, data)}
 
 
 @router.get("/worker-requests/files/{file_id}")
@@ -2974,4 +2974,4 @@ async def answer_worker_request(
     # (`_tell_the_worker`), and the cabinet catches up on its next refetch —
     # the query refetches when the phone regains focus.
     await manager.notify_dashboard("worker_requests")
-    return {"status": "success", "request": data}
+    return {"status": "success", "request": await authors_for(db, current_user, data)}

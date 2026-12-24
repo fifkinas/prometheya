@@ -2765,24 +2765,35 @@ Nothing marks such a photograph yet: `worker_photos` keeps no author.
 
 ### The action journal, the roster and the pay answers («Ж-15c», 24.12.2026)
 
-Three doors of the same kind stood open beside the ones above. **The safe part of
-the design is built; what is held is named at the end.**
+Three doors of the same kind stood open beside the ones above. **What the decision of
+24.12.2026 (plan `p237` 8.14) adds and is not built yet is named at the end.**
 
 **The journal.** `services/director_journal.visible_to(db, reader)` is the one WHERE
-of every read of `admin_action_logs`: the page, the count, `first_at` and the
-workbook by period. For a reader below the gate (`sees_hidden` false) it adds
+of every read of `admin_action_logs`: the page, the count and the workbook by period.
+For a reader below the gate (`sees_hidden` false) it adds
 `core.stealth.journal_clauses`, so nothing is masked and nothing leaves a hole in a
 page: a line is absent when
 
 - its **`subject_worker_id`** is a hidden person (the column of `c3e8a5d1f794`,
-  below), or
-- its author (`admin_name`) or its words hold a hidden person's **full name**, in any
-  case. This net is permanent: the lines from before the column have nothing else,
-  and a line about two people names the second one in words alone. A name of one word
-  («Іван») is matched as a whole word, or it would take «Іванов» out as well.
+  below); a line about nobody passes, or
+- its author (`admin_name`) is a hidden person's **full name**, or
+- its words hold that name, in any case. A name of one word («Іван») is looked for in
+  the quotes the lines use, «'Іван'» or ««Іван»», or it would take «Іванов» out too, or
+- its words hold a hidden person's **payroll number** as the lines write it beside a
+  name, «(№12)». A bare «№12» is a payout or a correction, and stays.
 
-A reader at the gate reads everything, as before. The reader is never on their own
-hidden list, so a hidden reader keeps their own acts and the lines about them.
+The net of words is permanent: the lines from before the column have nothing else, and
+a line about two people names the second one in words alone.
+
+A reader at the gate reads everything, as before. **The reader's own acts are no
+exception**: a line they wrote about a hidden person would hand back the name that the
+act itself answered with «приховано». The reader is never on their own hidden list, so
+a hidden reader keeps their own acts and the lines about them.
+
+`first_at`, the day «Весь час» starts from, is the journal's own for every reader: a
+date says nothing about a person. An answer's `id` is `line_key`, a keyed digest of the
+row's number, the same for everybody: the page keys its rows by it, and the gaps of the
+sequence no longer count the lines left out.
 
 - **`subject_worker_id` is written by whoever writes the line.** Nullable, no
   backfill, `ON DELETE SET NULL`; a merge of two cards moves it to the kept one.
@@ -2802,20 +2813,23 @@ author by «приховано» under every `*_by_name` key and the keys of `AU
 (`marked_by`, `paid_by`, `voided_by`, `generated_by` …) in the month, the period, one
 person's payments, one's own pay tab, the pay rates, the premiums and their receipts
 and the built workbooks; the premium sheet of the salary workbook and the refusals
-that say who was first («вже скасовано … - …») go through the same mask. A name the
-row copied carries its author's id to the mask (`core.stealth.copied_name`), so a
+that say who was first («вже скасовано … - …») go through the same mask. So do the
+workers' asks (who read, handed over and answered one, on «Оплати», on the author's own
+phone and in «Запит уже закрито») and the confirmation an exported day asks for. A name
+the row copied carries its author's id to the mask (`core.stealth.copied_name`), so a
 hidden author renamed since is masked too. **The people who are paid are not
 narrowed**, as above.
 
-**Accepted.** A line's `id` is a sequence, so a reader below the gate can count what
-is missing, not what it says. A namesake of a hidden person is left out too.
-Whoever is shown again is back in the journal, the old lines included.
+**Accepted.** A namesake of a hidden person is left out too. Whoever is shown again is
+back in the journal, the old lines included. An earlier name of a hidden person renamed
+since still shows in a line that carries no subject; so do the words about a card that
+was deleted or merged away, a one-word name with no quotes around it, and the former
+name of whoever pressed the day's export or answered an ask (those rows copied a name
+and no id).
 
-**Not closed, waiting for a decision** (plan `p237-hr-wishes-and-scans.md` 8.13): the
-reader's OWN line about a person hidden since is absent like the others; an old line
-that names a hidden person only by an earlier name or by the payroll number still
-shows; the ids beside a «приховано» stay (the table's seat protocol keys on them);
-the remaining reads of the floor and the office that name people.
+**Decided and not built yet** (plan `p237-hr-wishes-and-scans.md` 8.14): the sitting's
+own key instead of the id beside a «приховано», the floor on the wire for whoever acted,
+the named masks of the remaining reads, and the walk over every GET route.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

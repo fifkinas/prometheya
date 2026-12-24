@@ -733,9 +733,7 @@ CONSTRAINT_MESSAGES = {
     "fk_scan_refusals_workplace": "Такого столу немає - відмову не записано",
     "fk_scan_refusals_worker": "Такої людини немає - відмову не записано",
     # «Ж-15c»: the person a line of the action journal is about.
-    "fk_admin_action_logs_subject": (
-        "Картку цієї людини щойно видалено - дію не виконано, оновіть сторінку"
-    ),
+    "fk_admin_action_logs_subject_worker": ("Рядок журналу посилається на людину, якої вже немає."),
     "fk_scan_refusals_unit": "Такого виробу немає - відмову не записано",
     # «З-11», the instructions. The five CHECK sentences are the plan's; the
     # foreign keys are what a race with a deleted post, card or instruction

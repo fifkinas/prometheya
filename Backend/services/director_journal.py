@@ -21,15 +21,18 @@ does not show.
 
 «Ж-15c» (24.12.2026) adds the stealth gate to the same clause: a reader below
 it gets no line a hidden person wrote and none about one
-(`core.stealth.journal_clauses`).
+(`core.stealth.journal_clauses`), and no answer carries the row's own id.
 """
 
+import hashlib
+import hmac
 from datetime import date, timedelta
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from core import security
 from core.errors import ValidationError
 from core.permissions import Permission
 from core.security import permissions_for
@@ -89,10 +92,29 @@ async def visible_to(db: AsyncSession, reader: Worker | None) -> list[ColumnElem
     `None` is a reader without the right and below the gate -- the safe answer,
     never «everything».
     """
-    clauses = await journal_clauses(db, reader)
+    return [*_by_right(reader), *await journal_clauses(db, reader)]
+
+
+def _by_right(reader: Worker | None) -> list[ColumnElement[bool]]:
     if reader is None or Permission.MANAGE_ACCESSES not in permissions_for(reader):
-        clauses.append(AdminActionLog.action_type != ACCESS_ACTION)
-    return clauses
+        return [AdminActionLog.action_type != ACCESS_ACTION]
+    return []
+
+
+# Its own label, so this key opens nothing else that is derived from the secret.
+LINE_KEY_LABEL = b"prometheya:journal-line:v1"
+
+
+def line_key(line_id: int) -> int:
+    """What a line answers with for `id`: 48 bits that say nothing about its number.
+
+    The row's own id is a sequence, so a list with lines left out would count
+    them by its gaps («Ж-15c»). The same for every reader and every request: the
+    page keys its rows by it. A JavaScript number holds 53 bits.
+    """
+    key = hmac.new(security.SECRET_KEY.encode("utf-8"), LINE_KEY_LABEL, hashlib.sha256).digest()
+    digest = hmac.new(key, str(line_id).encode("ascii"), hashlib.sha256).digest()
+    return int.from_bytes(digest[:6], "big")
 
 
 def _row(log: AdminActionLog) -> dict:
@@ -100,7 +122,7 @@ def _row(log: AdminActionLog) -> dict:
         # Included so the audit list has a stable React key — it used to be
         # keyed by array index, and the list is ordered newest-first, so
         # every new entry shifted every key.
-        "id": log.id,
+        "id": line_key(log.id),
         "admin": log.admin_name,
         "action": log.action_type,
         "desc": log.description,
@@ -187,14 +209,14 @@ async def get_action_logs_for_period(
 
     `total` lets the tab say «показано 500 з 1 240»; `first_at` is the day
     «Весь час» fills into «від», which the tab cannot know from a page of the
-    newest rows.
+    newest rows. That day is the journal's, whoever is hidden: a date says
+    nothing about a person.
     """
-    visible = await visible_to(db, reader)
-    where = [*_in_period(first, last), *visible]
+    where = [*_in_period(first, last), *await visible_to(db, reader)]
     rows = await _rows(db, where, limit)
     total = await _count(db, where)
     first_stamp = (
-        await db.execute(select(func.min(AdminActionLog.timestamp)).where(*visible))
+        await db.execute(select(func.min(AdminActionLog.timestamp)).where(*_by_right(reader)))
     ).scalar_one()
     return {
         "data": [_row(log) for log in rows],

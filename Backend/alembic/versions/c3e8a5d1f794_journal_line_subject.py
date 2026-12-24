@@ -10,7 +10,7 @@ is about was to look for the name in them. One column:
 
   * **`admin_action_logs.subject_worker_id`** -- the person the line is about,
     NULL where it is about nobody or about several
-    (`fk_admin_action_logs_subject`, ON DELETE SET NULL: the line outlives the
+    (`fk_admin_action_logs_subject_worker`, ON DELETE SET NULL: the line outlives the
     card). New lines carry it; the rule is `core/stealth.py`.
 
 **No backfill and no repair.** The column is new and arrives NULL. A line
@@ -48,7 +48,9 @@ def upgrade() -> None:
         sa.Column(
             SUBJECT,
             sa.Integer(),
-            sa.ForeignKey("workers.id", name="fk_admin_action_logs_subject", ondelete="SET NULL"),
+            sa.ForeignKey(
+                "workers.id", name="fk_admin_action_logs_subject_worker", ondelete="SET NULL"
+            ),
             nullable=True,
         ),
     )

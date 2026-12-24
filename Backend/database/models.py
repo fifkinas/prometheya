@@ -3872,7 +3872,7 @@ class AdminActionLog(Base):
     # by the full name in the words. SET NULL: the line outlives the card.
     subject_worker_id: Mapped[int | None] = mapped_column(
         Integer,
-        ForeignKey("workers.id", name="fk_admin_action_logs_subject", ondelete="SET NULL"),
+        ForeignKey("workers.id", name="fk_admin_action_logs_subject_worker", ondelete="SET NULL"),
         nullable=True,
     )
 

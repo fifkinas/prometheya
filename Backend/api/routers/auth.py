@@ -1997,11 +1997,13 @@ async def my_requests(
     (`ANSWER_BUG_REPORTS`), and the mode would otherwise hand them to whoever
     looks through the author's screen (docs/auth.md, «The programmer's door»).
     """
+    own = await worker_requests.own_requests(
+        db, current_user, without_bugs=viewing_as_of(request) is not None
+    )
     return {
         "status": "success",
-        "requests": await worker_requests.own_requests(
-            db, current_user, without_bugs=viewing_as_of(request) is not None
-        ),
+        # Whoever answered may be hidden from the one who asked.
+        "requests": await authors_for(db, current_user, own),
         "readers": await worker_requests.readers_of(db),
     }
 

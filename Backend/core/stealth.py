@@ -33,7 +33,6 @@ a person's own acts are lines about that person too.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,6 +109,8 @@ class StealthMask:
     # Longest first, so a name that contains another is replaced whole.
     names: tuple[str, ...] = ()
     word: str = HIDDEN_NAME
+    # The payroll numbers, for the journal's words alone (`journal_clauses`).
+    codes: tuple[str, ...] = ()
 
     def hides(self, worker_id: int | None) -> bool:
         return worker_id is not None and worker_id in self.ids
@@ -228,13 +229,18 @@ async def stealth_mask(db: AsyncSession, viewer: Worker | None) -> StealthMask:
     if sees_hidden(viewer):
         return NO_MASK
     hidden = (
-        await db.execute(select(Worker.id, Worker.full_name).where(Worker.is_hidden.is_(True)))
+        await db.execute(
+            select(Worker.id, Worker.full_name, Worker.unique_code).where(
+                Worker.is_hidden.is_(True)
+            )
+        )
     ).all()
     own = viewer.id if viewer is not None else None
-    people = [(worker_id, name) for worker_id, name in hidden if worker_id != own]
+    people = [person for person in hidden if person.id != own]
     return StealthMask(
-        ids=frozenset(worker_id for worker_id, _ in people),
-        names=tuple(sorted({name for _, name in people if name}, key=len, reverse=True)),
+        ids=frozenset(person.id for person in people),
+        names=tuple(sorted({p.full_name for p in people if p.full_name}, key=len, reverse=True)),
+        codes=tuple(sorted({p.unique_code for p in people if p.unique_code})),
     )
 
 
@@ -246,44 +252,39 @@ async def authors_for(db: AsyncSession, reader: Worker | None, data: Any) -> Any
 async def journal_clauses(db: AsyncSession, reader: Worker | None) -> list[ColumnElement[bool]]:
     """«Ж-15c»: the WHERE that leaves hidden people out of `admin_action_logs` for this reader.
 
-    Empty at the gate. Below it a line is absent when its actor is a hidden
-    person, when it is about one (`subject_worker_id`), or when its words hold
-    one's full name, whatever the case. The words are looked through on every
-    line, not only on those from before the column: a line about one person can
-    name another. Like D6 of «Ж-15» it errs on the safe side: a namesake's
-    line, or a longer name around a hidden one, is absent as well. The names
-    are read once, here, so one call serves a whole request.
+    Empty at the gate. Below it a line is absent when
 
-    A hidden reader keeps their own lines: `stealth_mask` never lists the
-    reader. The actor is text with no id, so it is held against the names too.
+    - it is about a hidden person (`subject_worker_id`); a line about nobody
+      passes, which a bare NOT IN would drop;
+    - its actor is one: `admin_name` is text with no id, so it is the full name,
+      and a namesake's lines go too;
+    - its words hold one's full name, or the payroll number exactly as the lines
+      write it beside a name, «(№12)». A bare «№12» is a payout or a correction.
+
+    The words are looked through on every line, not only on those from before
+    the column: a line about one person can name another. No rule for the
+    reader's own acts: a line they wrote about a hidden person would hand back
+    the name the act itself answered with «приховано». A hidden reader keeps
+    their own lines, because `stealth_mask` never lists the reader.
     """
     mask = await stealth_mask(db, reader)
     if not mask.ids:
         return []
     subject = AdminActionLog.subject_worker_id
     clauses: list[ColumnElement[bool]] = [or_(subject.is_(None), subject.not_in(mask.ids))]
-    for name in mask.names:
-        if not name.strip():
-            continue
-        for words in (AdminActionLog.admin_name, AdminActionLog.description):
-            clauses.append(not_(_says(words, name)))
+    words = AdminActionLog.description
+    for name in filter(None, (name.strip() for name in mask.names)):
+        clauses.append(func.lower(AdminActionLog.admin_name) != func.lower(name))
+        for said in _as_a_line_says(name):
+            clauses.append(not_(words.icontains(said, autoescape=True)))
+    clauses += [not_(words.contains(f"(№{code})", autoescape=True)) for code in mask.codes]
     return clauses
 
 
-# What a word is made of in a journal line, spelled out: Postgres's own word
-# boundary asks the database's locale what a letter is. No apostrophe: the
-# lines quote names in them, and «'Іван'» must be found.
-_LETTERS = "0-9A-Za-zА-Яа-яЁёЄєІіЇїҐґ"
+def _as_a_line_says(name: str) -> tuple[str, ...]:
+    """What to look for in a line: a full name as it is, a one-word name only in quotes.
 
-
-def _says(words: ColumnElement[str], name: str) -> ColumnElement[bool]:
-    """Whether a line's words hold this name, whatever the case.
-
-    A full name is looked for anywhere. A card kept under one word («Іван») is
-    looked for as a whole word, or it would take every «Іванов» with it.
+    A card may be kept under one word («Іван»), and the bare word would take
+    every «Іванов» with it; the lines put a name into 'these' or «these».
     """
-    name = name.strip()
-    if len(name.split()) > 1:
-        return func.strpos(func.lower(words), func.lower(name)) > 0
-    whole = f"(^|[^{_LETTERS}]){re.escape(name)}($|[^{_LETTERS}])"
-    return func.lower(words).op("~")(func.lower(whole))
+    return (name,) if len(name.split()) > 1 else (f"'{name}'", f"«{name}»")

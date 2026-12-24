@@ -26,6 +26,7 @@ from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
+    DayExport,
     PaidDay,
     Payout,
     PremiumPayout,
@@ -33,14 +34,17 @@ from database.models import (
     Shift,
     Worker,
     WorkerPayRate,
+    WorkerRequest,
 )
 from services import payments, premium
 from services.director_journal import (
     count_in_period,
     get_action_logs,
     get_action_logs_for_period,
+    line_key,
     rows_in_period,
 )
+from services.exported_day import DayExportedError, pass_exported_day
 
 BACKEND = Path(__file__).resolve().parent.parent
 MASKED = "приховано"
@@ -157,12 +161,32 @@ async def test_a_line_a_hidden_person_wrote_is_absent(db, cast):
 
 
 @pytest.mark.db
-async def test_the_readers_own_line_about_a_hidden_person_is_absent_too(db, cast):
-    """No exception for one's own act: the rule for it is not decided yet."""
-    await say(db, 1, f"Оновлено фото працівника '{GHOST}'", by="Кадровик Ольга")
-    await say(db, 2, f"Оновлено фото працівника '{SEEN}'", by="Кадровик Ольга")
+async def test_the_reader_is_no_exception_on_either_side(db, cast):
+    """Their own act on a hidden person would hand back the name the act answered with
+    «приховано»; a hidden person's act on them is that person's line."""
+    me = cast["below"]
+    await say(db, 1, f"Оновлено фото працівника '{GHOST}'", by=me.full_name)
+    await say(db, 2, f"Оновлено фото працівника '{SEEN}'", by=me.full_name)
+    await say(db, 3, f"Змінив посаду '{me.full_name}'", by=GHOST_BOSS, about=me.id)
 
-    assert await shown(db, cast["below"]) == [f"Оновлено фото працівника '{SEEN}'"]
+    assert await shown(db, me) == [f"Оновлено фото працівника '{SEEN}'"]
+
+
+@pytest.mark.db
+async def test_a_payroll_number_is_found_as_the_lines_write_it(db, cast, make_worker):
+    """«(№12)» beside a name is a person; «№12» is a payout or a correction."""
+    await make_worker("worker", full_name="Прихований Номер", unique_code="12", is_hidden=True)
+    stay = [
+        "Скасував виплату №12 на 800 ₴",
+        "Сформовано корекцію №12",
+        "Скинув пароль 'Інша Людина' (№112)",
+        "Скинув пароль 'Інша Людина' (№121)",
+    ]
+    for minute, words in enumerate([*stay, "Скинув пароль 'Колишнє Прізвище' (№12)"]):
+        await say(db, minute, words)
+
+    assert sorted(await shown(db, cast["below"])) == sorted(stay)
+    assert len(await shown(db, cast["at_gate"])) == 5
 
 
 @pytest.mark.db
@@ -178,22 +202,20 @@ async def test_a_hidden_reader_is_not_hidden_from_themselves(db, cast, make_work
 
 
 @pytest.mark.db
-async def test_a_name_of_one_word_hides_the_word_and_not_the_longer_names(db, cast, make_worker):
+async def test_a_name_of_one_word_is_found_in_quotes_alone(db, cast, make_worker):
     """A card entered as «Іван» must not take every «Іванов» out of the journal."""
     await make_worker("worker", full_name="Іван", is_hidden=True)
     stay = [
         "Змінено профіль 'Іванов Петро'",
         "Змінено профіль 'Петро Іваненко'",
         "Змінено профіль 'Стефаніван'",
+        # Accepted: a one-word name in free text, with no quotes around it.
+        "Замінив Іван, стіл 4",
     ]
     go = [
-        # The lines quote names in apostrophes, so one inside a surname ends the
-        # word too: the safe side.
-        "Змінено профіль 'Іван'єв Олег'",
         "Змінено профіль 'Іван'",
-        "Змінено профіль 'ІВАН' (№12)",
-        "іван",
-        "Замінив Іван, стіл 4",
+        "Змінено профіль 'ІВАН' (№77)",
+        "Посадив «Іван» за стіл «Стіл 4»",
     ]
     for minute, words in enumerate([*stay, *go]):
         await say(db, minute, words)
@@ -206,12 +228,57 @@ async def test_a_name_of_one_word_hides_the_word_and_not_the_longer_names(db, ca
 async def test_a_name_is_words_and_never_a_pattern(db, cast, make_worker):
     """«%», «_», «.» and «(» in a card's name are letters of it."""
     await make_worker("worker", full_name="100%_Тест (новий)", is_hidden=True)
-    await make_worker("worker", full_name="А.*", is_hidden=True)
+    await make_worker("worker", full_name="А%", is_hidden=True)
     await say(db, 1, "Змінено профіль '100%_Тест (новий)'")
     await say(db, 2, "Змінено профіль '100 і ще Тест (новий)'")
-    await say(db, 3, "Змінено профіль 'А.*'")
+    await say(db, 3, "Змінено профіль 'А%'")
+    await say(db, 4, "Змінено профіль 'Антон'")
 
-    assert await shown(db, cast["below"]) == ["Змінено профіль '100 і ще Тест (новий)'"]
+    assert sorted(await shown(db, cast["below"])) == [
+        "Змінено профіль '100 і ще Тест (новий)'",
+        "Змінено профіль 'Антон'",
+    ]
+
+
+@pytest.mark.db
+async def test_the_first_day_is_the_journals_whoever_is_hidden(db, cast):
+    """A date says nothing about a person, and «Весь час» starts at one day for everybody."""
+    db.add(
+        AdminActionLog(
+            admin_name=GHOST_BOSS,
+            action_type="Профіль",
+            description=f"Змінено профіль '{GHOST}'",
+            timestamp=datetime(1999, 1, 1, 9, 0, tzinfo=KYIV_TZ),
+        )
+    )
+    await db.flush()
+
+    below, above = [
+        await get_action_logs_for_period(db, FIRST, LAST, reader=cast[who])
+        for who in ("below", "at_gate")
+    ]
+
+    assert below["first_at"] == above["first_at"]
+    assert below["first_at"].startswith("1999-01-01")
+
+
+@pytest.mark.db
+async def test_a_lines_id_counts_nothing(db, cast):
+    """The row's number is a sequence: its gaps would count the lines left out."""
+    for minute in range(3):
+        await say(db, minute, f"Змінив стіл {minute}")
+    rows = await rows_in_period(db, FIRST, LAST, reader=cast["at_gate"])
+    numbers = [row.id for row in rows]
+
+    pages = [
+        [row["id"] for row in (await get_action_logs_for_period(db, FIRST, LAST, reader=r))["data"]]
+        for r in (cast["below"], cast["at_gate"], cast["below"])
+    ]
+
+    assert pages[0] == pages[1] == pages[2] == [line_key(number) for number in numbers]
+    assert not set(pages[0]) & set(numbers) and len(set(pages[0])) == 3
+    # A JavaScript number is exact to 2**53.
+    assert all(0 <= key < 2**48 for key in pages[0])
 
 
 @pytest.mark.db
@@ -447,6 +514,96 @@ async def test_ones_own_pay_tab_does_not_name_a_hidden_hand(client, cast, paid, 
     assert res.status_code == 200, res.text
     assert GHOST_BOSS not in res.text
     assert MASKED in res.text
+
+
+@pytest.mark.db
+async def test_the_person_paid_is_named_by_the_pay_answer_alone(client, db, cast, auth_cookie):
+    """«Оплати» draws a hidden person's row, and the roster has none to lend it a name."""
+    ghost = cast["ids"]["ghost"]
+    db.add(
+        Payout(
+            worker_id=ghost,
+            worker_name=GHOST,
+            total_amount=Decimal("500.00"),
+            paid_by_id=cast["ids"]["director"],
+            paid_by_name="Директор Відкритий",
+        )
+    )
+    await db.commit()
+    url = f"/api/v1/director/payments/worker/{ghost}"
+
+    res = await client.get(
+        url,
+        params={"month": today_kyiv().replace(day=1).isoformat()},
+        headers=auth_cookie(cast["below"]),
+    )
+
+    assert res.status_code == 200, res.text
+    assert GHOST in res.text and "post_label" in res.text
+
+
+REQUESTS = "/api/v1/director/worker-requests"
+
+
+@pytest_asyncio.fixture
+async def answered(db, cast):
+    """A payout ask the hidden boss read, was handed and closed."""
+    at = now_kyiv()
+    ask = WorkerRequest(
+        worker_id=cast["seen"].id,
+        worker_name=SEEN,
+        kind="payout",
+        status="resolved",
+        resolved_at=at,
+        resolved_by_name=GHOST_BOSS,
+        resolution_comment="Виплачено",
+        seen_at=at,
+        seen_by_name=GHOST_BOSS,
+    )
+    db.add(ask)
+    await db.commit()
+    return ask.id
+
+
+@pytest.mark.db
+async def test_an_answered_ask_does_not_name_a_hidden_hand(client, cast, answered, auth_cookie):
+    """To the office below the gate, to the worker who asked, and to whoever answers second."""
+    below = await client.get(REQUESTS, headers=auth_cookie(cast["below"]))
+    above = await client.get(REQUESTS, headers=auth_cookie(cast["director"]))
+    own = await client.get("/api/v1/auth/profile/requests", headers=auth_cookie(cast["seen"]))
+
+    assert GHOST_BOSS in above.text, "the read names nobody: the test proves nothing"
+    for res in (below, own):
+        assert res.status_code == 200, res.text
+        assert GHOST_BOSS not in res.text and MASKED in res.text
+
+    for who, name in (("below", MASKED), ("director", GHOST_BOSS)):
+        again = await client.put(
+            f"{REQUESTS}/{answered}", json={"action": "resolve"}, headers=auth_cookie(cast[who])
+        )
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"].startswith(f"Запит уже закрито ({name},")
+
+
+@pytest.mark.db
+async def test_an_exported_day_does_not_name_a_hidden_hand(db, cast, make_worker):
+    """The confirmation's own facts say who built the file."""
+    day = today_kyiv() - timedelta(days=3)
+    db.add(Shift(foreman_id=cast["seen"].id, date=day, status="exported", submitted_at=now_kyiv()))
+    db.add(
+        DayExport(work_date=day, revision=1, file_name="табель.xlsx", triggered_by_name=GHOST_BOSS)
+    )
+    corrector = await make_worker(
+        "hr",
+        full_name="Кадровик Правка",
+        granted_permissions=[Permission.CORRECT_EXPORTED_DAY.value],
+    )
+    await db.flush()
+
+    for reader, name in ((corrector, MASKED), (cast["director"], GHOST_BOSS)):
+        with pytest.raises(DayExportedError) as refused:
+            await pass_exported_day(db, day, reader)
+        assert refused.value.extra["triggered_by_name"] == name
 
 
 @pytest.mark.db

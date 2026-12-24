@@ -35,6 +35,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.role_registry import role_label
 from core.schemas import post_label
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import AdminActionLog, Worker, WorkerRequest
 from services import request_files, worker_journal
@@ -526,7 +527,8 @@ async def resolve_request(
     req = await _office_row(db, request_id, kinds if kinds is not None else REQUEST_KINDS)
     if req.status != "open":
         stamped = f"{to_kyiv(req.resolved_at):%d.%m %H:%M}" if req.resolved_at else "раніше"
-        raise ConflictError(f"Запит уже закрито ({req.resolved_by_name}, {stamped})")
+        first = (await stealth_mask(db, actor)).author(req.resolved_by_name)
+        raise ConflictError(f"Запит уже закрито ({first}, {stamped})")
     if req.kind in WRITTEN_KINDS and not words:
         raise ValidationError("Без тексту відповіді звернення не закривається.")
     if action == "decline" and not words:

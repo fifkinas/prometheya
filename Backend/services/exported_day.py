@@ -39,6 +39,7 @@ from core.errors import ConflictError, ShiftStateError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.security import permissions_for
+from core.stealth import authors_for
 from core.timeutils import to_kyiv
 from database.models import DayExport, Shift, Worker
 from services.director_day_export import (
@@ -318,6 +319,7 @@ async def pass_exported_day(
             after=after,
             include_pay=Permission.EXPORT_SALARY in permissions_for(actor),
         )
+        facts = await authors_for(db, actor, facts)
         raise DayExportedError(
             f"Табель за {work_date:%d.%m.%Y} вже зведено. Підтвердіть зміну: день "
             f"розблокується, явку буде перезаписано і сформовано корекцію "
