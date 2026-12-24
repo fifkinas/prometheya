@@ -33,9 +33,10 @@ What the shell really exchanges, copied, not invented:
 
 Beside them, the harness's own routes under `/smoke/`, which the shell never
 calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
-`/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
+`/smoke/event`, `/smoke/worker`, `/smoke/error`) and is handed the load-gate probes in reply;
 the script reads `GET /smoke/state` and steers the screen, the offer and the one
-waiting command by `POST /smoke/control`. A request to any other path is answered 404 and kept,
+waiting command by `POST /smoke/control`, which can also take the site away
+(`down`): then nobody but the script gets an answer. A request to any other path is answered 404 and kept,
 so a document the load gate should have refused shows up in the state.
 """
 
@@ -75,6 +76,9 @@ NO_COOKIE = "Стіл заблоковано. Введіть пароль пла
 # The load-gate probes handed to the station page, in order (P-154 D2.4): a link
 # and a form post, both to a document of our origin outside `/station`.
 PROBES = [{"method": "GET", "path": "/panel"}, {"method": "POST", "path": "/panel"}]
+
+# The harness's own two addresses: they answer also while the site is `down`.
+HARNESS = ("/smoke/state", "/smoke/control")
 
 # The two acts of the site's shell box (`ShellCommand` in `ShellOrders.kt`).
 COMMANDS = ("open_tablet", "retire_kiosk")
@@ -175,11 +179,16 @@ class State:
         self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
+        self.workers: list[dict] = []
+        self.down = False
+        self.unanswered: list[dict] = []
 
     def control(self, change: dict) -> dict:
         """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
-        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int}`."""
+        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, down?: bool}`."""
         with self.lock:
+            if "down" in change:
+                self.down = bool(change["down"])
             if change.get("screen") in ("on", "off"):
                 self.screen = change["screen"]
                 self.screen_until = change.get("until")
@@ -211,6 +220,7 @@ class State:
                 "until": self.screen_until,
                 "offer": self.offer,
                 "command": self.command,
+                "down": self.down,
             }
 
     def snapshot(self) -> dict:
@@ -229,8 +239,25 @@ class State:
                 "acks": list(self.acks),
                 "apk_served": self.apk_served,
                 "probes_given": self.probes_given,
+                "workers": list(self.workers),
+                "down": self.down,
+                "unanswered": list(self.unanswered),
             }
 
+
+# The plant's worker in small (`Frontend/vite.config.ts`: the page is precached and every
+# page address is answered with it): after one good load `/station` needs no server.
+WORKER = """self.addEventListener("install", function (event) {
+  event.waitUntil(caches.open("smoke").then(function (cache) { return cache.add("/station"); })
+    .then(function () { return self.skipWaiting(); }));
+});
+self.addEventListener("activate", function (event) { event.waitUntil(self.clients.claim()); });
+self.addEventListener("fetch", function (event) {
+  if (event.request.mode !== "navigate") return;
+  if (!/^\\/station(\\/|$)/.test(new URL(event.request.url).pathname)) return;
+  event.respondWith(caches.match("/station").then(function (kept) { return kept || fetch(event.request); }));
+});
+"""
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>smoke stub: station</title></head>
@@ -248,6 +275,12 @@ PAGE = """<!doctype html>
       .catch(function () { return {}; });
   }
   window.onerror = function (message) { post("/smoke/error", { message: String(message), path: location.pathname }); };
+  // Only a secure context has a worker, and http://10.0.2.2 is none until S11 says it is.
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.register("/sw.js").then(function () { return navigator.serviceWorker.ready; }).then(function () {
+      post("/smoke/worker", { path: location.pathname });
+    }, function (e) { post("/smoke/error", { message: "service worker: " + e, path: location.pathname }); });
+  }
   var port = window.PrometheyaKiosk;
   if (!port || typeof port.postMessage !== "function") {
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
@@ -400,9 +433,25 @@ def make_handler(state: State, log):
                     }
                 )
 
+        def _gone(self) -> bool:
+            """While the site is `down`: the connection is closed without a word, and that is kept."""
+            path = self.path.split("?", 1)[0]
+            if not state.down or path in HARNESS:
+                return False
+            body = self._body() if path == "/smoke/info" else None
+            entry = {"at": now_iso(), "method": self.command, "path": path}
+            if isinstance(body, dict):
+                entry["call"] = body.get("call")
+            with state.lock:
+                state.unanswered.append(entry)
+            self.close_connection = True
+            return True
+
         # -- verbs -----------------------------------------------------------
 
         def do_GET(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             if path == "/station" or TABLE_RE.match(path):
@@ -413,6 +462,9 @@ def make_handler(state: State, log):
                     )
                 page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
                 self._send(200, page, "text/html; charset=utf-8", extra)
+                return
+            if path == "/sw.js":
+                self._send(200, WORKER.encode("utf-8"), "text/javascript; charset=utf-8")
                 return
             if path == "/smoke/state":
                 self._json(200, state.snapshot())
@@ -432,6 +484,8 @@ def make_handler(state: State, log):
             self._send(404, b"not here", "text/plain")
 
         def do_POST(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -571,6 +625,8 @@ def make_handler(state: State, log):
                     state.plans.append(entry)
                 elif path == "/smoke/event":
                     state.events.append(entry)
+                elif path == "/smoke/worker":
+                    state.workers.append(entry)
                 elif path == "/smoke/error":
                     state.errors.append(entry)
                 else:
@@ -729,8 +785,44 @@ def acked_reading(state: dict, kind: str, count: int) -> tuple[bool, str]:
     return said.count("done") >= count, f"{kind}: acks {said}"
 
 
+def worker_reading(state: dict) -> tuple[bool, str]:
+    """S11: the page's service worker is active, so its cache holds the page."""
+    said = _bodies(state.get("workers"))
+    if said:
+        return True, f"the service worker is active on {said[-1].get('path')}"
+    failed = [
+        str(b.get("message"))
+        for b in _bodies(state.get("errors"))
+        if "service worker" in str(b.get("message"))
+    ]
+    return False, failed[-1] if failed else "the page has no service worker"
+
+
+def offline_reading(state: dict) -> tuple[bool, str]:
+    """S11: a page loaded and ran with the site away, and no document was asked of the site.
+
+    A freshly loaded page says `hello` first, so its unanswered `hello` is a page that began
+    after the site went; a `GET /station` among the unanswered means it was not the cache's.
+    """
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    asked = [
+        u.get("path")
+        for u in unanswered
+        if u.get("method") == "GET"
+        and re.match(r"/station(/|$)", str(u.get("path", "")))
+    ]
+    if asked:
+        return False, f"the page was asked of the site: {', '.join(map(str, asked))}"
+    if not any(u.get("call") == "hello" for u in unanswered):
+        return False, f"no page began without the site ({len(unanswered)} unanswered)"
+    return (
+        True,
+        f"a page began without the site, from its cache ({len(unanswered)} unanswered)",
+    )
+
+
 def centre(window: str, text: str) -> tuple[int, int] | None:
-    """S9: the middle of the view saying [text] in a `uiautomator dump`, or None."""
+    """S9, S11: the middle of the view saying [text] in a `uiautomator dump`, or None."""
     try:
         root = ElementTree.fromstring(window)
     except ElementTree.ParseError:
@@ -832,6 +924,10 @@ def _read(argv: list[str]) -> int:
         holds, detail = served_reading(state)
     elif name == "acked":
         holds, detail = acked_reading(state, rest[0], int(rest[1]))
+    elif name == "worker":
+        holds, detail = worker_reading(state)
+    elif name == "offline":
+        holds, detail = offline_reading(state)
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -850,7 +946,7 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served <state.json>, version <state.json> <code>, "
+        help="table|gate|served|worker|offline <state.json>, version <state.json> <code>, "
         "or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")

@@ -6,7 +6,7 @@
 #
 #   emulator_smoke.sh boot   makes the AVD and starts the emulator in the background
 #   emulator_smoke.sh run    waits for the boot, starts the stub site, runs S1-S7,
-#                            S10, S9 and S8 last (it reads the whole run's logcat),
+#                            S10, S11, S9 and S8 last (it reads the whole run's logcat),
 #                            prints PASS or FAIL per check and exits 1 on any FAIL
 #
 # Environment (all required):
@@ -21,8 +21,9 @@
 #
 # Tools: avdmanager, apkanalyzer (cmdline-tools), emulator, adb -- the SDK's own.
 # S1-S8 touch nothing: no tap, no key, no swipe once the shell runs, so every wake
-# and every relock there is the shell's own doing. S10 presses Home once in the open
-# window, and S9 holds the retire card's button, as the person at the tablet does.
+# and every relock there is the shell's own doing. S10 presses Home in the open window,
+# S11 taps the corner, and S9 holds the retire card's button, as the person at the
+# tablet does.
 
 set -uo pipefail
 
@@ -138,6 +139,11 @@ lock_state() {
 }
 locked() { [[ "$(lock_state)" == "LOCKED" ]]; }
 in_front() { adb_sh dumpsys activity activities | grep -E 'ResumedActivity' | grep " $PKG/" > /dev/null; }
+# The activity in front, as Android writes it: com.android.launcher3/.uioverrides.QuickstepLauncher
+front_now() {
+    adb_sh dumpsys activity activities | grep 'ResumedActivity' \
+        | sed -n 's/.* u[0-9]* \([^ ]*\/[^ }]*\).*/\1/p' | head -n 1
+}
 locked_in_front() { locked && in_front; }
 home_is_ours() {
     adb_sh cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
@@ -238,7 +244,7 @@ elif what == "version":
 ' "$2"
 }
 
-CHECKS=(S1 S2 S3 S4 S5 S6 S7 S8 S9 S10)
+CHECKS=(S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11)
 declare -A RESULT DETAIL
 record() {
     RESULT[$1]=$2
@@ -249,7 +255,7 @@ NOT_PROVABLE=()
 
 dump() { adb_sh dumpsys "$1" > "$SMOKE_OUT/dumpsys-$1-$2.txt"; }
 
-# -- S1-S10 --------------------------------------------------------------------
+# -- S1-S11 --------------------------------------------------------------------
 
 s1() {
     local out
@@ -382,58 +388,144 @@ s7() {
     fi
 }
 
-# «Т-14f» and P-234 A9, A11: «Відкрити планшет на 10 хвилин». Home leaves the shell
-# and the location settings can be opened while the window is open; both are back at
-# its end, also when the shell's process died inside it.
+# «Т-14f» and P-234 A9, A11: «Відкрити планшет на 10 хвилин». The Home button leaves the
+# shell and the location settings can be opened while the window is open; both are back at
+# its end, also when the shell's process died inside it. HOME itself stays the shell's all
+# along: a tablet restarted inside the window must come up with the shell and nothing else.
 window_closed_again() { locked_and_home && location_shut; }
 window_says() {
     echo "lock $(lock_state), HOME $(home_now), location settings $(location_shut && echo shut || echo open)"
 }
+LAUNCHER=""
+launcher_open() { adb_sh dumpsys activity activities | grep -F " $LAUNCHER " > /dev/null; }
 s10() {
-    local bad="" away="" since
+    local bad="" since
     since=$(device_clock)
     control '{"command": "open_tablet", "minutes": 2}'
     wait_for 150 reading_quiet acked open_tablet 1 || bad+="the order was not taken: $(reading acked open_tablet 1); "
     wait_for 20 unlocked || bad+="lock task still $(lock_state) in the window; "
-    wait_for 20 home_is_not_ours || bad+="HOME still ours in the window; "
-    away=$(home_now)
+    home_is_ours || bad+="HOME given away in the window: $(home_now); "
     location_open || bad+="no_config_location still in force in the window; "
     adb_sh input keyevent KEYCODE_HOME > /dev/null
     wait_for 20 not_in_front || bad+="the Home key did not leave the shell; "
+    sleep 2
+    LAUNCHER=$(front_now)
+    adb_sh input keyevent KEYCODE_HOME > /dev/null
+    sleep 4
+    not_in_front || bad+="the Home key on the launcher came back to the shell; "
     wait_for 210 window_closed_again || bad+="after the window: $(window_says); "
 
     control '{"command": "open_tablet", "minutes": 2}'
-    if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 home_is_not_ours && kill_shell; then
-        # Started again inside the window, the shell must not take Home back early.
+    if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 unlocked && kill_shell; then
         sleep 1
         wait_for 30 started_again || bad+="the shell did not start again inside the window; "
         sleep 5
-        home_is_not_ours || bad+="the shell started again inside the window took HOME back; "
         wait_for 20 unlocked || bad+="the shell started again inside the window locked it; "
+        adb_sh input keyevent KEYCODE_HOME > /dev/null
+        wait_for 20 not_in_front || bad+="the Home key did not leave the shell started again inside the window; "
         wait_for 210 window_closed_again || bad+="after a window with a killed process: $(window_says); "
     else
         bad+="the second window did not open, or its process was not killed: $(window_says); "
     fi
+
+    # Restarted with the launcher in front, as from the power menu. Its alarm dies with the
+    # restart; the five minutes only have to outlast the way down.
+    control '{"command": "open_tablet", "minutes": 5}'
+    if wait_for 150 reading_quiet acked open_tablet 3 && wait_for 20 unlocked; then
+        adb_sh input keyevent KEYCODE_HOME > /dev/null
+        wait_for 20 not_in_front || bad+="the Home key did not leave the shell in the third window; "
+        stop_logcat
+        "$ADB" reboot
+        wait_for 90 not_booted
+        if wait_boot 600; then
+            start_logcat 3
+            wait_for 180 window_closed_again || bad+="after a restart inside the window: $(window_says); "
+            [[ -n "$LAUNCHER" ]] || bad+="no launcher was seen in the first window; "
+            launcher_open && bad+="after a restart inside the window Android opened $LAUNCHER; "
+        else
+            bad+="the emulator did not boot again after a restart inside the window; "
+        fi
+    else
+        bad+="the third window did not open: $(window_says); "
+    fi
     dump activity s10
     if [[ -z "$bad" ]]; then
-        record S10 PASS "in the window: unlocked, HOME $away, the Home key leaves the shell, location settings open; after its end locked, in front, HOME ours, location settings shut; the same after a process killed inside it"
+        record S10 PASS "in the window: unlocked, HOME still ours, the Home key leads to $LAUNCHER, location settings open; after its end locked, in front, location settings shut; the same after a process killed inside it; after a restart inside it the shell alone came up, locked"
     else
         record S10 FAIL "$bad"
         shell_story "$since"
     fi
 }
 
-# The button's words (`retire_hold`), read from the app's own strings.
-retire_words() {
-    sed -n 's/.*<string name="retire_hold">\(.*\)<\/string>.*/\1/p' \
-        "$HERE/../../kiosk-android/app/src/main/res/values/strings.xml"
+# words <name>: a sentence of the shell's, read from the app's own strings.
+words() {
+    sed -n "s/.*<string name=\"$1\">\(.*\)<\/string>.*/\1/p" \
+        "$HERE/../../kiosk-android/app/src/main/res/values/strings.xml" | sed "s/\\\\'/'/g"
 }
+# on_screen <name>: that sentence is drawn now, and $BUTTON is its middle, «x y».
 BUTTON=""
-retire_button() {
+read_window() {
+    adb_sh rm -f /data/local/tmp/window.xml
     adb_sh uiautomator dump /data/local/tmp/window.xml > /dev/null
     "$ADB" exec-out cat /data/local/tmp/window.xml > "$SMOKE_OUT/window.txt" 2> /dev/null
-    BUTTON=$(python3 "$STUB" centre "$SMOKE_OUT/window.txt" "$(retire_words)")
 }
+on_screen() {
+    read_window
+    BUTTON=$(python3 "$STUB" centre "$SMOKE_OUT/window.txt" "$(words "$1")")
+}
+# A «not» needs a window that was read: a dump that failed proves nothing.
+not_on_screen() { ! on_screen "$1" && grep '<node' "$SMOKE_OUT/window.txt" > /dev/null; }
+
+# A13-1: the service PIN over a page that loads without its server. The plant's site keeps
+# its pages in a service worker, so there a lost server is no failed load and no card. The
+# stub does the same (`/sw.js`), but http://10.0.2.2 is no secure context and has no worker:
+# Chromium's own switch says it is one, from the file a WebView reads on a userdebug system.
+seven_taps() {
+    local started
+    started=$(date +%s%N)
+    adb_sh 'for i in 1 2 3 4 5 6 7; do input tap 40 40; done' > /dev/null
+    log "seven taps in the corner took $((($(date +%s%N) - started) / 1000000)) ms"
+    on_screen pin_title
+}
+s11() {
+    local bad="" since
+    since=$(device_clock)
+    adb_sh "echo '_ --unsafely-treat-insecure-origin-as-secure=http://10.0.2.2:$SMOKE_PORT' > /data/local/tmp/webview-command-line"
+    adb_sh chmod 644 /data/local/tmp/webview-command-line
+    kill_shell || bad+="the shell's process was not killed; "
+    sleep 1
+    wait_for 30 started_again || bad+="the shell did not start again; "
+    if wait_for 90 reading_quiet worker; then
+        control '{"down": true}'
+        kill_shell || bad+="the shell's process was not killed a second time; "
+        sleep 1
+        wait_for 30 started_again || bad+="the shell did not start again without the server; "
+        wait_for 60 reading_quiet offline || bad+="no page from the cache without the server: $(reading offline); "
+        wait_for 30 not_on_screen offline_title || bad+="the «no server» card is up, so this proves nothing of the corner; "
+        if wait_for 60 seven_taps; then
+            on_screen offline_title && bad+="the PIN box over a loaded page speaks of a lost server; "
+            on_screen pin_cancel || bad+="no «Скасувати» on the PIN box; "
+            # $BUTTON is «x y».
+            # shellcheck disable=SC2086
+            adb_sh input tap $BUTTON > /dev/null
+            wait_for 30 not_on_screen pin_title || bad+="«Скасувати» did not give the page back; "
+        else
+            bad+="seven taps in the corner did not open the PIN box; "
+        fi
+        locked_in_front || bad+="lock task $(lock_state), in front: $(front_now); "
+        control '{"down": false}'
+    else
+        bad+="the stub's page never had its service worker: $(reading worker); "
+    fi
+    dump activity s11
+    if [[ -z "$bad" ]]; then
+        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it, «Скасувати» gave the page back"
+    else
+        record S11 FAIL "$bad"
+        shell_story "$since"
+    fi
+}
+
 mark_file() { echo "/data/user_de/0/$PKG/shared_prefs/kiosk_device.xml"; }
 mark_gone() {
     local kept
@@ -449,7 +541,7 @@ s9() {
     place_granted || bad+="the location permission was not held before the retire; "
     [[ "$(location_mode)" != "0" ]] || bad+="location was off before the retire; "
     control '{"command": "retire_kiosk"}'
-    if wait_for 180 retire_button; then
+    if wait_for 180 on_screen retire_hold; then
         # $BUTTON is «x y»: a swipe from the point to itself is a hold.
         # shellcheck disable=SC2086
         adb_sh input swipe $BUTTON $BUTTON 3800 > /dev/null
@@ -554,6 +646,7 @@ run() {
     s7
     # The window before the retire: after S9 there is no kiosk left. S8 reads it all.
     s10
+    s11
     s9
     s8
 

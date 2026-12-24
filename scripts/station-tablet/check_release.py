@@ -18,6 +18,11 @@ It writes the same two facts, with the path nginx serves the APK under, to
 `Frontend/`, and that file is what the shell's orders answer offers as
 `shell`. The two are committed together; `test_kiosk_shell_manifest` in the
 backend checks that they agree.
+
+It refuses a changed APK whose version code is not higher than the committed
+one (A13-7): a tablet takes only a higher code (`Plan.kt`), so such a release
+would be signed, deployed and ignored by every tablet without a word. The same
+file checked twice passes.
 """
 
 from __future__ import annotations
@@ -112,6 +117,23 @@ def shell_offer(version: dict[str, object], apk_name: str) -> dict[str, object]:
     return {**version, "path": path}
 
 
+def refuse_old_version(version: dict[str, object], *manifests: Path) -> None:
+    """Refuses [version] unless it is higher than every committed manifest's, or the same file again."""
+    for manifest in manifests:
+        if not manifest.is_file():
+            continue
+        try:
+            committed = json.loads(manifest.read_text(encoding="utf-8"))
+            code, digest = int(committed["version_code"]), committed["sha256"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Refused(f"{manifest} cannot be read as a committed release: {exc!r}") from exc
+        if version["sha256"] != digest and int(str(version["version_code"])) <= code:
+            raise Refused(
+                f"version code {version['version_code']} is not higher than the committed {code}: "
+                "every tablet would ignore it. Raise versionCode in kiosk-android/app/build.gradle.kts"
+            )
+
+
 def write_manifests(version: dict[str, object], apk_name: str, version_json: Path, shell_json: Path) -> None:
     offer = shell_offer(version, apk_name)
     # The frontend's copy is checked by prettier (four spaces, the frontend gate);
@@ -131,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         version = check(args.apk, args.cert_file, args.aapt2)
+        refuse_old_version(version, args.version_json, args.shell_json)
         # Both files or neither: `write_manifests` refuses a bad name before writing anything.
         write_manifests(version, args.apk.name, args.version_json, args.shell_json)
     except (Refused, OSError) as exc:

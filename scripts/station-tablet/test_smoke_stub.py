@@ -420,6 +420,42 @@ class Routes(unittest.TestCase):
         paths = [r["path"] for r in self.state.snapshot()["requests"]]
         self.assertIn("/panel", paths)
 
+    def test_a_site_that_is_down_answers_nobody_but_the_harness(self):
+        self.client.get("/station")
+        self.client.post("/smoke/control", {"down": True})
+        beat = f"{smoke_stub.PREFIX}/w1_0/tablet"
+        for ask in (
+            lambda: self.client.get("/station/w1_0"),
+            lambda: self.client.post("/smoke/info", {"call": "hello", "path": "/"}),
+            lambda: self.client.post(beat, beat_body()),
+        ):
+            with self.assertRaises(OSError):
+                ask()
+        status, raw, _ = self.client.get("/smoke/state")
+        state = json.loads(raw)
+        self.assertEqual((status, state["down"], state["beats"]), (200, True, []))
+        self.assertEqual(
+            [(u["method"], u["path"], u.get("call")) for u in state["unanswered"]],
+            [
+                ("GET", "/station/w1_0", None),
+                ("POST", "/smoke/info", "hello"),
+                ("POST", beat, None),
+            ],
+        )
+        self.client.post("/smoke/control", {"down": False})
+        self.assertEqual(self.client.post(beat, beat_body())[0], 200)
+
+    def test_the_worker_keeps_what_the_plants_worker_keeps(self):
+        status, worker, headers = self.client.get("/sw.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers.get("Content-Type"))
+        self.assertIn(b'cache.add("/station")', worker)
+        self.assertIn('register("/sw.js")', smoke_stub.PAGE)
+        # The plant's worker answers `/station` from its cache too: the case S11 is for.
+        config = (ROOT / "Frontend" / "vite.config.ts").read_text(encoding="utf-8")
+        denied = config.split("navigateFallbackDenylist: [", 1)[1].split("]", 1)[0]
+        self.assertNotIn("station", denied)
+
     def test_the_page_script_is_well_formed(self):
         page = smoke_stub.PAGE % {"prefix": smoke_stub.PREFIX}
         self.assertNotIn("%(", page)
@@ -513,6 +549,29 @@ class Readings(unittest.TestCase):
         self.assertTrue(smoke_stub.served_reading(asked)[0])
         no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
         self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
+
+    def test_worker_and_offline_readings(self):
+        self.assertEqual(
+            smoke_stub.worker_reading(_state()),
+            (False, "the page has no service worker"),
+        )
+        refused = {"body": {"message": "service worker: SecurityError"}}
+        self.assertIn("Security", smoke_stub.worker_reading(_state(errors=[refused]))[1])
+        active = _state(workers=[{"at": "t", "body": {"path": "/station"}}])
+        self.assertTrue(smoke_stub.worker_reading(active)[0])
+
+        hello = {"method": "POST", "path": "/smoke/info", "call": "hello"}
+        beat = {"method": "POST", "path": f"{smoke_stub.PREFIX}/w1_0/tablet"}
+        update = {"method": "GET", "path": "/sw.js"}
+        page = {"method": "GET", "path": "/station/w1_0"}
+        for unanswered, holds in (
+            ([hello, beat, update], True),
+            ([beat, {**hello, "call": "info"}], False),
+            ([hello, beat, page], False),
+            ([], False),
+        ):
+            reading = smoke_stub.offline_reading(_state(unanswered=unanswered))
+            self.assertEqual(reading[0], holds, reading[1])
 
     def test_the_middle_of_a_button_in_a_window_dump(self):
         window = (
