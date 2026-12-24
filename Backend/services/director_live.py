@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
 from core.schemas import post_label
+from core.stealth import StealthMask, mask_authors
 from core.timesheet import (
     consolidate_attendance,
     locked_record,
@@ -116,6 +117,28 @@ async def get_live_shifts_status(db: AsyncSession, target_date: date | None = No
     # which put «Іваненко» after «Яременко» — same fix the attendance board got.
     result.sort(key=lambda x: name_sort_key(x["foreman_name"]))
     return result
+
+
+# The names a mark carries beside the person it is about («Ж-15b»).
+MARK_AUTHOR_KEYS = frozenset({"foreman", "corrected_by_name", "locked_by_name"})
+
+
+def board_as_read(rows: list[dict[str, Any]], mask: StealthMask) -> list[dict[str, Any]]:
+    """The attendance board as one reader may read it («Ж-15b»).
+
+    Below the stealth gate a hidden person has no row and a hidden author of
+    a visible person's mark reads «приховано», by the rule the dossier's
+    history follows. The reader's own row and own name stay (`stealth_mask`
+    never masks a reader from himself). The route asks this; the callers that
+    only count the board, and the partner's floor with its own mask, read it
+    whole.
+    """
+    kept = [row for row in rows if not mask.hides(row["worker_id"])]
+    for row in kept:
+        for mark in row["marks"]:
+            if mask.hides(mark["locked_by_id"]):
+                mark["locked_by_id"] = None
+    return [mask_authors(row, mask, MARK_AUTHOR_KEYS) for row in kept]
 
 
 async def get_live_attendance_board(

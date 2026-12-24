@@ -49,6 +49,7 @@ from core.schemas import AttendanceItem, SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others
 from core.spec_registry import read_spec_facts, spec_facts
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -1124,9 +1125,22 @@ async def _assert_marked_self(db: AsyncSession, shift: Shift, foreman: Worker) -
 
 
 async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
-    """The shift as the foreman panel renders it: attendance plus output."""
+    """The shift as the foreman panel renders it: attendance plus output.
+
+    Read by the shift's holder, and masked as for him («Ж-15b»): below the
+    stealth gate no row about a hidden person leaves here, his own statement's
+    included (the roster beside it does not name them either, and the save
+    never deletes a row it was not sent), and a hidden foreman's name over
+    somebody's mark or note reads «приховано».
+    """
+    holder = (
+        (await db.execute(select(Worker).where(Worker.id == shift.foreman_id))).scalar_one_or_none()
+        if shift.foreman_id is not None
+        else None
+    )
+    mask = await stealth_mask(db, holder)
     res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
-    attendances = list(res_all_atts.scalars().all())
+    attendances = [a for a in res_all_atts.scalars().all() if not mask.hides(a.worker_id)]
 
     # «ДФ-3», D5: the book shows the holder's own row from where it lives. When
     # the date's management shift holds it, it comes back among this shift's
@@ -1155,6 +1169,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         select(
             Attendance.worker_id,
             Attendance.comment,
+            Shift.foreman_id,
             foreman_worker.full_name,
             Shift.is_management,
             Attendance.edited_by_id,
@@ -1175,7 +1190,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             "worker_id": wid,
             # «ДФ-3», D6: a person's own mark in the management shift says so.
             "foreman_name": mark_source_label(
-                name or "Невідомо",
+                mask.author(name, author_id) or "Невідомо",
                 is_management=is_management,
                 worker_id=wid,
                 edited_by_id=edited_by,
@@ -1183,8 +1198,8 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             ),
             "comment": comment,
         }
-        for wid, comment, name, is_management, edited_by, locked_at in res_others.all()
-        if wid is not None
+        for wid, comment, author_id, name, is_management, edited_by, locked_at in res_others.all()
+        if wid is not None and not mask.hides(wid)
     ]
 
     # «Р-23»: what the other foremen of the date have already handed in about
@@ -1200,6 +1215,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             Attendance.minutes,
             Attendance.absence_reason,
             Shift.status,
+            Shift.foreman_id,
             foreman_worker.full_name,
             Shift.is_management,
             Attendance.edited_by_id,
@@ -1219,7 +1235,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         {
             "worker_id": wid,
             "foreman_name": mark_source_label(
-                name or "Невідомо",
+                mask.author(name, author_id) or "Невідомо",
                 is_management=is_management,
                 worker_id=wid,
                 edited_by_id=edited_by,
@@ -1238,12 +1254,13 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             minutes,
             reason,
             status,
+            author_id,
             name,
             is_management,
             edited_by,
             locked_at,
         ) in res_marks.all()
-        if wid is not None
+        if wid is not None and not mask.hides(wid)
     ]
 
     # «ДФ-3» C2 (P-154): a book under D9 says so, and how many untouched
@@ -1251,15 +1268,16 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     # button from these. A foreman's book carries neither key: its payload stays
     # exactly what it was.
     decided: dict[str, bool | int] = {}
-    if holder_id is not None and not shift.is_management:
-        holder = (
-            await db.execute(select(Worker).where(Worker.id == holder_id))
-        ).scalar_one_or_none()
-        if holder is not None and book_hands_in_decided_only(holder):
-            decided = {
-                "decided_only": True,
-                "undecided_count": await undecided_prefill_count(db, shift, holder_id),
-            }
+    if (
+        holder_id is not None
+        and not shift.is_management
+        and holder is not None
+        and book_hands_in_decided_only(holder)
+    ):
+        decided = {
+            "decided_only": True,
+            "undecided_count": await undecided_prefill_count(db, shift, holder_id),
+        }
 
     return {
         "status": "success",
@@ -1672,7 +1690,12 @@ async def reopen_shift(
             )
 
 
-async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
+async def get_readonly_shift_data(shift_id: int, db: AsyncSession, reader: Worker) -> dict:
+    """One shift, read only: who was marked how, and what was written down as made.
+
+    «Ж-15b»: below the stealth gate a hidden person has no row in either list
+    and a hidden foreman's name reads «приховано»; a reader's own rows stay.
+    """
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
     if not shift:
@@ -1682,10 +1705,11 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
     foreman = res_f.scalar_one_or_none()
 
     res_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
-    attendances = res_atts.scalars().all()
+    mask = await stealth_mask(db, reader)
+    attendances = [a for a in res_atts.scalars().all() if not mask.hides(a.worker_id)]
 
     res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    work_logs = res_logs.scalars().all()
+    work_logs = [wl for wl in res_logs.scalars().all() if not mask.hides(wl.worker_id)]
 
     worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
     res_w = await db.execute(select(Worker).where(Worker.id.in_(worker_ids)))
@@ -1698,7 +1722,7 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
 
     return {
         "status": "success",
-        "foreman_name": foreman.full_name if foreman else "Невідомо",
+        "foreman_name": mask.author(foreman.full_name, foreman.id) if foreman else "Невідомо",
         "submitted_at": shift.submitted_at.isoformat() if shift.submitted_at else None,
         # Row ids travel with the payload so the frontend can key its lists on
         # something stable. Keyed by array index, React reused the wrong card

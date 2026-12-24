@@ -870,7 +870,7 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        shown = await get_worker_attendance_history(db, person.id)
+        shown = await get_worker_attendance_history(db, person.id, subjects=everyone(person))
 
         assert [row["action"] for row in shown] == ["override_all"]
 
@@ -888,7 +888,9 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        assert await get_worker_attendance_history(db, person.id) == []
+        shown = await get_worker_attendance_history(db, person.id, subjects=everyone(person))
+
+        assert shown == []
 
     async def test_but_the_journal_still_has_it(self, db, make_worker):
         """The half that makes the window safe: nothing was deleted, it moved

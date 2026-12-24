@@ -159,6 +159,13 @@ async def _voided_by_date(db: AsyncSession, worker_id: int) -> dict[date, list[d
     return found
 
 
+# «Ж-15b»: the field that names who marked a day, wherever a pay read carries
+# it. The routes read it through `core.stealth.mask_authors`: below the stealth
+# gate a hidden marker reads «приховано». Whose days are paid is not narrowed --
+# pay keeps its own gate, `export_salary`, or nobody could settle those people.
+MARKER_KEYS = frozenset({"marked_by"})
+
+
 async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int, str]:
     """Who the `marked_by_id` on each day belongs to, in one query.
 

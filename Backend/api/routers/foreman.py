@@ -890,7 +890,7 @@ async def get_readonly_shift(
 ):
     # This route used to be open: by trying consecutive integers anyone could read
     # named data about sick leave, time off and absenteeism.
-    return await foreman_service.get_readonly_shift_data(shift_id, db)
+    return await foreman_service.get_readonly_shift_data(shift_id, db, current_user)
 
 
 @router.post(

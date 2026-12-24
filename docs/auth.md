@@ -2655,6 +2655,50 @@ reads `core/`, `auth_bot.py` and `scripts/`, counts a `setattr` with a field
 it cannot read, `Worker(**kw)`, `.values(...)` and raw SQL as writes, and does
 not count a `post_grant_refusal(...)` whose answer is thrown away.
 
+### The same rule on every read of attendance («Ж-15b», 24.12.2026)
+
+The card's «Зміни явки» block (`GET /director/worker/{id}/attendance-history`,
+`view_all_logs`, so every foreman) went on answering a hidden person's lines and
+hidden authors' names after the journal beside it had stopped. The rule is the
+journal's, asked from the same place (`JournalSubjects`):
+
+- **The person.** Below the stealth gate a hidden person's history is what a
+  person with no lines answers, byte for byte, and so is an unknown id
+  (`history_clause`, in the one query all three run).
+- **The author.** A hidden author of a visible person's line reads «приховано».
+- **One's own** history is read whole whatever the flag, one's own name in it
+  included; another hidden author there stays masked (`history_actor`).
+
+The sweep, 24.12.2026: every other route that hands out `attendances`,
+`attendance_history` or the names of who made them, person by person, where the
+reader can be below the gate. They ask `core.stealth.stealth_mask`, the same gate
+by id, and read an author through `StealthMask.author` (whole, never a
+replacement inside a longer name) or `mask_authors`:
+
+| Read | What a reader below the gate gets |
+|---|---|
+| `GET /director/shifts/live-attendance` | no row of a hidden person; «приховано» for the foreman, the corrector and the one who locked (`board_as_read`) |
+| `GET /foreman/shift/current` | the holder's own book, other foremen's marks and notes: no hidden person, «приховано» for a hidden foreman |
+| `GET /foreman/shift/{id}/readonly` | the same, over marks and output |
+| `POST /foreman/shift/{id}/conflict-notice` | 404 «Працівника не знайдено» for a hidden person, as for an unknown id; a hidden foreman is «приховано» in the answer |
+| `GET /stats/{code}` | 404 as for an unknown number: the shape is counters and cannot be emptied |
+| `GET /people/{id}/profile`, `/people/me/profile` | «приховано» for a hidden foreman of the day |
+| `GET /director/payments`, `/payments/worker/{id}`, `/auth/profile/pay` | «приховано» for a hidden marker (`marked_by`); the people are not narrowed |
+
+**Pay is not narrowed by person, on purpose:** `export_salary` is its own gate,
+and an officer who pays the plant must be able to pay a hidden person. The
+timesheet files (`download_excel`, the 17:40 export) and the door reads (behind
+the supervisor's rank) keep theirs. Not rewritten, as in the journal: a `details`
+sentence that names another foreman. Not routes, so not touched: the evening
+conflict message and the notice one foreman sends another by Telegram, which name
+the foremen who disagree.
+
+`tests/test_attendance_subjects.py` holds the behaviour. `tests/test_attendance_doors.py`
+reads the source: a function that touches `attendances`, `attendance_history`,
+`voided_attendances` or `worker_journal` and neither asks the gate nor stands on
+its list with a reason fails the build, and so does a route that hands out one of
+the unmasked reads without `stealth_mask`.
+
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 
 The owner: the merge was built for HR and the keepers, and only the programmer

@@ -19,6 +19,7 @@ from core.errors import ConflictError, ForbiddenError, NotFoundError, TooSoonErr
 from core.logger import logger
 from core.permissions import Permission
 from core.redis_client import redis_client
+from core.stealth import stealth_mask
 from core.timesheet import locked_record
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
@@ -327,7 +328,10 @@ async def send_conflict_notice(
     if shift.foreman_id != sender.id:
         raise ForbiddenError("Повідомити про розбіжність можна лише зі своєї зміни")
     person = await db.get(Worker, worker_id)
-    if person is None or person.archived_at is not None:
+    # «Ж-15b»: a hidden person answers as an id nobody wears, and the answer to
+    # the sender names a hidden foreman «приховано».
+    mask = await stealth_mask(db, sender)
+    if person is None or person.archived_at is not None or mask.hides(worker_id):
         raise NotFoundError("Працівника не знайдено")
 
     other_foreman = aliased(Worker)
@@ -410,9 +414,11 @@ async def send_conflict_notice(
     # Everything the send needs is read now: the commit below expires the rows.
     recipients = {foreman.id: foreman for _, foreman in differing if foreman.archived_at is None}
     kept = await filter_workers(db, "conflict_warning", recipients.values())
-    told = [(w.full_name, w.tg_chat_id) for w in kept if w.tg_chat_id]
-    told_names = {name for name, _ in told}
-    silent = [w.full_name for w in recipients.values() if w.full_name not in told_names]
+    told = [(mask.author(w.full_name, w.id) or "", w.tg_chat_id) for w in kept if w.tg_chat_id]
+    told_ids = {w.id for w in kept if w.tg_chat_id}
+    silent = [
+        mask.author(w.full_name, w.id) or "" for w in recipients.values() if w.id not in told_ids
+    ]
     text = (
         f"🚨 <b>{escape_html(sender.full_name)} повідомляє про розбіжність за {day}</b>\n\n"
         f"{block}\nУзгодьте відмітку між собою до вечірнього зведення."

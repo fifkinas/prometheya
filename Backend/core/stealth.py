@@ -17,6 +17,11 @@ is not allowed.
 «КЯ-10»): a read that lists who did what drops the id and the name of every
 hidden card for a reader below the gate, and replaces those names inside the
 kept sentences too. The reader is never masked from himself.
+
+`StealthMask.author` and `mask_authors` are the attendance half («Ж-15b»): who
+marked, corrected or locked a day, read whole and never replaced inside a
+longer name. Every route that returns a person's marks or their authors asks
+the mask, and `tests/test_attendance_doors.py` keeps the list of the readers.
 """
 
 from __future__ import annotations
@@ -119,8 +124,40 @@ class StealthMask:
         """Only the name half of `person`."""
         return self.person(worker_id, name)[1]
 
+    def author(self, name: str | None, worker_id: int | None = None) -> str | None:
+        """Who marked or corrected a day («Ж-15b»): `word` for a hidden person, else the name.
+
+        By the id where the row has one and by the exact name where it kept
+        only the text -- a namesake is masked too, the safe side the journal
+        chose («Ж-15» D6). Never a replacement inside a longer name, which is
+        what `scrub` is for.
+        """
+        if self.hides(worker_id) or (name is not None and name in self.names):
+            return self.word
+        return name
+
 
 NO_MASK = StealthMask()
+
+
+def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str]) -> Any:
+    """`data` with the name under every one of `keys` read through `mask.author`, at any depth.
+
+    For an answer that is already built with the names in it (a month of pay
+    days, the attendance board): the reader above the gate gets it untouched.
+    """
+    if not mask.names:
+        return data
+    if isinstance(data, dict):
+        return {
+            key: mask.author(value)
+            if key in keys and isinstance(value, str)
+            else mask_authors(value, mask, keys)
+            for key, value in data.items()
+        }
+    if isinstance(data, list):
+        return [mask_authors(item, mask, keys) for item in data]
+    return data
 
 
 async def stealth_mask(db: AsyncSession, viewer: Worker | None) -> StealthMask:

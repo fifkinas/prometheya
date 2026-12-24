@@ -37,6 +37,7 @@ from core.security import (
     permissions_for,
     viewing_as_of,
 )
+from core.stealth import mask_authors, stealth_mask
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Attendance, Shift, Worker
@@ -83,6 +84,7 @@ from services.label_render import TitleSetting
 from services.scheduler_service import job_guard
 from services.self_attendance import own_hours_locked, refuse_own_hours
 from services.spec_order import spec_priority_map
+from services.worker_journal import JournalSubjects
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
@@ -541,6 +543,8 @@ async def get_live_attendance_board(
         target_date = datetime.now(KYIV_TZ).date()
     # 🔥 The router just calls the service
     is_empty, data = await director_service.get_live_attendance_board(db, target_date, drafts)
+    # «Ж-15b»: this gate is the foremen's too, so the rows follow the roster's.
+    data = director_service.board_as_read(data, await stealth_mask(db, current_user))
     return {"status": "success", "is_empty": is_empty, "data": data}
 
 
@@ -1774,12 +1778,19 @@ async def get_worker_attendance_history(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    """The card's «Зміни явки»: the last 24 hours, or every change about `day`."""
+    """The card's «Зміни явки»: the last 24 hours, or every change about `day`.
+
+    «Ж-15b»: whose lines and whose names is the journal's own rule
+    (`JournalSubjects`); a hidden person below the stealth gate answers as a
+    person with no lines, which is also what an unknown id answers.
+    """
     if day is not None:
         if day > today_kyiv():
             raise HTTPException(status_code=422, detail=DAY_AHEAD_REFUSAL)
         limit = DAY_HISTORY_LIMIT
-    data = await director_service.get_worker_attendance_history(db, worker_id, limit, day)
+    data = await director_service.get_worker_attendance_history(
+        db, worker_id, limit, day, subjects=JournalSubjects.of(current_user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -2627,10 +2638,14 @@ async def payments_month(
                 status_code=422,
                 detail="Період задають двома датами - «від» і «до».",
             )
-        return {"status": "success", "data": await payments.period_grid(db, start, end)}
+        grid = await payments.period_grid(db, start, end)
+        mask = await stealth_mask(db, current_user)
+        return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
     if month is None:
         raise HTTPException(status_code=422, detail="Оберіть місяць або період.")
-    return {"status": "success", "data": await payments.month_grid(db, month)}
+    grid = await payments.month_grid(db, month)
+    mask = await stealth_mask(db, current_user)
+    return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
 
 
 class PayoutSettingsRequest(BaseModel):
@@ -2669,7 +2684,11 @@ async def payments_worker(
     Archived people answer this route exactly like anybody else. Settling
     somebody who has left is the main thing it is for.
     """
-    data = await payments.worker_payments(db, worker_id, month, shipped_facts=True)
+    data = mask_authors(
+        await payments.worker_payments(db, worker_id, month, shipped_facts=True),
+        await stealth_mask(db, current_user),
+        payments.MARKER_KEYS,
+    )
     # «M2-21a»: the panel draws no control the routes below would refuse.
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
     # «Р-27y»: whether a shipped day's window offers the reason and the press,

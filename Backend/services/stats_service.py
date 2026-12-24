@@ -7,6 +7,7 @@ from sqlalchemy.future import select
 
 from core.output import consolidate_output
 from core.security import Permission, permissions_for
+from core.stealth import stealth_mask
 from core.timesheet import consolidate_attendance
 from core.timeutils import as_aware, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import Attendance, PrintLog, Shift, Worker, WorkLog
@@ -205,7 +206,9 @@ async def get_worker_stats_data(
 
     res = await db.execute(select(Worker).where(Worker.unique_code == target_worker_code))
     target_worker = res.scalar_one_or_none()
-    if not target_worker:
+    # «Ж-15b»: the answer carries the person's own marks, so a hidden person is
+    # answered as a number nobody holds below the stealth gate.
+    if not target_worker or (await stealth_mask(db, current_user)).hides(target_worker.id):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     # Aware bounds in Kyiv time: a naive value used to be compared against

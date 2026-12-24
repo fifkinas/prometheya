@@ -50,6 +50,7 @@ from services.day_post import posts_on
 from services.exported_day import pass_exported_day
 from services.own_shift import target_shift_for
 from services.worked_days import CLOSED
+from services.worker_journal import JournalSubjects
 
 OVERRIDE_FUTURE_REFUSAL = (
     "Явку на майбутню дату перезаписати не можна - відмітьте її в той день, коли він настане"
@@ -472,7 +473,12 @@ async def override_day_attendance(
 
 
 async def get_worker_attendance_history(
-    db: AsyncSession, worker_id: int, limit: int = 20, day: date | None = None
+    db: AsyncSession,
+    worker_id: int,
+    limit: int = 20,
+    day: date | None = None,
+    *,
+    subjects: JournalSubjects,
 ) -> list[dict]:
     """The dossier's «Історія змін явки», newest first — the last day of it.
 
@@ -490,28 +496,41 @@ async def get_worker_attendance_history(
 
     now_kyiv(), never datetime.now() (invariant 2): `created_at` is
     timestamptz, and a naive cutoff would compare wrong twice a year.
+
+    `subjects` («Ж-15b») is the journal's own predicate, with no default for
+    the reason `worker_journal.worker_journal` has none: a hidden person's
+    history reaches only a reader who sees hidden people, so below the gate
+    this answers exactly what a person with no lines answers, in the same one
+    query; a hidden author reads «приховано» there; and one's own lines are
+    one's own to read whatever the flag. What a line's `details` says about
+    another foreman's mark is not rewritten, as in the journal beside it.
     """
     which: ColumnElement[bool] = (
         AttendanceHistory.work_date == day
         if day is not None
         else AttendanceHistory.created_at >= now_kyiv() - timedelta(hours=24)
     )
-    res = await db.execute(
-        select(AttendanceHistory)
+    query = (
+        select(AttendanceHistory, subjects.actor_hidden(AttendanceHistory.actor_name))
+        .outerjoin(Worker, Worker.id == AttendanceHistory.worker_id)
         .where(AttendanceHistory.worker_id == worker_id, which)
-        .order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id))
-        .limit(limit)
+    )
+    admitted = subjects.history_clause()
+    if admitted is not None:
+        query = query.where(admitted)
+    rows = await db.execute(
+        query.order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id)).limit(limit)
     )
     return [
         {
             "id": h.id,
             "work_date": h.work_date.isoformat(),
-            "actor_name": h.actor_name,
+            "actor_name": subjects.history_actor(h.actor_name, hidden),
             "action": h.action,
             "details": h.details,
             "created_at": to_kyiv(h.created_at).isoformat() if h.created_at else None,
         }
-        for h in res.scalars().all()
+        for h, hidden in rows.all()
     ]
 
 

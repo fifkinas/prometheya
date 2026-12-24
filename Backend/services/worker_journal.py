@@ -288,6 +288,20 @@ class JournalSubjects:
         """The actor as the reader receives it."""
         return HIDDEN_NAME if hidden else name
 
+    def history_clause(self) -> ColumnElement[bool] | None:
+        """«Ж-15b»: `clause` for the attendance history, one's own lines always kept.
+
+        For a query that outer-joins `Worker` on the line's person. A hidden
+        reader reads their own history whatever the flag; everybody else's
+        lines follow `clause`.
+        """
+        admitted = self.clause()
+        return None if admitted is None else or_(admitted, Worker.id == self.reader.id)
+
+    def history_actor(self, name: str | None, hidden: bool) -> str | None:
+        """`actor` for the attendance history: a hidden reader still reads their own name."""
+        return self.actor(name, hidden and name != self.reader.full_name)
+
 
 def record(
     db: AsyncSession,

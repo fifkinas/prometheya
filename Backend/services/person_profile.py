@@ -74,6 +74,7 @@ from core.permissions import Permission
 from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.schemas import post_label
 from core.security import permissions_for
+from core.stealth import stealth_mask
 from core.timeutils import KYIV_TZ, to_kyiv, today_kyiv
 from database.models import Attendance, Shift, Worker
 from services import (
@@ -206,8 +207,14 @@ async def subject_for(
     raise HTTPException(status_code=403, detail=NOT_ON_ROSTER)
 
 
-async def _foreman_today(db: AsyncSession, subject: Worker, now: datetime) -> dict | None:
-    """Who leads the person today: the owner of the shift their newest mark is in."""
+async def _foreman_today(
+    db: AsyncSession, viewer: Worker, subject: Worker, now: datetime
+) -> dict | None:
+    """Who leads the person today: the owner of the shift their newest mark is in.
+
+    A hidden foreman reads «приховано» below the stealth gate («Ж-15b»), as
+    the author of a mark does everywhere else; the id names nobody.
+    """
     today = now.astimezone(KYIV_TZ).date()
     rows = (
         await db.execute(
@@ -229,7 +236,10 @@ async def _foreman_today(db: AsyncSession, subject: Worker, now: datetime) -> di
     name = (
         await db.execute(select(Worker.full_name).where(Worker.id == foreman_id))
     ).scalar_one_or_none()
-    return {"id": foreman_id, "full_name": name} if name else None
+    if not name:
+        return None
+    mask = await stealth_mask(db, viewer)
+    return {"id": foreman_id, "full_name": mask.author(name, foreman_id)}
 
 
 def _task_count(norm_day: Mapping[str, Any] | None, task: str) -> int:
@@ -373,7 +383,7 @@ async def person_profile(
                 if table
                 else None
             ),
-            "foreman": None if off_roster else await _foreman_today(db, subject, now),
+            "foreman": None if off_roster else await _foreman_today(db, viewer, subject, now),
             "is_self": is_self,
         },
         "badge": {
