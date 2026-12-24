@@ -43,6 +43,7 @@ from core.image_formats import CLIENT_IMAGE_FORMATS
 from core.logger import logger
 from core.permissions import Permission
 from core.security import permissions_for
+from core.stealth import is_unknown_to
 from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
 from services.employment_dates import on_the_books
@@ -523,6 +524,10 @@ async def _load_target(db: AsyncSession, worker_id: int, current_user: Worker) -
     # it for the people the lists show; an archived card, which neither the
     # roster nor the photo-only list has, stays behind the ladder.
     if not (listed and Permission.EDIT_ANY_PHOTO in permissions_for(current_user)):
+        # «Ж-15c»: without the right a hidden person is nobody below the gate,
+        # and before the ladder, whose 403 would say that somebody is there.
+        if is_unknown_to(current_user, worker):
+            raise NotFoundError("Співробітника не знайдено")
         assert_can_manage(current_user, worker)
     return worker
 

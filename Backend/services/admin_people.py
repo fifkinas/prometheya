@@ -27,6 +27,7 @@ from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.security import permissions_for
 from core.sessions import revoke_all
 from core.spec_registry import ensure_specs_fresh
+from core.stealth import is_unknown_to
 from core.stealth_floor import forget_hidden
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
@@ -319,7 +320,7 @@ async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Wo
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise NotFoundError("Співробітника не знайдено")
 
     # «Ж-15» D1: one question, asked here and by the journal before it shows a
@@ -860,7 +861,7 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     assert_can_manage(current_user, worker)
     runs = await _runs(db, worker)
@@ -915,7 +916,7 @@ async def update_worker_profile(
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     # «Оформлення» is the office's column, read behind EXPORT_SALARY on every

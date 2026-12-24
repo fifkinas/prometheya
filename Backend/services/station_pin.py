@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.passwords import burn_verification_time, hash_secret, looks_like_bcrypt, verify_secret
 from core.role_registry import password_2fa_roles
 from core.sessions import open_session
+from core.stealth import is_unknown_to
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker, WorkerSession
 from services import worker_journal
@@ -223,8 +224,9 @@ async def open_station_session(
     return jti
 
 
-async def load_target(db: AsyncSession, worker_id: int) -> Worker:
+async def load_target(db: AsyncSession, worker_id: int, viewer: Worker) -> Worker:
+    """The person of the table PIN's and the badge's cards; a hidden one is nobody below the gate."""
     worker = await db.get(Worker, worker_id)
-    if worker is None:
+    if worker is None or is_unknown_to(viewer, worker):
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     return worker
