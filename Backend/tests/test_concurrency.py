@@ -37,7 +37,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1321,8 +1321,50 @@ async def test_the_acts_lock_timeout_ends_with_its_transaction_on_the_same_conne
     assert after_refusal == default
 
 
+async def _backend_pid(session) -> int:
+    return (await session.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+
+
+async def _until_blocked_by(holder: int, waiter: int, task: asyncio.Task, never: str) -> None:
+    """Return once Postgres itself says `waiter` waits for a lock `holder` has.
+
+    Asked of the database and not of the clock: how long the insert takes to
+    reach the lock is the machine's speed.
+    """
+    blockers = text("SELECT pg_blocking_pids(:waiter)")
+    async with AsyncSessionLocal() as watcher, asyncio.timeout(30):
+        while holder not in (await watcher.execute(blockers, {"waiter": waiter})).scalar_one():
+            assert not task.done(), never
+            await asyncio.sleep(0.01)
+
+
+async def _save_waits_before_the_plan(monkeypatch, merging, foreman, save) -> list[asyncio.Task]:
+    """The save starts once the act holds its locks, and the act goes on once it waits for one.
+
+    The save begins to wait first, so its own deadlock check (a second into its
+    wait) meets the act's timeout (half a second into the act's) whenever the
+    act comes to the save's row over half a second later, and then the SAVE is
+    the victim. That is the machine's speed; these tests ask what the act does,
+    so the save's check is put off for its transaction. The list holds the
+    save's task once it has started.
+    """
+    book = await _backend_pid(foreman)
+    await foreman.execute(select(func.set_config("deadlock_timeout", "60s", True)))
+    racer: list[asyncio.Task] = []
+    real_build_plan = worker_merge.build_plan
+
+    async def plan_after_the_save_waits(*args, **kwargs):
+        act = await _backend_pid(merging)
+        racer.append(asyncio.create_task(save()))
+        await _until_blocked_by(act, book, racer[0], "the save did not wait on the act's lock")
+        return await real_build_plan(*args, **kwargs)
+
+    monkeypatch.setattr(worker_merge, "build_plan", plan_after_the_save_waits)
+    return racer
+
+
 async def test_r1a_a_save_that_deleted_the_reset_makes_the_act_withdraw_not_deadlock(
-    scratch, merge_pair
+    scratch, merge_pair, monkeypatch
 ):
     """R has a director's reset today. A live save for R deletes the reset row
     first (`write_attendance_row`), then inserts the mark — which waits on the
@@ -1347,29 +1389,26 @@ async def test_r1a_a_save_that_deleted_the_reset_makes_the_act_withdraw_not_dead
             AttendanceReset.work_date == today_kyiv(),
         )
     )
-    actor = await _actor_in(merging, pair)
-    act = asyncio.create_task(
-        _without_waiting(
-            worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
-        )
-    )
-    await asyncio.sleep(0.05)
 
     async def save() -> None:
         await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 7, pair.foreman.id))
         await foreman.commit()
 
-    racer = asyncio.create_task(save())
+    racer = await _save_waits_before_the_plan(monkeypatch, merging, foreman, save)
+    actor = await _actor_in(merging, pair)
     try:
         with pytest.raises(ConflictError) as refused:
-            await act
+            await _without_waiting(
+                worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
+            )
         assert refused.value.code == "merge_busy"
         assert refused.value.detail == worker_merge.BUSY
         await merging.rollback()
-        await asyncio.wait_for(racer, timeout=10)
+        await asyncio.wait_for(racer[0], timeout=10)
     finally:
-        if not racer.done():
-            racer.cancel()
+        for task in racer:
+            if not task.done():
+                task.cancel()
         await merging.rollback()
     await _nothing_written(pair)
     async with AsyncSessionLocal() as session:
@@ -1398,18 +1437,9 @@ async def test_r1b_a_new_kept_mark_in_the_index_makes_the_act_withdraw_not_deadl
         await foreman.execute(_foremans_save(pair.shift.id, pair.kept.id, 6, pair.foreman.id))
         await foreman.commit()
 
-    racer: list[asyncio.Task] = []
-    real_build_plan = worker_merge.build_plan
-
-    async def plan_after_the_book_is_in(*args, **kwargs):
-        # The act holds its locks here; the book's insert now sits in the
-        # unique index and waits on K for its foreign-key check.
-        racer.append(asyncio.create_task(save()))
-        await asyncio.sleep(0.2)
-        assert not racer[0].done(), "the book's insert did not wait on the act's lock"
-        return await real_build_plan(*args, **kwargs)
-
-    monkeypatch.setattr(worker_merge, "build_plan", plan_after_the_book_is_in)
+    # The save waits on K for its foreign-key check, which runs after the row is
+    # in the unique index: once it is blocked by the act, it sits in that index.
+    racer = await _save_waits_before_the_plan(monkeypatch, merging, foreman, save)
     actor = await _actor_in(merging, pair)
     try:
         with pytest.raises(ConflictError) as refused:
