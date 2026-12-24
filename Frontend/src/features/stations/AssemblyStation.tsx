@@ -465,6 +465,9 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     const outbox = useOutbox();
 
     const scan = useMutation({
+        // «АУ-1»: the default holds the call while the device is offline, and the scan
+        // would never reach `deliver`, which keeps it.
+        networkMode: 'always',
         // «СК-20»: an unanswered scan is kept on this device and comes back
         // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial }: { serial: string; seq: number; sitting: string }) =>

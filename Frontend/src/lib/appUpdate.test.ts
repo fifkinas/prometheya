@@ -69,9 +69,11 @@ describe('isSafeToReload', () => {
     it.each<[string, Partial<ReloadSafety>, boolean]>([
         [
             'a hidden tab, whatever else is going on',
-            { hidden: true, idleMs: 0, openDialogs: 2, mutating: 1, typing: true },
+            { hidden: true, idleMs: 0, openDialogs: 2, typing: true },
             true,
         ],
+        // «АУ-1»: the write lives in the page's memory; a reload drops it unsaid.
+        ['a write in flight on a hidden tab', { hidden: true, mutating: 1 }, false],
         ['attended, idle 59 s', { idleMs: 59_000 }, false],
         ['attended, idle 60 s', { idleMs: 60_000 }, true],
         ['unattended, idle 9 s', { unattended: true, idleMs: 9_000 }, false],
@@ -224,6 +226,27 @@ describe('startAppUpdates', () => {
         finish('ok');
         await vi.advanceTimersByTimeAsync(10);
         expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it('holds a waiting build on a hidden tab while a write is open, and applies it once it settles («АУ-1»)', async () => {
+        start();
+        let finish: (value: string) => void = () => undefined;
+        const gate = new Promise<string>((resolve) => {
+            finish = resolve;
+        });
+        const write = new MutationObserver(queryClient, { mutationFn: () => gate });
+        void write.mutate();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(queryClient.isMutating()).toBe(1);
+
+        setHidden(true);
+        wb().emit('waiting');
+        await vi.advanceTimersByTimeAsync(UPDATE_IDLE_MS * 2);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
+
+        finish('ok');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
     });
 
     it('has no fallback: a dialog kept open for an hour holds the build back, and closing it lets it in', () => {

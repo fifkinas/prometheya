@@ -55,6 +55,9 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
     useOutboxAnswers(setFeedback);
 
     const scan = useMutation({
+        // «АУ-1»: the default holds the call while the device is offline, and the scan
+        // would never reach `deliver`, which keeps it.
+        networkMode: 'always',
         mutationFn: ({ serial, source }: ScanVars) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source }),
         onSuccess: (delivery, { serial, seq, sitting: sentUnder }) => {
