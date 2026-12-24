@@ -16,7 +16,7 @@ from core import stealth_floor
 from core.errors import ConflictError
 from core.security import get_current_user
 from core.stealth import HIDDEN_NAME, NAMED_PAY_PATHS, names_the_paid
-from core.stealth_floor import mask_body
+from core.stealth_floor import FloorMask, mask_body
 from database.models import Worker
 from main import app
 
@@ -81,7 +81,7 @@ def routes():
 @pytest.fixture
 def hidden(make_worker):
     async def _make():
-        return await make_worker("foreman", full_name=HIDDEN, is_hidden=True)
+        return await make_worker("sub_admin", full_name=HIDDEN, is_hidden=True)
 
     return _make
 
@@ -96,7 +96,7 @@ async def test_the_hook_knows_the_reader(client, make_worker, auth_cookie, route
     """One route, one hidden doer: rank 5 reads the name, rank 4 reads «приховано»."""
     await hidden()
     lead = await make_worker("shift_lead")
-    admin = await make_worker("admin")
+    admin = await make_worker("hr")
 
     above = await client.get(SEEN, headers=auth_cookie(lead))
     below = await client.get(SEEN, headers=auth_cookie(admin))
@@ -131,7 +131,7 @@ async def test_the_readers_own_name_stays_and_a_namesake_does_not(
 ):
     """A hidden foreman reads her own acts; the name is masked for the man at the next table."""
     herself = await hidden()
-    other = await make_worker("foreman")
+    other = await make_worker("sub_admin")
     # A visible person with the very same name: the text cannot tell them apart.
     await make_worker("worker", full_name=HIDDEN)
 
@@ -147,7 +147,7 @@ async def test_a_refusal_loses_the_name_except_where_pay_names_the_person(
     client, make_worker, auth_cookie, routes, hidden
 ):
     await hidden()
-    cookie = auth_cookie(await make_worker("admin"))
+    cookie = auth_cookie(await make_worker("hr"))
 
     ordinary = await client.get(REFUSED, headers=cookie)
     pay = await client.get(PAY, headers=cookie)
@@ -166,7 +166,7 @@ async def test_the_headers_survive_and_another_body_is_not_read(
 ):
     await hidden()
     signed = await client.get(SIGN_IN)
-    plain = await client.get(PLAIN, headers=auth_cookie(await make_worker("admin")))
+    plain = await client.get(PLAIN, headers=auth_cookie(await make_worker("hr")))
 
     assert signed.json() == {"by": HIDDEN_NAME}
     assert [line.split(";")[0] for line in signed.headers.get_list("set-cookie")] == [
@@ -187,7 +187,7 @@ async def test_a_person_shown_a_moment_ago_is_named_at_once(
     monkeypatch.setattr(stealth_floor, "KEPT_FOR", 600.0)
     her = await hidden()
     chief = await make_worker("super_admin")
-    cookie = auth_cookie(await make_worker("admin"))
+    cookie = auth_cookie(await make_worker("hr"))
     assert (await client.get(SEEN, headers=cookie)).json()["rows"][0]["paid_by"] == HIDDEN_NAME
 
     # Behind the application's back: the kept list still answers.
@@ -204,16 +204,39 @@ async def test_a_person_shown_a_moment_ago_is_named_at_once(
     assert (await client.get(SEEN, headers=cookie)).json()["rows"][0]["paid_by"] == HIDDEN
 
 
+@pytest.mark.db
+async def test_a_list_that_cannot_be_read_names_no_doer(
+    client, make_worker, auth_cookie, routes, hidden, monkeypatch
+):
+    """Unknown is not «nobody»: every doer is masked, and the answer is still an answer."""
+    await hidden()
+    admin = await make_worker("hr")
+
+    def refuses():
+        raise ConnectionError("no database")
+
+    monkeypatch.setattr(stealth_floor, "open_session", refuses)
+    read = await client.get(SEEN, headers=auth_cookie(admin))
+
+    assert read.status_code == 200
+    assert read.json()["created_by"] == HIDDEN_NAME
+    assert read.json()["rows"][0]["paid_by"] == HIDDEN_NAME
+    assert read.json()["updated_by_name"] == admin.full_name
+
+
 # --------------------------------------------------------------------------
 # The bytes
 # --------------------------------------------------------------------------
+
+
+MASK = FloorMask((HIDDEN,))
 
 
 @pytest.mark.parametrize("escaped", [False, True])
 def test_everything_but_the_masked_values_is_the_routes_own_bytes(escaped):
     """Not parsed and written again: 1e-07 and 1.0 stay as the route wrote them."""
     body = json.dumps(answer(), ensure_ascii=escaped, separators=(",", ":")).encode()
-    masked = mask_body(body, [HIDDEN], status=200, path=SEEN)
+    masked = mask_body(body, MASK, status=200, path=SEEN)
 
     assert masked != body
     name = json.dumps(HIDDEN, ensure_ascii=escaped).encode()
@@ -231,7 +254,7 @@ def test_words_that_only_look_like_a_field_are_not_one():
         "by": [HIDDEN],
     }
     body = json.dumps(data, ensure_ascii=False).encode()
-    assert mask_body(body, [HIDDEN], status=200, path=SEEN) == body
+    assert mask_body(body, MASK, status=200, path=SEEN) == body
 
 
 def test_only_the_refusals_own_sentence_is_rewritten():
@@ -239,7 +262,7 @@ def test_only_the_refusals_own_sentence_is_rewritten():
     body = json.dumps(
         {"extra": {"detail": HIDDEN}, "detail": f"{HIDDEN} тут"}, ensure_ascii=False
     ).encode()
-    read = json.loads(mask_body(body, [HIDDEN], status=409, path=SEEN))
+    read = json.loads(mask_body(body, MASK, status=409, path=SEEN))
     assert read == {"extra": {"detail": HIDDEN}, "detail": f"{HIDDEN_NAME} тут"}
 
 

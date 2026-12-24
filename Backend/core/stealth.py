@@ -60,6 +60,21 @@ def sees_hidden(viewer: Worker | RequestReader | None) -> bool:
     return viewer is not None and has_supervisor_authority(viewer)
 
 
+def is_unknown_to(viewer: Worker | None, worker: Worker | None) -> bool:
+    """Whether a route about ONE person answers this viewer as if nobody had the id («Ж-15c»).
+
+    True for no row at all and for a hidden card below the gate, so a route asks
+    once and gives one refusal for both: the same status and the same words, or
+    the difference is the answer. The person himself is known to himself. A card
+    that is archived and not hidden is known: archiving hides nobody.
+    """
+    if worker is None:
+        return True
+    if worker.is_hidden is not True or sees_hidden(viewer):
+        return False
+    return viewer is None or viewer.id != worker.id
+
+
 def is_masked_for(viewer: Worker | None, worker: Worker) -> bool:
     """Whether `viewer` reads `worker` as «приховано» on a hall screen.
 

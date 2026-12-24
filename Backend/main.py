@@ -67,7 +67,7 @@ from core.security import (
 )
 from core.spec_registry import refresh_specs
 from core.stealth import sees_hidden
-from core.stealth_floor import hidden_names_for, mask_body
+from core.stealth_floor import floor_mask, mask_body
 from database.config import AsyncSessionLocal, get_db
 from services import catalog_tuning_service, telegram_service
 from services import changes as changes_service
@@ -1464,11 +1464,11 @@ async def mask_hidden_doers(
     reader: RequestReader | None = getattr(request.state, "reader", None)
     if sees_hidden(reader):
         return response
-    names = await hidden_names_for(reader)
-    if not names:
+    mask = await floor_mask(reader)
+    if mask.idle:
         return response
     body = b"".join([chunk async for chunk in cast(StreamingResponse, response).body_iterator])
-    masked = mask_body(body, names, status=response.status_code, path=request.url.path)
+    masked = mask_body(body, mask, status=response.status_code, path=request.url.path)
     answer = Response(content=masked, status_code=response.status_code)
     # The route's own headers in their order, every `Set-Cookie` among them.
     answer.raw_headers = [

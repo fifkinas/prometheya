@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -60,11 +59,33 @@ def forget_hidden() -> None:
     _known.read_at = None
 
 
-async def _hidden_people() -> tuple[tuple[int, str], ...]:
-    """(id, full name) of every hidden card, read at most once in `KEPT_FOR` seconds."""
+@dataclass(frozen=True)
+class FloorMask:
+    """What one reader may not read."""
+
+    # Longest first, so a name that contains another is replaced whole.
+    names: tuple[str, ...] = ()
+    # The reader's own name is never masked from him.
+    own: str | None = None
+    # False when the list could not be read: who is hidden is unknown, so every
+    # doer reads «приховано» and only then is nobody named by mistake.
+    certain: bool = True
+
+    @property
+    def idle(self) -> bool:
+        return self.certain and not self.names
+
+
+async def _hidden_people() -> tuple[tuple[tuple[int, str], ...], bool]:
+    """((id, full name) of every hidden card, whether that is certain).
+
+    Read at most once in `KEPT_FOR` seconds. A database that does not answer
+    must not turn `/health` into a 500, and must not read as «nobody is hidden»
+    either: the last list known comes back, marked as uncertain.
+    """
     now = time.monotonic()
     if _known.read_at is not None and now - _known.read_at < KEPT_FOR:
-        return _known.people
+        return _known.people, True
     generation = _known.generation
     try:
         async with open_session() as db:
@@ -74,27 +95,20 @@ async def _hidden_people() -> tuple[tuple[int, str], ...]:
                 )
             ).all()
     except Exception:
-        # A database that does not answer must not turn `/health` into a 500.
-        # The last list known stays in force; a process that never read one has
-        # read no person either.
         logger.warning("[STEALTH] The hidden people were not read", exc_info=True)
-        return _known.people
+        return _known.people, False
     people = tuple((row.id, row.full_name) for row in rows if row.full_name)
     if generation == _known.generation:
         _known.people, _known.read_at = people, now
-    return people
+    return people, True
 
 
-async def hidden_names_for(reader: RequestReader | None) -> tuple[str, ...]:
-    """The names this reader may not read, longest first; the reader's own is never one."""
-    own = (reader.id, reader.full_name) if reader is not None else (None, None)
-    return tuple(
-        sorted(
-            {name for who, name in await _hidden_people() if who != own[0] and name != own[1]},
-            key=len,
-            reverse=True,
-        )
-    )
+async def floor_mask(reader: RequestReader | None) -> FloorMask:
+    """The mask for this reader; nobody known is a table's screen, and reads no hidden name."""
+    people, certain = await _hidden_people()
+    own = reader.full_name if reader is not None else None
+    names = {name for _, name in people if name != own}
+    return FloorMask(tuple(sorted(names, key=len, reverse=True)), own, certain)
 
 
 def _spellings(name: str) -> tuple[bytes, ...]:
@@ -114,22 +128,25 @@ _DOER = (
     + b"|".join(re.escape(key.encode()) for key in sorted(DOER_KEYS))
     + rb')"\s*:\s*'
 )
+_ANY_DOER = re.compile(b"(" + _DOER + rb')"((?:[^"\\]|\\.)*)"')
 _DETAIL = re.compile(rb'("detail"\s*:\s*)("(?:[^"\\]|\\.)*")')
 
 
-def mask_body(body: bytes, names: Iterable[str], *, status: int, path: str) -> bytes:
+def mask_body(body: bytes, mask: FloorMask, *, status: int, path: str) -> bytes:
     """`body`, a JSON answer of `path`, without the hidden doers in it."""
-    spelled = {name: _spellings(name) for name in names}
+    spelled = {name: _spellings(name) for name in mask.names}
     met = [name for name, ways in spelled.items() if any(way in body for way in ways)]
-    if not met:
-        return body
-    values = b"|".join(re.escape(way) for name in met for way in spelled[name])
-    masked = re.sub(
-        b"(" + _DOER + b')"(?:' + values + b')"', lambda found: found[1] + _MASKED, body
-    )
-    if status >= 400 and not names_the_paid(path):
-        masked = _mask_refusal(masked, StealthMask(names=tuple(met)))
-    return masked
+    if not mask.certain:
+        own = _spellings(mask.own) if mask.own is not None else ()
+        body = _ANY_DOER.sub(lambda said: said[0] if said[2] in own else said[1] + _MASKED, body)
+    elif met:
+        values = b"|".join(re.escape(way) for name in met for way in spelled[name])
+        body = re.sub(
+            b"(" + _DOER + b')"(?:' + values + b')"', lambda said: said[1] + _MASKED, body
+        )
+    if met and status >= 400 and not names_the_paid(path):
+        body = _mask_refusal(body, StealthMask(names=tuple(met)))
+    return body
 
 
 def _mask_refusal(body: bytes, mask: StealthMask) -> bytes:
