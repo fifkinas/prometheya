@@ -25,10 +25,12 @@ from core.permissions import Permission
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
+    Attendance,
     PaidDay,
     Payout,
     PremiumPayout,
     SalaryReportRun,
+    Shift,
     Worker,
     WorkerPayRate,
 )
@@ -307,9 +309,23 @@ async def test_a_hidden_reader_keeps_their_own_row(client, make_worker, cast, au
 
 @pytest_asyncio.fixture
 async def paid(db, cast):
-    """Everything the hidden boss may have signed: a void, a rate, a premium, a workbook."""
+    """Everything the hidden boss may have signed: a day, a void, a rate, a premium, a workbook."""
     boss, seen = cast["ghost_boss"], cast["seen"]
     at = now_kyiv()
+    shift = Shift(foreman_id=boss.id, date=today_kyiv(), status="closed", submitted_at=at)
+    db.add(shift)
+    await db.flush()
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=seen.id,
+            is_present=True,
+            hours=8,
+            minutes=0,
+            spec_code=seen.specialization,
+            edited_by_id=boss.id,
+        )
+    )
     payout = Payout(
         worker_id=seen.id,
         worker_name=seen.full_name,
@@ -380,8 +396,6 @@ PAY_READS = (
     "/api/v1/director/premiums/worker/{seen}",
     "/api/v1/director/premiums/receipts?start_date={first}&end_date={today}",
 )
-# What names nobody in this cast: the grid keeps live marks alone.
-NAMES_NOBODY = {PAY_READS[0]}
 
 
 @pytest.mark.db
@@ -401,9 +415,8 @@ async def test_a_pay_answer_says_hidden_for_whoever_signed_it(
 
     assert (below.status_code, above.status_code) == (200, 200), (below.text, above.text)
     assert GHOST_BOSS not in below.text
-    if read not in NAMES_NOBODY:
-        assert GHOST_BOSS in above.text, "the read names nobody: the test proves nothing"
-        assert MASKED in below.text
+    assert GHOST_BOSS in above.text, "the read names nobody: the test proves nothing"
+    assert MASKED in below.text
 
 
 @pytest.mark.db

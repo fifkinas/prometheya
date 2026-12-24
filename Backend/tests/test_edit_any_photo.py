@@ -278,7 +278,8 @@ async def test_an_archived_card_stays_behind_the_ladder(client, db, cast, make_w
 
 
 async def test_the_change_is_in_the_general_journal_alone(client, db, cast, auth_cookie):
-    """D6: whoever reads the general journal sees who changed whose photograph.
+    """D6: the general journal says who changed whose photograph, a hidden
+    person's to a reader at the stealth gate alone («Ж-15c»).
     «Люди › Журнал» holds no photograph line at all, for her or for anybody."""
     target = cast["ids"]["hidden"]
     officer = auth_cookie(cast["people"]["officer"])
