@@ -539,7 +539,7 @@ async def test_the_person_paid_is_named_by_the_pay_answer_alone(client, db, cast
     )
 
     assert res.status_code == 200, res.text
-    assert GHOST in res.text and "post_label" in res.text
+    assert GHOST in res.text and "solderer" in res.text
 
 
 REQUESTS = "/api/v1/director/worker-requests"
