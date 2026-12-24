@@ -1216,6 +1216,35 @@ async def test_a_session_with_no_phone_cannot_forget_the_real_one(
     assert (await _rows(db, welder.id))[0].revoked_at is None
 
 
+@pytest.mark.parametrize(
+    "stored,read",
+    [
+        ("Забуто: Директор Іваненко", "Забуто керівництвом"),
+        ("Забуто: Директор Гладчук-Переяславський Олександр", "Забуто керівництвом"),
+        ("Ви забули цей пристрій", "Ви забули цей пристрій"),
+        ("Замінено новим телефоном", "Замінено новим телефоном"),
+    ],
+)
+async def test_a_phone_forgotten_before_the_sentence_names_nobody(
+    client, db, make_worker, device_cookie, screen, stored, read
+):
+    """«Ж-15c»: a chief's forget used to store his full name. The rows stay as
+    they are; the list reads them as the sentence stored today, for everybody."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    cookie = await device_cookie(welder)
+    await _signed_in(client, contact)
+    [row] = await _rows(db, welder.id)
+    row.revoked_at, row.revoked_reason = now_kyiv(), stored
+    await db.commit()
+
+    resp = await client.get(DEVICES, headers=cookie)
+
+    assert resp.status_code == 200, resp.text
+    assert read in resp.text
+    assert "Забуто: " not in resp.text and "Директор" not in resp.text
+
+
 async def test_the_chief_forgets_a_phone_within_both_gates(
     client, db, make_worker, auth_cookie, screen
 ):
