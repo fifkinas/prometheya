@@ -30,12 +30,12 @@ So a gate job is one host step of inline bash, `working-directory: ${{ runner.te
 
 1. a per-run bridge network `ci-<run_id>-<attempt>-<gate>`;
 2. for the backend gate, `postgres:15-alpine` (a random throwaway password, data on `--tmpfs`) and `redis:7-alpine` on that network, **no `-p`** — 5432 and 6379 on the host are production's;
-3. the gate container (`node:24-bookworm` for the frontend, `python:3.11-bookworm` for the rest — `.nvmrc` and `Backend/Dockerfile`'s Python), which `git init`s, fetches `$GITHUB_SHA` at depth 1 with the job's read-only token (`permissions: contents: read`, gone with the job), unsets it and runs `scripts/ci/<gate>.sh` under `timeout 28m`. No host path, no socket, no `--privileged`, no host network; `--cpus 2 --memory 2560m --pids-limit 4096 --security-opt no-new-privileges`; postgres `--cpus 1 --memory 1g`, redis `--cpus 0.5 --memory 128m`. Only two named volumes persist between runs, `ci_npm_cache` and `ci_pip_cache`;
+3. the gate container (`node:24-bookworm` for the frontend, `python:3.11-bookworm` for the rest — `.nvmrc` and `Backend/Dockerfile`'s Python), which `git init`s, fetches `$GITHUB_SHA` at depth 1 with the job's read-only token (`permissions: contents: read`, gone with the job), unsets it and runs `scripts/ci/<gate>.sh` under `timeout 40m`. No host path, no socket, no `--privileged`, no host network; `--cpus 2 --memory 2560m --pids-limit 4096 --security-opt no-new-privileges`; postgres `--cpus 1 --memory 1g`, redis `--cpus 0.5 --memory 128m`. Only two named volumes persist between runs, `ci_npm_cache` and `ci_pip_cache`;
 4. `docker logs -f`, then `docker wait`, and the job fails with the gate's exit code.
 
-An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 30-minute job timeout, and fails if anything labelled with the run's name is left.
+An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 45-minute job timeout, and fails if anything labelled with the run's name is left.
 
-**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports; ≈ 20 min a push, measured on run 289: secrets 11 s, language 10 s, frontend 11 min — vitest 7½ of it on two workers — backend 7½ min), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
+**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports; ≈ 20 min a push, measured on run 289: secrets 11 s, language 10 s, frontend 11 min — vitest 7½ of it on two workers — backend 7½ min; by run 478, 24.12.2026, the two had grown to 20 and 25 min, so with «И-19» the gate's own limit went from 28 to 40 min and the job's from 30 to 45: a limit that is reached stops a deploy with nothing wrong in it), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
 
 **Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
 
@@ -122,7 +122,7 @@ The rules that follow:
 - The manual retag of `:previous` (below, «The window», step 6) only when no migration separates the two images.
 - **A stamp written by hand is an entry of the deploy log**: who, when, which revision, where it was read. After it the state line says `known` whatever the truth is.
 
-**A loop made by a script from before «И-19».** The backend restarts, its log says `re-stamping baseline`; the stamp is now `c5e4c87f84ab` and wrong, and the schema is whole.
+**A loop made by a script from before «И-19».** The backend restarts, the stamp is now `c5e4c87f84ab` and wrong, and the schema is whole. Two signs, and the first is often gone: `re-stamping baseline` is printed by the first start only, and a container recreated since then has a fresh log. The one that stays is a log with no `[PRESTART] state=` line that ends every start in `column "shift_id" of relation "material_transactions" already exists`.
 
 - **The cure that needs no judgment is forward.** Any build that carries the new script starts in `state=stamp-lost` with the plant working, and its log names the repair and the one case it is exact in.
 - **Faster, with ssh, in one case only:** an older run was re-run, and no deploy that carried a migration had been rolled back before that. Then the image that ran before is tagged `:previous`, and its head is the last revision the database reached.
@@ -132,7 +132,11 @@ The rules that follow:
   4. `docker compose up -d --no-deps --force-recreate backend frontend bot`
 - **After a failed deploy that carried a migration** no tagged image knows the real revision: it is the head of the build that failed. Only the forward build cures that one.
 
-What is proven and what is not: `scripts/check_prestart_states.py` runs the start script on twelve states of a real Postgres in the backend gate, and the stamp command with it. The `docker` lines above were written by reading and have never been run. The check starts the script by its path, not as the entrypoint of the built image; the deploy that carries it has no migration, and the state line read after that deploy is the proof of this part.
+What is proven and what is not:
+
+- **In the backend gate, on every push:** `scripts/check_prestart_states.py` runs the start script on twelve states of a real Postgres and the printed stamp command with it; in state 3 another session holds the lock of a table, the way a migration cut off by the rollback does, and the script must not wait for it. The check starts the script by its path, and "the application starts" means there that a stand-in ran after it, not the backend.
+- **Once, by hand, on a laptop on 25.12.2026, and by no gate:** the backend image of 11.12.2026 with this script put into it as its entrypoint, on a database nine migrations newer. It said `state=unknown-revision`, the real backend started and `/health` answered 200 within ten seconds. The same image with its old script died on that database with the signs above, and the four `docker` steps cured such a loop (a compose file with the backend alone). So an older backend is known to boot on those nine migrations, not on the next one: that is what the rollback line of a migration answers.
+- **Not run:** a real deploy whose rollback has a migration behind it. The deploy that carries the script has none, and the state line read after that deploy is the proof that the plant's own image starts with it.
 
 ## The containers run as uid 1000 («M2-20i»)
 
