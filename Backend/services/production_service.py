@@ -73,7 +73,7 @@ from core.route import (
 from core.schemas import post_label
 from core.serials import ALL_ZERO_SERIAL, BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
-from core.stealth import is_masked_for, is_unknown_to, mask_person
+from core.stealth import is_masked_for, is_unknown_to, mask_person, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -4367,6 +4367,8 @@ async def recredit_event(
 
     before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
     before_name = before.full_name if before is not None else None
+    # The timeline reads «приховано» for this scan, and so does the answer («Ж-15c»).
+    from_name = (await stealth_mask(db, actor)).name(event.worker_id, before_name)
 
     db.add(
         StageEventCorrection(
@@ -4405,7 +4407,7 @@ async def recredit_event(
         "event_id": event.id,
         "serial": unit.serial,
         "stage": event.stage,
-        "from_worker_name": before_name,
+        "from_worker_name": from_name,
         "to_worker_name": person.full_name,
     }
 

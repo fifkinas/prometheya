@@ -587,7 +587,7 @@ class Row(NamedTuple):
 
     verdict: str
     row: str
-    body: dict[str, Any] | None = None
+    body: dict[str, Any] | Callable[[Plant], dict[str, Any]] | None = None
     why: str = ""
 
 
@@ -619,6 +619,14 @@ ROW_WRITES: dict[str, Row] = {
         "MASKED", "step_id", {"json": {"note": "Сховища немає"}}, "the worklist"
     ),
     "POST /production/workplaces/{code}/release": Row("MASKED", "code", why="the table"),
+    "POST /production/events/{event_id}/recredit": Row(
+        "MASKED",
+        "event_id",
+        lambda plant: {
+            "json": {"worker_id": plant.ids["seen"], "reason": "За столом сиділа інша людина"}
+        },
+        "his scan, moved to somebody visible",
+    ),
     "POST /director/worker-requests/{request_id}/seen": Row("MASKED", "ask_other", why="the ask"),
     "POST /director/worker-requests/{request_id}/handover": Row(
         "MASKED", "ask_other", {"json": {"to": "bug"}}, "the ask"
@@ -653,9 +661,10 @@ def test_every_row_write_is_a_route():
 async def test_a_write_to_a_row_of_a_hidden_person(writer, reader):
     async def send(key: str, line: Row, row: Any) -> tuple[tuple[int, str], list[str]]:
         name = re.findall(r"\{(\w+)\}", key)[-1]
+        body = line.body(writer.plant) if callable(line.body) else line.body or {}
         async with writer.undone():
             before = await writer.picture()
-            res = await writer.send(key, line.body or {}, reader, **{name: row})
+            res = await writer.send(key, body, reader, **{name: row})
             await writer.db.rollback()
             after = await writer.picture()
         return (res.status_code, readable(res)), [t for t in after if after[t] != before[t]]
