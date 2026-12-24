@@ -185,12 +185,21 @@ place_not_granted() {
 }
 # kill_shell: the process dies as it does when Android takes its memory back; `am
 # force-stop` would drop its alarms too. The system images are userdebug: `su 0` works.
+KILLED=""
+killed_gone() { adb_alive && ! adb_sh pidof "$PKG" | grep -w "$KILLED" > /dev/null; }
 kill_shell() {
-    local pid
-    pid=$(adb_sh pidof "$PKG" | awk '{print $1}')
-    [[ -n "$pid" ]] || return 1
-    adb_sh su 0 kill -9 "$pid"
-    log "killed the shell's process $pid"
+    KILLED=$(adb_sh pidof "$PKG" | awk '{print $1}')
+    [[ -n "$KILLED" ]] || return 1
+    adb_sh su 0 kill -9 "$KILLED"
+    log "killed the shell's process $KILLED"
+    wait_for 15 killed_gone
+}
+# A start sent while Android still clears a killed process is handed to the dying screen and
+# lost with it (run 27, API 34: 12 ms after the kill), so it is sent until the shell is in front.
+started_again() {
+    in_front && return 0
+    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+    in_front
 }
 
 # shell_story <since>: what the shell and Android's own starter said of it, from the smoke's
@@ -396,8 +405,8 @@ s10() {
     control '{"command": "open_tablet", "minutes": 2}'
     if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 home_is_not_ours && kill_shell; then
         # Started again inside the window, the shell must not take Home back early.
-        adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
-        wait_for 30 in_front || bad+="the shell did not start again inside the window; "
+        sleep 1
+        wait_for 30 started_again || bad+="the shell did not start again inside the window; "
         sleep 5
         home_is_not_ours || bad+="the shell started again inside the window took HOME back; "
         wait_for 20 unlocked || bad+="the shell started again inside the window locked it; "
