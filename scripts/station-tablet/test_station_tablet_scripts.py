@@ -201,6 +201,40 @@ class CheckReleaseTest(unittest.TestCase):
                 {**version, "path": "/kiosk/prometheya-kiosk.apk"},
             )
 
+    def test_a_changed_apk_needs_a_higher_version(self):
+        committed = {"version_code": 2, "sha256": "ab" * 32}
+        with tempfile.TemporaryDirectory() as tmp:
+            front, back = Path(tmp) / "version.json", Path(tmp) / "kiosk_shell.json"
+            argv = ["prometheya-kiosk.apk", "--version-json", str(front), "--shell-json", str(back)]
+            check_release.write_manifests(committed, "prometheya-kiosk.apk", front, back)
+            before = front.read_bytes(), back.read_bytes()
+            for code in (2, 1):
+                other = {"version_code": code, "sha256": "cd" * 32}
+                with (
+                    mock.patch.object(check_release, "check", return_value=other),
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as said,
+                ):
+                    self.assertEqual(check_release.main(argv), 1, code)
+                self.assertIn(f"version code {code} is not higher than the committed 2", said.getvalue())
+                self.assertEqual((front.read_bytes(), back.read_bytes()), before)
+            # One manifest alone is enough to refuse: the two are committed together.
+            front.unlink()
+            with self.assertRaises(check_release.Refused):
+                check_release.refuse_old_version({"version_code": 2, "sha256": "cd" * 32}, front, back)
+            # The same file again, and the next version, pass.
+            for version in (committed, {"version_code": 3, "sha256": "cd" * 32}):
+                with mock.patch.object(check_release, "check", return_value=version):
+                    self.assertEqual(check_release.main(argv), 0)
+            self.assertEqual(json.loads(front.read_text(encoding="utf-8"))["version_code"], 3)
+
+    def test_a_committed_manifest_nobody_can_read_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for text in ("", "[]", "{}", '{"version_code": "x", "sha256": "y"}'):
+                front = Path(tmp) / "version.json"
+                front.write_text(text, encoding="utf-8")
+                with self.assertRaises(check_release.Refused, msg=text):
+                    check_release.refuse_old_version({"version_code": 9, "sha256": "cd" * 32}, front)
+
     def test_main_writes_neither_manifest_for_a_bad_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             front, back = Path(tmp) / "version.json", Path(tmp) / "kiosk_shell.json"

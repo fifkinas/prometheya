@@ -808,7 +808,7 @@ class TabletBeat(BaseModel):
     outbox: int = 0
     storage_persisted: bool | None = None
     # «Т-17a»: what the shell says of its battery and of its Wi-Fi access point.
-    # Taken in any shape and kept nowhere before «Т-17b»; `ap` moves one log line.
+    # Taken in any shape and kept nowhere before «Т-17b»: a change of either is one log line.
     battery_status: Any | None = None
     ap: Any | None = None
 
@@ -870,7 +870,7 @@ async def tablet_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
-    tablet_shell.note_access_point(data.device_id, data.ap)
+    tablet_shell.note_access_point(data.device_id, data.ap, data.battery_status)
     # After the row: `record_beat` has proved the table exists («Т-6a»).
     await station_touches.add_touches(code, data.touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -912,7 +912,7 @@ async def tablet_home_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
-    tablet_shell.note_access_point(data.device_id, data.ap)
+    tablet_shell.note_access_point(data.device_id, data.ap, data.battery_status)
     return _ok(result)
 
 

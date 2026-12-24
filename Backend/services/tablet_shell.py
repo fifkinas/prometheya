@@ -206,6 +206,10 @@ def forget_manifest() -> None:
 # bench sees which unit a tablet named and which way saw it. «Т-17b» removes it.
 ACCESS_POINT_DEVICES = 500
 _SAID = ("state", "via", "id", "grant", "loc_on")
+# A kept place this old is news again: the dark, where Android names no access point.
+_OLD_SECONDS = 3600
+# The battery's word on the shell's own road, which carries none.
+UNSAID = object()
 _UNSAFE = re.compile(r"[^A-Za-z0-9._:-]")
 _access_points: OrderedDict[str, tuple[str, ...]] = OrderedDict()
 
@@ -217,25 +221,42 @@ def _plain(value: object) -> str:
     return _UNSAFE.sub("?", value[:40]) if isinstance(value, str) else "?"
 
 
-def note_access_point(device_id: str, ap: object) -> None:
-    """One line when what a tablet says of its access point differs from its last word.
+def note_access_point(device_id: str, ap: object, battery_status: object = UNSAID) -> None:
+    """One line when what a tablet says of its access point or battery differs from its last word.
 
-    Never one per beat, and never a refusal: `ap` comes in any shape, and anything
-    but an object says nothing. Kept in memory: a restart writes each tablet once more.
+    Never one per beat, and never a refusal: `ap` comes in any shape, and anything but
+    an object is «none». A place gone or back, and one kept past an hour, are changes
+    too. An older shell, which says neither, writes nothing. Kept in memory: a restart
+    writes each tablet once more, twice when its own ask, which has no battery, came first.
     """
-    if not isinstance(ap, dict):
-        return
-    said = tuple(_plain(ap.get(key)) for key in _SAID)
     before = _access_points.get(device_id)
+    if battery_status is UNSAID:
+        battery = before[-1] if before else "-"
+    else:
+        battery = _plain(battery_status)
+    place = ap if isinstance(ap, dict) else None
+    if before is None and place is None and battery in ("-", "None"):
+        return
+    if place is None:
+        said: tuple[str, ...] = ("none", battery)
+    else:
+        age = place.get("age")
+        old = isinstance(age, int | float) and age >= _OLD_SECONDS
+        said = (*(_plain(place.get(key)) for key in _SAID), "old" if old else "fresh", battery)
     _access_points[device_id] = said
     _access_points.move_to_end(device_id)
     if len(_access_points) > ACCESS_POINT_DEVICES:
         _access_points.popitem(last=False)
     if said == before:
         return
-    line = " ".join(f"{key}={word}" for key, word in zip(_SAID, said, strict=True))
-    more = " ".join(f"{key}={_plain(ap.get(key))}" for key in ("can_grant", "rssi", "freq", "age"))
-    logger.info(f"[ПРИСТРОЇ] tablet {_plain(device_id)} access point: {line} {more}")
+    line = "none"
+    if place is not None:
+        keys = (*_SAID, "can_grant", "rssi", "freq", "age")
+        line = " ".join(f"{key}={_plain(place.get(key))}" for key in keys)
+    # `deploy.yml` drops the lines with « access point: » from a failed deploy's print.
+    logger.info(
+        f"[ПРИСТРОЇ] tablet {_plain(device_id)} access point: {line} battery_status={battery}"
+    )
 
 
 def forget_access_points() -> None:

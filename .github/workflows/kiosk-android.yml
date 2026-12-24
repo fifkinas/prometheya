@@ -184,7 +184,7 @@ jobs:
   # S1 install and device owner, S2 lock task and HOME, S3 the page, the bridge
   # and the load gate, S4 the screen plan, S5 a reboot, S6 a silent update, S7
   # the restrictions, S8 no crash and no ANR, S9 «Зняти кіоск», whole and cut short
-  # by a kill, S10 door 1's window. Every download is pinned to the
+  # by a kill, S10 door 1's window, S11 the corner's taps. Every download is pinned to the
   # sha1 Google publishes in its repository index, as Gradle's is to its sha256;
   # no third-party action. What only the bench proves: docs/stations.md.
   smoke:
@@ -289,7 +289,7 @@ jobs:
           echo "SMOKE_APK_V2=$SMOKE_OUT/shell-v2.apk" >> "$GITHUB_ENV"
           echo "SMOKE_RESTRICTIONS=$SMOKE_OUT/restrictions.txt" >> "$GITHUB_ENV"
 
-      - name: 🧪 The smoke, S1 to S10
+      - name: 🧪 The smoke, S1 to S11
         run: bash scripts/station-tablet/emulator_smoke.sh run
 
       - name: 📤 Keep logcat and the stub's log

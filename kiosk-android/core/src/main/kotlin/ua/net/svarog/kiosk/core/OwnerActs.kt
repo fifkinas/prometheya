@@ -66,10 +66,11 @@ object PlaceGrant {
 }
 
 /**
- * «Т-14f»: who the Home button belongs to. The shell is the persistent HOME, and
- * in door 1's ten minutes that made Home a dead key: it only brought the shell
- * back. For the window the shell drops its preference; where Android then still
- * leads Home to the shell, or would ask, the system's launcher is named instead.
+ * «Т-14f»: who the Home button belongs to. The shell is the persistent HOME from
+ * the enrolment to «Зняти кіоск», door 1's window included: a window that gave the
+ * preference away left a rebooted tablet on the launcher until `BOOT_COMPLETED`.
+ * In the window the activity hands the Home button on to [launcher] by itself
+ * (`KioskActivity.passHomeOn`); only the retire names the launcher to Android.
  */
 object HomeDoor {
     /** The system's launchers: never ours, never an installed app, never the boot-time stand-in (priority below 0). */
@@ -78,8 +79,12 @@ object HomeDoor {
 
     fun launcher(apps: List<HomeApp>, ours: String): HomeApp? = launchers(apps, ours).maxByOrNull { it.priority }
 
-    /** The window opens. A tablet with no launcher keeps ours; one with two keeps the one Android leads to. */
-    fun handOver(ours: HomeApp, acts: OwnerActs) {
+    /**
+     * The retire's first half: ours is dropped, and where Android then still leads Home to
+     * the shell, or would ask, the system's launcher is named instead. A tablet with no
+     * launcher keeps ours; one with two keeps the one Android leads to.
+     */
+    internal fun handOver(ours: HomeApp, acts: OwnerActs) {
         val apps = acts.homeApps()
         val launcher = launcher(apps, ours.pkg) ?: return
         acts.forgetHome(ours.pkg)
@@ -87,7 +92,7 @@ object HomeDoor {
     }
 
     /**
-     * The window closes, or the shell starts with none open. Whatever the window named
+     * Every start of the shell. What a «Зняти кіоск» before a new enrolment may have left
      * goes before ours is set: the launcher's outranks ours, and of two equal persistent
      * preferences Android obeys the older.
      */
@@ -112,19 +117,17 @@ object HomeDoor {
 }
 
 /**
- * What door 1's ten minutes change beside the lock task and the status bar: Home
- * leaves the shell («Т-14f»), and the location settings can be opened (A9), so
- * the person at the bench reaches Google's own accuracy switch there. The end of
- * the window switches location on again: somebody may have turned it off.
+ * What door 1's ten minutes change beside the lock task and the status bar: the
+ * location settings can be opened (A9), so the person at the bench reaches
+ * Google's own accuracy switch there. HOME stays the shell's ([HomeDoor]). The
+ * end of the window switches location on again: somebody may have turned it off.
  */
 object OpenWindow {
-    fun begin(sdk: Int, ours: HomeApp, acts: OwnerActs) {
-        HomeDoor.handOver(ours, acts)
+    fun begin(sdk: Int, acts: OwnerActs) {
         for (restriction in Restrictions.liftedInWindow(sdk)) acts.setRestriction(restriction, on = false)
     }
 
-    fun end(sdk: Int, ours: HomeApp, acts: OwnerActs) {
-        HomeDoor.takeBack(ours, acts)
+    fun end(sdk: Int, acts: OwnerActs) {
         if (sdk >= WifiPlace.SINCE_SDK) acts.switchLocation(true)
         for (restriction in Restrictions.liftedInWindow(sdk)) acts.setRestriction(restriction, on = true)
     }

@@ -420,6 +420,54 @@ class Routes(unittest.TestCase):
         paths = [r["path"] for r in self.state.snapshot()["requests"]]
         self.assertIn("/panel", paths)
 
+    def test_a_site_that_is_down_answers_nobody_but_the_harness(self):
+        self.client.get("/station")
+        self.client.post("/smoke/control", {"down": True})
+        beat = f"{smoke_stub.PREFIX}/w1_0/tablet"
+        for ask in (
+            lambda: self.client.get("/station/w1_0"),
+            lambda: self.client.post("/smoke/info", {"call": "hello", "path": "/"}),
+            lambda: self.client.post(beat, beat_body()),
+        ):
+            with self.assertRaises(OSError):
+                ask()
+        status, raw, _ = self.client.get("/smoke/state")
+        state = json.loads(raw)
+        self.assertEqual((status, state["down"], state["beats"]), (200, True, []))
+        self.assertEqual(
+            [(u["method"], u["path"], u.get("call")) for u in state["unanswered"]],
+            [
+                ("GET", "/station/w1_0", None),
+                ("POST", "/smoke/info", "hello"),
+                ("POST", beat, None),
+            ],
+        )
+        self.client.post("/smoke/control", {"down": False})
+        self.assertEqual(self.client.post(beat, beat_body())[0], 200)
+
+    def test_a_digit_the_page_took_is_read_while_the_site_is_down(self):
+        self.client.post("/smoke/control", {"down": True})
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot())[0])
+        with self.assertRaises(OSError):
+            self.client.post("/smoke/key", {})
+        self.assertTrue(smoke_stub.typed_reading(self.state.snapshot())[0])
+        self.assertIn('post("/smoke/key"', smoke_stub.PAGE)
+
+    def test_the_browser_may_keep_the_station_page_only_when_told(self):
+        def cache(path: str) -> list[str]:
+            return self.client.get(path)[2].get_all("Cache-Control")
+
+        self.assertEqual(cache("/station"), ["no-store"])
+        self.client.post("/smoke/control", {"keep_page": True})
+        self.assertEqual(cache("/station"), ["max-age=86400"])
+        self.assertEqual(cache("/station/w1_0"), ["no-store"])
+        self.assertEqual(cache("/smoke/state"), ["no-store"])
+        self.assertEqual(self.state.snapshot()["kept_pages"], 1)
+        # Why the smoke plays it: the plant's worker answers `/station` without the site.
+        config = (ROOT / "Frontend" / "vite.config.ts").read_text(encoding="utf-8")
+        denied = config.split("navigateFallbackDenylist: [", 1)[1].split("]", 1)[0]
+        self.assertNotIn("station", denied)
+
     def test_the_page_script_is_well_formed(self):
         page = smoke_stub.PAGE % {"prefix": smoke_stub.PREFIX}
         self.assertNotIn("%(", page)
@@ -513,6 +561,22 @@ class Readings(unittest.TestCase):
         self.assertTrue(smoke_stub.served_reading(asked)[0])
         no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
         self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
+
+    def test_kept_and_offline_readings(self):
+        self.assertFalse(smoke_stub.kept_reading(_state())[0])
+        self.assertTrue(smoke_stub.kept_reading(_state(kept_pages=1))[0])
+
+        hello = {"method": "POST", "path": "/smoke/info", "call": "hello"}
+        beat = {"method": "POST", "path": f"{smoke_stub.PREFIX}/w1_0/tablet"}
+        page = {"method": "GET", "path": "/station/w1_0"}
+        for unanswered, holds in (
+            ([hello, beat], True),
+            ([beat, {**hello, "call": "info"}], False),
+            ([hello, beat, page], False),
+            ([], False),
+        ):
+            reading = smoke_stub.offline_reading(_state(unanswered=unanswered))
+            self.assertEqual(reading[0], holds, reading[1])
 
     def test_the_middle_of_a_button_in_a_window_dump(self):
         window = (

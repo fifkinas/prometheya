@@ -601,7 +601,9 @@ jobs:
 
           echo "❌ Нова збірка не здорова. Останній стан /health:"
           curl -s --max-time 5 http://localhost:8000/health || echo "(не відповідає зовсім)"
-          docker logs prometheya_backend --tail 80 || true
+          # Without the tablets' access points («Т-17a»): a fresh process names every tablet
+          # once, and 64 such lines would push the error itself out of the last 80.
+          docker logs prometheya_backend 2>&1 | grep -av ' access point: ' | tail -n 80 || true
 
           if [ -z "$PREVIOUS_BACKEND" ]; then
             notify "🔴 Prometheya: деплой ${GITHUB_SHA:0:7} не піднявся, і відкотитись нікуди — попереднього образу немає. Сайт може бути недоступний."
