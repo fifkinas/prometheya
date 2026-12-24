@@ -122,7 +122,7 @@ from core.errors import ConflictError, ForbiddenError, NotFoundError, Validation
 from core.role_registry import permissions_for_role
 from core.security import permissions_for
 from core.sessions import revoke_all
-from core.stealth import sees_hidden
+from core.stealth import StealthMask, sees_hidden, stealth_mask
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -708,6 +708,8 @@ class RulePlan:
     drop: list[tuple[Any, ...]] = field(default_factory=list)
     clashes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # PAIRS: (who, when) of the mark that says these two cards are two people.
+    pair_marks: list[tuple[str, str]] = field(default_factory=list)
     # DERIVED: the days rebuilt for the kept card after the move.
     days: list[date] = field(default_factory=list)
 
@@ -755,6 +757,20 @@ class MergePlan:
     # «Ж-15» D3: the «Ж-11b» sentence when the «Оформлення» rows this merge
     # would move start before the actor's floor; also one of `blockers`.
     employment_refusal: str | None = None
+
+    def warnings_for(self, mask: StealthMask) -> list[str]:
+        """The warnings as one reader may read them: who marked the pair, masked («Ж-15c»).
+
+        On the way out and not in the plan: the removal's record keeps the name.
+        """
+        read_as = {
+            PAIR_WARNING.format(who=who, when=when): PAIR_WARNING.format(
+                who=mask.author(who), when=when
+            )
+            for rule in self.rules
+            for who, when in rule.pair_marks
+        }
+        return [read_as.get(warning, warning) for warning in self.warnings]
 
     @property
     def digest(self) -> str:
@@ -926,7 +942,9 @@ async def _plan_pairs(db: AsyncSession, plan: RulePlan, removed_id: int, kept_id
     for row in rows:
         if row.other == kept_id:
             when = row.created_at.strftime("%d.%m.%Y") if row.created_at else "дата невідома"
-            plan.warnings.append(PAIR_WARNING.format(who=row.created_by_name or "хтось", when=when))
+            who = row.created_by_name or "хтось"
+            plan.pair_marks.append((who, when))
+            plan.warnings.append(PAIR_WARNING.format(who=who, when=when))
             plan.aside.append((row.id,))
             continue
         low, high = sorted((kept_id, int(row.other)))
@@ -1535,7 +1553,7 @@ async def preview(db: AsyncSession, removed_id: int, kept_id: int, actor: Worker
         "sign_in_warning": plan.sign_in_warning,
         "tables": [p.line() for p in plan.rules if p.count or p.void],
         "blockers": plan.blockers,
-        "warnings": plan.warnings,
+        "warnings": plan.warnings_for(await stealth_mask(db, actor)),
         "kept_archived": kept.archived_at is not None,
         "digest": plan.digest,
     }

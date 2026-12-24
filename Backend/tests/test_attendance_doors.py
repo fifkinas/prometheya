@@ -42,9 +42,6 @@ SQL = "a condition or a column for the callers' queries"
 MERGE = "a merge refuses a hidden card for a reader below the gate before it plans"
 
 ALLOWED: dict[tuple[str, str], str] = {
-    ("api/routers/director.py", "override_attendance"): (
-        "looks up whose mark is rewritten, to refuse one's own hours; answers no row"
-    ),
     ("services/admin_incomplete.py", "finished_paper_trainees"): (
         "leaves hidden cards off for everybody in its own query"
     ),

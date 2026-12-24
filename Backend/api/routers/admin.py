@@ -1862,7 +1862,7 @@ async def get_worker_station_pin(
     `refusal`: a card the save would answer 403 is drawn without its buttons
     instead of refusing after the click.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     return {
         "status": "success",
         "data": {**station_pin.pin_state(target), "editable": can_manage(current_user, target)},
@@ -1891,7 +1891,7 @@ async def set_worker_station_pin(
     table session lasts twelve hours at most, and the person keeps whatever
     they are signed in on.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     state = await station_pin.set_pin(db, target, body.pin, actor=current_user)
     return {"status": "success", "data": {**state, "editable": True}}
@@ -1908,7 +1908,7 @@ async def get_worker_badge(
     Never the code: it exists on paper and as a hash. `editable` is the rank
     ladder answered in advance, as on the table PIN's card.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     badge = await worker_badges.open_badge(db, target.id)
     return {
         "status": "success",
@@ -1935,7 +1935,7 @@ async def issue_worker_badge(
     `badge` label kind points at, and nothing is written unless the sticker
     came out.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     state = await worker_badges.issue_badge(db, target, current_user)
     return {"status": "success", "data": {**state, "editable": True}}
@@ -1955,7 +1955,7 @@ async def revoke_worker_badge(
     A person who has none is answered with the state as it is -- nothing to
     switch off is not an error.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     await worker_badges.revoke_badge(db, target, current_user, worker_badges.REASON_LOST)
     await db.commit()
@@ -2274,7 +2274,10 @@ async def list_archived_workers(
     Failed trainees are not on this list since «К-N16b» — they have their own,
     below.
     """
-    return {"status": "success", "data": await admin_service.list_archived_workers(db)}
+    return {
+        "status": "success",
+        "data": await admin_service.list_archived_workers(db, current_user),
+    }
 
 
 @router.get("/workers/failed-trainees")
@@ -2290,7 +2293,7 @@ async def list_failed_trainees(
     The same right as the archive — whoever may see who left may see who did
     not pass — and the same row shape, so one panel draws both.
     """
-    return {"status": "success", "data": await admin_service.list_failed_trainees(db)}
+    return {"status": "success", "data": await admin_service.list_failed_trainees(db, current_user)}
 
 
 @router.get("/worker/{worker_id}/archived-card")

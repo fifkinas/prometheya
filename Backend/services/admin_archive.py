@@ -30,6 +30,7 @@ from core.role_registry import management_roles
 from core.schemas import post_label
 from core.security import permissions_for
 from core.sessions import revoke_all
+from core.stealth import is_unknown_to, stealth_mask
 from core.timeutils import now_kyiv, today_kyiv
 from core.worker_status import DISMISSED, DUPLICATE, INTERNSHIP_FAILED
 from database.models import (
@@ -280,7 +281,7 @@ async def remove_worker(
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     if worker.id == current_user.id:
         raise HTTPException(status_code=400, detail="Не можна архівувати самого себе")
@@ -431,7 +432,7 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     assert_can_manage(current_user, worker)
     # The mirror of the guard in remove_worker, added when ARCHIVE_WORKERS
@@ -555,13 +556,14 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
             .where(Worker.id == worker_id)
         )
     ).first()
-    if row is None:
+    if row is None or is_unknown_to(current_user, row[0]):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     worker, archived_by = row
+    # The ladder first: the refusal below names a person who is not archived.
+    assert_can_manage(current_user, worker)
     if worker.archived_at is None:
         raise HTTPException(status_code=404, detail=STALE_ROW.format(name=worker.full_name))
-    assert_can_manage(current_user, worker)
 
     versions = await photo_versions(db, [worker.id])
     # How a person is employed is the office's (`EXPORT_SALARY`), as on the
@@ -595,7 +597,9 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
     }
 
 
-async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[dict]:
+async def _archived_rows(
+    db: AsyncSession, viewer: Worker | None, *, reason_is_failed: bool
+) -> list[dict]:
     """Both archive-shaped lists, from one predicate and one row shape.
 
     «К-N16b», owner 12.09.2026: a failed trainee is a category of its own
@@ -605,6 +609,9 @@ async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[di
     both lists or in neither. `IS DISTINCT FROM` rather than `<>`, so everybody
     archived before the column existed — reason NULL — stays in «Архів», where
     the plant has always found them.
+
+    «Ж-15c»: hidden people are absent for a reader below the stealth gate, and
+    no reader at all is below it.
     """
     author = aliased(Worker)
     reason = (
@@ -622,7 +629,8 @@ async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[di
         .where(Worker.archived_at.isnot(None), not_(not_yet_started()), reason)
         .order_by(desc(Worker.archived_at))
     )
-    rows = res.all()
+    mask = await stealth_mask(db, viewer)
+    rows = [row for row in res.all() if not mask.hides(row[0].id)]
     # The «Прохід» line for people who left (the «ХК-3» review): whether their
     # door was taken, is still waiting for a way, or has none. One query for
     # the listed ids, as the roster's.
@@ -646,7 +654,7 @@ async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[di
     ]
 
 
-async def list_archived_workers(db: AsyncSession) -> list[dict]:
+async def list_archived_workers(db: AsyncSession, viewer: Worker | None = None) -> list[dict]:
     """Everyone the plant has parted with, newest first.
 
     Failed trainees are not here — they have their own list below, their own
@@ -656,10 +664,10 @@ async def list_archived_workers(db: AsyncSession) -> list[dict]:
     stealth card, this list is not rendered next to the roster it could look
     the name up in — archived people are exactly the ones the roster omits.
     """
-    return await _archived_rows(db, reason_is_failed=False)
+    return await _archived_rows(db, viewer, reason_is_failed=False)
 
 
-async def list_failed_trainees(db: AsyncSession) -> list[dict]:
+async def list_failed_trainees(db: AsyncSession, viewer: Worker | None = None) -> list[dict]:
     """Everyone whose trial period ended badly, newest first.
 
     The same row shape as «Архів» because the panel that draws it is the same
@@ -668,4 +676,4 @@ async def list_failed_trainees(db: AsyncSession) -> list[dict]:
     are not «в архіві», they did not pass a trial, and the two are read by
     different people for different reasons.
     """
-    return await _archived_rows(db, reason_is_failed=True)
+    return await _archived_rows(db, viewer, reason_is_failed=True)

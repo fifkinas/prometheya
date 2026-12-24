@@ -52,6 +52,7 @@ from core.role_registry import (
 )
 from core.schemas import post_label
 from core.security import permissions_for
+from core.stealth import is_unknown_to, stealth_mask
 from core.timeutils import now_kyiv, today_kyiv
 from core.trainee_policy import promotion_refusal
 from core.worker_status import INTERNSHIP_FAILED, INTERNSHIP_FAILED_LABEL
@@ -500,7 +501,11 @@ async def list_open_promotions(
     question only one tablet could answer would wait for that tablet. The first
     foreman to answer closes it for everybody, which is why the tablet's
     existing poll is enough to clear the modal on the others.
+
+    «Ж-15c»: a hidden trainee's question is absent for a reader below the
+    stealth gate, and `resolve_promotion` answers it as a question nobody asked.
     """
+    mask = await stealth_mask(db, viewer)
     rows = list(
         (
             await db.execute(
@@ -544,6 +549,8 @@ async def list_open_promotions(
     )
     result: list[dict[str, Any]] = []
     for promotion in rows:
+        if mask.hides(promotion.worker_id):
+            continue
         choices = await _choices_for(db, promotion.spec_code, viewer)
         result.append(
             {
@@ -826,11 +833,12 @@ async def end_stage_now(
     """
     clean = _clean_reason(reason)
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
-    if worker is None:
+    if worker is None or is_unknown_to(actor, worker):
         raise NotFoundError("Працівника не знайдено")
+    # The ladder first: every refusal below it names the person.
+    assert_can_manage(actor, worker)
     if worker.archived_at is not None:
         raise ConflictError(f"{worker.full_name} вже не працює - завершувати нічого")
-    assert_can_manage(actor, worker)
     progress = await trial_progress(db, worker.id)
     if progress is None:
         raise ConflictError(f"{worker.full_name} не на стажерській посаді - завершувати нічого")
@@ -937,7 +945,7 @@ async def resolve_promotion(
             select(TraineePromotion).where(TraineePromotion.id == promotion_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if promotion is None:
+    if promotion is None or (await stealth_mask(db, actor)).hides(promotion.worker_id):
         raise NotFoundError("Запис про стажування не знайдено")
     # Locked above, so the second of two foremen pressing at the same moment
     # waits here and then reads the first one's answer instead of both writing.
