@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+    AlertTriangle,
     ClipboardCheck,
     Hammer,
     LogOut,
@@ -22,6 +23,7 @@ import OfflineShiftNotice from '@/features/foreman/OfflineShiftNotice';
 import { useOfflineShiftReplay } from '@/features/foreman/useOfflineShiftReplay';
 import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
 import { useTraineePromotionsQuery } from '@/features/foreman/api/foremanQueries';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
 // Tab and modal imports
@@ -121,6 +123,17 @@ function tabLabel(Icon: LucideIcon, word: string) {
         </span>
     );
 }
+
+/**
+ * The save bar's line, by what it is about. Never by colour alone: a failure is
+ * bold as well, and a warning carries its icon.
+ */
+const STATUS_TONE = {
+    error: 'font-semibold text-danger',
+    warning: 'text-warning',
+    success: 'text-success',
+    '': 'text-ink',
+} as const;
 
 export default function ForemanDashboard({
     foremanCode,
@@ -239,10 +252,16 @@ export default function ForemanDashboard({
             ? ''
             : 'hidden md:block';
 
-    const { state, actions, computed } = useForemanDashboard({ foremanCode, enabled: canSubmit });
     // «СК-43»: the reports a close with no network kept on this device are
     // sent from here, wherever the book is open — and said at the top of it.
     const offlineReports = useOfflineShiftReplay({ foremanCode, enabled: canSubmit });
+    const { state, actions, computed } = useForemanDashboard({
+        foremanCode,
+        enabled: canSubmit,
+        reportWaiting: offlineReports.rows.some(
+            (row) => row.owner === 'own' && row.state === 'waiting',
+        ),
+    });
     const confirm = useConfirm();
     const toast = useToast();
     const reopenShiftMut = useReopenShiftMutation();
@@ -291,13 +310,18 @@ export default function ForemanDashboard({
     // the press will leave out, and what the last press did.
     const showUndecidedLine = state.decidedOnly && !isSubmitted && (state.undecidedCount ?? 0) > 0;
     const showHandIn = isSubmitted && Boolean(state.handInSummary);
-    // The line is about three rows at 375 px, and the bar is fixed over the
+    // «АУ-1»: what the last press or read came to. Until 24.12.2026 the hook
+    // wrote it and nothing drew it, so a refused «Зберегти зміну» was silent.
+    // A supervisor's two numbers are `handInSummary` already: said once.
+    const said = state.statusMsg;
+    const statusLine =
+        said.text && !(showHandIn && said.text === state.handInSummary) ? said : null;
+    // The lines take about three rows at 375 px, and the bar is fixed over the
     // column: the column's bottom room grows by what the bar grew past its
     // one-row floor (64 px), measured, so the last roster row stays reachable.
-    // A foreman's bar never carries a line, so his column keeps its room.
     const barRef = useRef<HTMLDivElement>(null);
     const [barExtra, setBarExtra] = useState(0);
-    const barNote = showUndecidedLine || showHandIn;
+    const barNote = showUndecidedLine || showHandIn || statusLine !== null;
     useLayoutEffect(() => {
         const el = barRef.current;
         if (!el || !barNote) {
@@ -345,7 +369,7 @@ export default function ForemanDashboard({
                     : 'Звіти відкликано - зміна знову у чернетці',
             );
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : 'Не вдалося відкликати звіти', 6000);
+            toast.error(stationErrorText(e), 6000);
         }
     };
 
@@ -645,6 +669,24 @@ export default function ForemanDashboard({
                         {showHandIn && (
                             <p role="status" className="w-full text-right text-sm text-ink">
                                 {state.handInSummary}
+                            </p>
+                        )}
+                        {/* «АУ-1»: its own row above the button on a phone, beside
+                        it from `md` up. It wraps, so a long sentence of the
+                        server makes the bar taller and never moves the button. */}
+                        {statusLine && (
+                            <p
+                                role={statusLine.type === 'error' ? 'alert' : 'status'}
+                                className={`w-full min-w-0 text-right text-sm break-words md:flex-1 ${STATUS_TONE[statusLine.type]}`}
+                            >
+                                {statusLine.type === 'warning' && (
+                                    <AlertTriangle
+                                        size={16}
+                                        aria-hidden="true"
+                                        className="mr-1.5 inline-block align-text-bottom"
+                                    />
+                                )}
+                                {statusLine.text}
                             </p>
                         )}
                         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">

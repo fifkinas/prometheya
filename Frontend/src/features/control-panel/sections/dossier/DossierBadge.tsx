@@ -54,6 +54,7 @@ export default function DossierBadge({ workerId, fullName }: DossierBadgeProps) 
     });
 
     const issue = useMutation({
+        networkMode: 'always',
         mutationFn: () => adminApi.issueWorkerBadge(workerId),
         onSuccess: (saved) => {
             queryClient.setQueryData(queryKey, saved);

@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,7 +25,10 @@ const CLOCK = {
     sent_at: expect.any(String) as unknown,
 };
 
-afterEach(() => resetOutboxForTests());
+afterEach(() => {
+    onlineManager.setOnline(true);
+    return resetOutboxForTests();
+});
 
 /** A scanner's burst at whatever holds the focus, the way a wedge scanner types. */
 function scanBurst(serial: string, target: Element = document.body) {
@@ -269,5 +272,37 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
         // The count is grouped with a no-break space, which the matcher reads as a space.
         expect(await screen.findByText(OUTBOX_FULL.replace(/\s/g, ' '))).toBeInTheDocument();
         expect(outboxState().rows).toHaveLength(OUTBOX_CAP);
+    });
+
+    // «АУ-1»: the query library pauses a write while the browser says «offline»,
+    // so the scan never reached the outbox and died with the page.
+    it('keeps a scan made while the device itself is offline, with the minute of the beep («АУ-1»)', async () => {
+        const scan = vi.spyOn(productionApi, 'scan').mockRejectedValue(DOWN);
+        renderStation();
+        onlineManager.setOnline(false);
+        const before = Date.now();
+
+        scanBurst('0000000041');
+
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+        const after = Date.now();
+        expect(outboxState().rows).toHaveLength(1);
+        const row = outboxState().rows[0]!;
+        expect(row).toMatchObject({ serial: '0000000041', workplace_code: 'weld_1', kind: 'scan' });
+        expect(Date.parse(row.scanned_at)).toBeGreaterThanOrEqual(before);
+        expect(Date.parse(row.scanned_at)).toBeLessThanOrEqual(after);
+
+        // The link is back: the same beep goes out once, under its own id and minute.
+        scan.mockClear();
+        scan.mockResolvedValue(makeScanResult('0000000041'));
+        onlineManager.setOnline(true);
+        await act(async () => {
+            await flushOutbox();
+        });
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(scan).toHaveBeenCalledWith(
+            expect.objectContaining({ client_id: row.client_id, scanned_at: row.scanned_at }),
+        );
+        expect(outboxState().rows).toHaveLength(0);
     });
 });

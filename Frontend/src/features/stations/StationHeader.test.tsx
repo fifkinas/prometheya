@@ -1,10 +1,10 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
-import { ApiError, NetworkError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import { productionApi, TablePrinterSchema, type StationView } from '@/api/production.api';
 
 import * as idb from 'idb-keyval';
@@ -78,6 +78,7 @@ function seatedView(worker_id: number, full_name: string): StationView {
 }
 
 const BADGE = '4821930475610293847561029';
+const OTHER_BADGE = '7305518264093177420586391';
 
 async function scan(text: string): Promise<void> {
     for (const character of text) fireEvent.keyDown(document, { key: character });
@@ -380,6 +381,38 @@ describe('StationHeader badge', () => {
             'Бейдж не діє. Зверніться до бригадира.',
         );
         expect(vi.mocked(playScanSound).mock.calls).toEqual([['refused']]);
+    });
+
+    it('a badge scanned offline is refused now, and nobody is seated on reconnect', async () => {
+        vi.mocked(authApi.stationBadge)
+            .mockReset()
+            .mockRejectedValue(new NetworkError(NOT_SENT_OFFLINE));
+        vi.mocked(playScanSound).mockClear();
+        onlineManager.setOnline(false);
+        try {
+            renderHeader(makeStationView());
+
+            await scan(BADGE);
+
+            expect(await screen.findByRole('alert')).toHaveTextContent(NOT_SENT_OFFLINE);
+            expect(vi.mocked(playScanSound).mock.calls).toEqual([['refused']]);
+            expect(authApi.stationBadge).toHaveBeenCalledTimes(1);
+
+            // The link is back: the refused badge stays refused, and the next
+            // person's is read (a paused seat used to swallow it).
+            await act(async () => {
+                onlineManager.setOnline(true);
+                await Promise.resolve();
+            });
+            expect(authApi.stationBadge).toHaveBeenCalledTimes(1);
+            await scan(OTHER_BADGE);
+            expect(authApi.stationBadge).toHaveBeenLastCalledWith({
+                code: OTHER_BADGE,
+                workplace_code: 'weld_1',
+            });
+        } finally {
+            onlineManager.setOnline(true);
+        }
     });
 
     it('leaves a unit serial and a table sticker alone', async () => {

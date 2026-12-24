@@ -81,6 +81,7 @@ export function usePcActions() {
     // Slow on purpose: the answer is whether a label came out, which a queue
     // receipt does not give.
     const testPrint = useMutation({
+        networkMode: 'always',
         mutationFn: ({ code, mode }: { code: string; mode: TestPrintMode | undefined }) =>
             staffApi.testPrint(code, mode),
         onSuccess: (result, { mode }) => {

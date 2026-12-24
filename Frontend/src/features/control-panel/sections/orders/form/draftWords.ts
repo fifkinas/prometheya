@@ -40,11 +40,13 @@ export function draftStatusWords(status: DraftStatus, today: string): string | n
         case 'saved':
             return `Чернетку збережено ${savedMoment(status.at, today)}`;
         case 'failed': {
+            // The request's own reason ends with «спробуйте ще раз», and this
+            // copy goes by itself: the line says one of the two, not both.
+            if (status.offline && status.kept) {
+                return 'Чернетку не збережено: немає звʼязку із сервером. Вона є в цьому браузері й збережеться сама, коли звʼязок повернеться.';
+            }
             const said = `Чернетку не збережено. ${sentence(status.reason)}`;
-            if (!status.kept) return said;
-            return status.offline
-                ? `${said} Вона є в цьому браузері й збережеться сама, коли звʼязок повернеться.`
-                : `${said} Вона є лише в цьому браузері.`;
+            return status.kept ? `${said} Вона є лише в цьому браузері.` : said;
         }
     }
 }

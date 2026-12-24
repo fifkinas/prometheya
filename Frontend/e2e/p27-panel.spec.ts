@@ -323,7 +323,12 @@ async function openAs(
     persona: Persona,
     target: string,
     size: { width: number; height: number },
-    opts: { coarse?: boolean; theme?: 'light' | 'dark' } = {},
+    opts: {
+        coarse?: boolean;
+        theme?: 'light' | 'dark';
+        /** What a case answers differently from `answer`, by path. */
+        replies?: Record<string, { status: number; body: unknown }>;
+    } = {},
 ): Promise<Page> {
     const context = await browser.newContext({
         viewport: size,
@@ -376,7 +381,7 @@ ${error.stack ?? ''}
         async (route) => {
             const url = new URL(route.request().url());
             asked.add(`${route.request().method()} ${url.pathname}`);
-            const { status, body } = answer(url.pathname, persona);
+            const { status, body } = opts.replies?.[url.pathname] ?? answer(url.pathname, persona);
             await route.fulfill({ status, json: body });
         },
     );
@@ -637,6 +642,67 @@ test.describe('after: «Панель»', () => {
             `sideways overflow: ${overflow}px`,
         ]);
     });
+
+    // «АУ-1»: the server's answer to «Зберегти зміну» stands in the save bar.
+    // jsdom does no layout, so whether the button survives a long sentence is
+    // asked here: on its own row above it on a phone, beside it on a tablet.
+    for (const size of [
+        { width: 375, height: 812 },
+        { width: 1280, height: 800 },
+    ]) {
+        const name = `${String(size.width)}x${String(size.height)}`;
+        test(`a refused «Зберегти зміну» is said in the bar at ${name}`, async ({ browser }) => {
+            // The answer `process_offline_sync` gives for a day already exported.
+            const refusal = 'Зміну вже вивантажено у звіт - повторне закриття неможливе';
+            const page = await openAs(browser, FOREMAN, '/panel/shift/hours', size, {
+                coarse: true,
+                replies: {
+                    '/api/v1/foreman/sync-shift': { status: 409, body: { detail: refusal } },
+                    // His own day is answered: the book asks for it before a close.
+                    '/api/v1/foreman/shift/current': {
+                        status: 200,
+                        body: {
+                            status: 'success',
+                            shift_id: 501,
+                            shift_status: 'draft',
+                            submitted_at: null,
+                            attendances: WORKERS.slice(1).map((worker) => ({
+                                id: worker.id,
+                                worker_id: worker.id,
+                                is_present: true,
+                                hours: 9,
+                                minutes: 0,
+                                absence_reason: null,
+                            })),
+                            work_logs: [],
+                        },
+                    },
+                },
+            });
+            const save = page.getByRole('button', { name: 'Зберегти зміну' });
+            await save.click();
+            await page.getByRole('button', { name: 'Так, відправити' }).click();
+            const line = page.getByRole('alert').filter({ hasText: refusal });
+            await expect(line).toBeVisible();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+
+            const text = await line.boundingBox();
+            const button = await save.boundingBox();
+            if (!text || !button) throw new Error('the bar is not laid out');
+            expect(button.x, 'the button stays on the screen').toBeGreaterThanOrEqual(0);
+            expect(button.x + button.width).toBeLessThanOrEqual(size.width);
+            if (size.width < 768) expect(text.y + text.height).toBeLessThanOrEqual(button.y);
+            else expect(text.x + text.width).toBeLessThanOrEqual(button.x);
+            const cut = await line.evaluate((el) => el.scrollWidth - el.clientWidth);
+            expect(cut, 'nothing of the sentence is cut').toBeLessThanOrEqual(0);
+            const overflow = await noSidewaysScroll(page);
+            record(`panel-shift-refused-${name}`, [
+                `the sentence: ${Math.round(text.width)}×${Math.round(text.height)}px, the button: ${Math.round(button.width)}×${Math.round(button.height)}px`,
+                `sideways overflow: ${overflow}px`,
+            ]);
+            await shoot(page, `panel-shift-refused-${name}`);
+        });
+    }
 
     test('the HR page at 1440×900 is «Люди › Список»', async ({ browser }) => {
         const page = await openAs(browser, DIRECTOR, '/hr-dashboard', { width: 1440, height: 900 });

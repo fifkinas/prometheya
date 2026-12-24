@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import { foremanApi, type ForemanMove, type ForemanWarehouse } from '@/api/foreman.api';
 import ForemanWarehouseTab from './ForemanWarehouseTab';
 
@@ -81,6 +81,7 @@ beforeEach(() => {
     vi.mocked(foremanApi.getMyMoves).mockReset().mockResolvedValue([]);
     vi.mocked(foremanApi.recordWarehouseMove).mockReset();
 });
+afterEach(() => onlineManager.setOnline(true));
 
 describe('«Мої рухи»', () => {
     it('says each line in the warehouse’s words, with the comma and the unit', async () => {
@@ -203,6 +204,38 @@ describe('the take-or-return form', () => {
         // The take may have been written with its answer lost: the list is
         // read again, where a refusal (an answer) leaves it alone.
         await waitFor(() => expect(foremanApi.getMyMoves).toHaveBeenCalledTimes(2));
+    });
+
+    it('refuses a take pressed offline at once, and never writes it by itself later («АУ-1»)', async () => {
+        vi.mocked(foremanApi.recordWarehouseMove).mockRejectedValue(
+            new NetworkError(NOT_SENT_OFFLINE),
+        );
+        renderTab();
+        const dialog = await openForm('Взяв зі складу');
+        await fillTheForm(dialog);
+        act(() => onlineManager.setOnline(false));
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Записати видачу' }));
+
+        // Nothing left the phone, so there is nothing to look for in «Мої рухи».
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(NOT_SENT_OFFLINE);
+        expect(foremanApi.recordWarehouseMove).toHaveBeenCalledTimes(1);
+
+        act(() => onlineManager.setOnline(true));
+        await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+        expect(foremanApi.recordWarehouseMove).toHaveBeenCalledTimes(1);
+        expect(within(dialog).getByLabelText(/^Кількість/)).toHaveValue('2,5');
+    });
+
+    it('says a refusal that came without a sentence in Ukrainian («АУ-1»)', async () => {
+        vi.mocked(foremanApi.recordWarehouseMove).mockRejectedValue(new ApiError(502, {}));
+        renderTab();
+        const dialog = await openForm('Взяв зі складу');
+        await fillTheForm(dialog);
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Записати видачу' }));
+
+        expect((await within(dialog).findByRole('alert')).textContent).not.toMatch(/[A-Za-z]{3,}/);
     });
 
     it('asks for the warehouse only when there is a choice, and a return goes where it says', async () => {

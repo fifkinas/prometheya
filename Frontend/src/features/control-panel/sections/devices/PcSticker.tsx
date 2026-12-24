@@ -52,6 +52,7 @@ export default function PcSticker({
     // Invariant 29: the panel closes only once the machine took the sticker;
     // a refusal is said in the server's words and the panel stays open.
     const print = useMutation({
+        networkMode: 'always',
         mutationFn: () => devicesApi.printPcSticker(agentId, code),
         onSuccess: (sent) => {
             toast.success(stickerSent(sent.text, sent.printer_label), 6000);

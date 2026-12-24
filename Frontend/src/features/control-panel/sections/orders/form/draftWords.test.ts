@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { NOT_SENT_OFFLINE } from '@/api/client';
+
 import { draftStatusWords, isWorthKeeping } from './draftWords';
 import type { DraftFields } from './useOrderDraft';
 
@@ -59,7 +61,7 @@ describe('The line beside «Нове замовлення»', () => {
         expect(
             say({ kind: 'failed', reason: 'Сервер не відповідає', offline: true, kept: true }),
         ).toBe(
-            'Чернетку не збережено. Сервер не відповідає. Вона є в цьому браузері й збережеться сама, коли звʼязок повернеться.',
+            'Чернетку не збережено: немає звʼязку із сервером. Вона є в цьому браузері й збережеться сама, коли звʼязок повернеться.',
         );
         expect(
             say({ kind: 'failed', reason: 'Чернеток уже 50.', offline: false, kept: true }),
@@ -67,5 +69,16 @@ describe('The line beside «Нове замовлення»', () => {
         expect(
             say({ kind: 'failed', reason: 'Чернеток уже 50.', offline: false, kept: false }),
         ).toBe('Чернетку не збережено. Чернеток уже 50.');
+    });
+
+    it('does not ask to repeat what goes by itself («АУ-1»)', () => {
+        const line = say({
+            kind: 'failed',
+            reason: NOT_SENT_OFFLINE,
+            offline: true,
+            kept: true,
+        });
+        expect(line).toContain('збережеться сама');
+        expect(line).not.toContain('Спробуйте ще раз');
     });
 });

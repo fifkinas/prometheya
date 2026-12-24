@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import { ToastProvider } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 import type { WorkerInfo } from '@/types';
@@ -146,6 +147,26 @@ describe('printing for the person on the card', () => {
 
         await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
         expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('031', 'welder', 1, 1);
+    });
+
+    it('a print pressed offline is refused now, and nothing prints on reconnect', async () => {
+        vi.mocked(staffApi.printWorkerLabels).mockRejectedValue(new NetworkError(NOT_SENT_OFFLINE));
+        const user = userEvent.setup();
+        renderPanel();
+        await user.click(card(/Шевчук Андрій/));
+        onlineManager.setOnline(false);
+        try {
+            await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
+
+            expect(await screen.findByText(NOT_SENT_OFFLINE)).toBeInTheDocument();
+            await act(async () => {
+                onlineManager.setOnline(true);
+                await Promise.resolve();
+            });
+            expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1);
+        } finally {
+            onlineManager.setOnline(true);
+        }
     });
 
     it('draws the chosen person’s sticker before anything is printed', async () => {

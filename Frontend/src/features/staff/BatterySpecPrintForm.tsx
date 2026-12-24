@@ -51,6 +51,7 @@ export default function BatterySpecPrintForm({ battery }: { battery: PrintableBa
     };
 
     const printMut = useMutation({
+        networkMode: 'always',
         mutationFn: () =>
             staffApi.printBatterySpecLabels(battery.id, clampAmount(amount), includePositions),
         onSuccess: (res) => toast.success(res.message || 'Відправлено на принтер'),

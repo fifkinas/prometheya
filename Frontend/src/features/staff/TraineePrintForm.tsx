@@ -47,6 +47,7 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
     const [startFrom, setStartFrom] = useState('1');
 
     const printMut = useMutation({
+        networkMode: 'always',
         mutationFn: () =>
             staffApi.printTraineeLabels(number, clamp(amount, MAX_AMOUNT), clamp(startFrom, 999)),
         onSuccess: (res) => {

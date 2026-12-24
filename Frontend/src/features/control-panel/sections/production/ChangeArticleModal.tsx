@@ -104,6 +104,7 @@ export default function ChangeArticleModal({ items, onClose, onChanged }: Change
     });
 
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (moved: string[]) =>
             productionApi.reprintChanged({
                 serials: moved,

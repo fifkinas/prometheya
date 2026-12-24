@@ -111,6 +111,9 @@ export default function TestingStation({ code, view }: TestingStationProps) {
     useOutboxAnswers(setFeedback);
 
     const verdict = useMutation({
+        // «АУ-1»: the default holds the call while the device is offline, and the verdict
+        // would never reach `deliver`, which keeps it.
+        networkMode: 'always',
         // «СК-20»: an unanswered verdict — «Брак» with its reason included —
         // is kept on this device and comes back `queued`; only the server's
         // refusal, a full outbox or storage that cannot write reach `onError`.

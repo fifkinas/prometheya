@@ -101,6 +101,9 @@ export function useStockActions({ materials, warehouses, canWrite, onMoved }: Op
     };
 
     const movement = useMutation({
+        // «АУ-1»: pressed offline it is refused now. A paused movement went out
+        // by itself later, on top of the one written again by hand.
+        networkMode: 'always',
         mutationFn: (type: StockMovement) => {
             const quantity = parseQuantity(amount);
             // The button is greyed until both hold; if the state was torn down
@@ -126,6 +129,7 @@ export function useStockActions({ materials, warehouses, canWrite, onMoved }: Op
     });
 
     const transfer = useMutation({
+        networkMode: 'always',
         mutationFn: (values: TransferValues) => directorApi.addTransfer(values),
         onSuccess: () => {
             close();

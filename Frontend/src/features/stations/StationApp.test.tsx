@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import { productionApi, type StationView } from '@/api/production.api';
 import type { ChannelListener } from '@/hooks/useStationChannel';
 import StationApp from './StationApp';
@@ -228,6 +228,18 @@ describe('StationApp on a tablet', () => {
         renderAt('/station');
 
         expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.getByText('Планшет сам спробує ще раз за хвилину.')).toBeInTheDocument();
+    });
+
+    it('asks nobody to repeat what the tablet repeats by itself («АУ-1»)', async () => {
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockRejectedValue(
+            new NetworkError(NOT_SENT_OFFLINE),
+        );
+        renderAt('/station');
+
+        const said = await screen.findByRole('alert');
+        expect(said).toHaveTextContent("Немає зв'язку із сервером");
+        expect(said).not.toHaveTextContent('Спробуйте ще раз');
         expect(screen.getByText('Планшет сам спробує ще раз за хвилину.')).toBeInTheDocument();
     });
 
