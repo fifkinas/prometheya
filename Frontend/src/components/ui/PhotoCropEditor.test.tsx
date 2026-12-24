@@ -56,6 +56,20 @@ describe('PhotoCropEditor and the answer of the server', () => {
         expect(screen.getByRole('button', { name: 'Зберегти кадр' })).toBeEnabled();
     });
 
+    it('does not close while the server decides: its refusal would be shown nowhere', async () => {
+        let refuse: (reason: Error) => void = () => {};
+        const { onClose } = open(() => new Promise((_, reject) => (refuse = reject)));
+
+        await save();
+        await userEvent.keyboard('{Escape}');
+        expect(onClose).not.toHaveBeenCalled();
+
+        refuse(new Error(CHANGED));
+        expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
+        await userEvent.keyboard('{Escape}');
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
     it('forgets the refusal with the photograph it was about', async () => {
         const { replace } = open(() => Promise.reject(new Error(CHANGED)));
         await save();

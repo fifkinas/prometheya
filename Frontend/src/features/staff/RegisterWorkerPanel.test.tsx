@@ -599,6 +599,12 @@ describe('RegisterWorkerPanel and the photograph', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(changed);
         expect(screen.getByText('Кадрування фото')).toBeVisible();
         expect(adminApi.recropWorkerPhoto).toHaveBeenCalledWith(77, { x: 10, y: 20, size: 300 }, 3);
+
+        // The row knows the old version alone, so it offers no second try that
+        // the server would refuse for ever: the new picture is on the card.
+        await user.click(screen.getByRole('button', { name: 'Скасувати' }));
+        await waitFor(() => expect(screen.queryByText('Кадрування фото')).not.toBeInTheDocument());
+        expect(screen.queryByRole('button', { name: /Кадрування/ })).not.toBeInTheDocument();
     });
 
     it('draws no «Кадрування» while the upload is still failed', async () => {

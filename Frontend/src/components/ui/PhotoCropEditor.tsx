@@ -216,7 +216,8 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
     return (
         <Modal
             isOpen={isOpen}
-            onClose={close}
+            // Not while the server decides: its refusal is printed here alone.
+            onClose={isSaving ? () => undefined : close}
             title="Кадрування фото"
             description={name}
             size="md"

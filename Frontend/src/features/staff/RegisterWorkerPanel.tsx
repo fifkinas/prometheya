@@ -203,7 +203,9 @@ export default function RegisterWorkerPanel({
         Record<
             number,
             | { status: 'saving' }
-            | { status: 'saved'; version: number; crop: PhotoCrop }
+            // `crop` null: somebody changed the picture since, and this row
+            // cannot say what the new one is («Ж-16d»). Its card can.
+            | { status: 'saved'; version: number; crop: PhotoCrop | null }
             | { status: 'failed'; error: string; file: File }
         >
     >({});
@@ -766,7 +768,7 @@ export default function RegisterWorkerPanel({
                                     </span>
                                     <Badge tone="success">№ {w.unique_code}</Badge>
 
-                                    {state?.status === 'saved' && (
+                                    {state?.status === 'saved' && state.crop && (
                                         <Button
                                             type="button"
                                             variant="ghost"
@@ -815,11 +817,25 @@ export default function RegisterWorkerPanel({
                     // while the editor was open bumps the version, and the
                     // frame fetched must be the one the row shows.
                     const saved = photoState[cropping.id];
-                    if (saved?.status !== 'saved') return null;
+                    if (saved?.status !== 'saved' || !saved.crop) return null;
+                    const close = () => {
+                        setCropping(null);
+                        const { error, variables } = recrop;
+                        if (
+                            variables?.id === cropping.id &&
+                            error instanceof ApiError &&
+                            error.code === 'photo_changed'
+                        ) {
+                            setPhotoState((prev) => ({
+                                ...prev,
+                                [cropping.id]: { ...saved, crop: null },
+                            }));
+                        }
+                    };
                     return (
                         <PhotoCropEditor
                             isOpen
-                            onClose={() => setCropping(null)}
+                            onClose={close}
                             sourceUrl={workerPhotoSourceUrl(cropping.id, saved.version)}
                             initialCrop={saved.crop}
                             name={cropping.full_name}
