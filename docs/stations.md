@@ -716,7 +716,7 @@ shell inside the window and returns to it after the end.
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
 stub site on the runner (`scripts/station-tablet/smoke_stub.py`: the station page speaking the
 bridge as `tabletShell.ts` does, the beat, orders and ack routes in the plant's own shapes, which
-its tests read from `Backend/`). `scripts/station-tablet/emulator_smoke.sh` proves, S1–S8 with no touch:
+its tests read from `Backend/`). `scripts/station-tablet/emulator_smoke.sh` proves, S1 to S8 with no touch:
 S1 the APK installs and `dpm set-device-owner` takes the admin named in its manifest; S2 lock task
 `LOCKED` and the shell the HOME activity; S3 the page loads, `info` answers and the beat carries
 version, device id, battery, `battery_status`, the scanner flag and the key `ap` (absent from either
