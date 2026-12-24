@@ -135,7 +135,7 @@ async def test_a_free_table_and_an_occupied_one(client, db, make_worker, device_
     assert occupant["full_name"] == holder.full_name
     assert occupant["bound_at"]
     # Only what the row draws: no payroll number of somebody else's.
-    assert set(occupant) == {"worker_id", "full_name", "bound_at"}
+    assert set(occupant) == {"seat_id", "worker_id", "full_name", "bound_at"}
     # Occupied is not refused: the bind names the occupant and asks.
     assert row_of(data, taken)["may_take"] is True
 

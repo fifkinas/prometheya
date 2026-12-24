@@ -687,8 +687,9 @@ class StationLoginRequest(BaseModel):
     pin: str = ""
     workplace_code: str
     displace: bool = False
-    # The occupant the station showed before «Пересісти сюди», as on the
-    # phone's /production/bind.
+    # The sitting the station showed before «Пересісти сюди», as on the phone's
+    # /production/bind; the person's id is what a page from before «Ж-15c» sends.
+    expected_seat_id: int | None = None
     expected_occupant_id: int | None = None
 
 
@@ -735,7 +736,12 @@ async def station_login(
     # The digits were right: this entry was no guess («СК-55», E2).
     await STATION_NUMBER_LIMIT.refund(request)
     result = await production_service.bind_worker(
-        db, worker, data.workplace_code, data.displace, data.expected_occupant_id
+        db,
+        worker,
+        data.workplace_code,
+        data.displace,
+        data.expected_occupant_id,
+        expected_seat_id=data.expected_seat_id,
     )
     if result["result"] == "bound" and station_pin.may_hold_station_cookie(worker):
         lifetime = station_pin.STATION_SESSION_LIFETIME
@@ -754,6 +760,7 @@ class StationBadgeRequest(BaseModel):
     code: str = ""
     workplace_code: str
     displace: bool = False
+    expected_seat_id: int | None = None
     expected_occupant_id: int | None = None
     # «КЯ-7»: the second scan of the holder's own badge at the table they hold,
     # 2–15 s after the first one was answered `held`. Frees the table.
@@ -819,7 +826,12 @@ async def station_badge(
         if released is None:
             held = await production_service.holds_table(db, worker, data.workplace_code)
             result = await production_service.bind_worker(
-                db, worker, data.workplace_code, data.displace, data.expected_occupant_id
+                db,
+                worker,
+                data.workplace_code,
+                data.displace,
+                data.expected_occupant_id,
+                expected_seat_id=data.expected_seat_id,
             )
     except Exception:
         # Nothing was seated or freed: the code is the person's again.

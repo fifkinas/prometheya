@@ -118,7 +118,12 @@ async def read_day(client, table: Workplace, **params) -> dict:
 async def test_nobody_seated_is_an_empty_day(client, db):
     table = await make_table(db)
 
-    assert await read_day(client, table) == {"person_id": None, "rows": [], "has_more": False}
+    assert await read_day(client, table) == {
+        "seat_id": None,
+        "person_id": None,
+        "rows": [],
+        "has_more": False,
+    }
 
 
 async def test_only_the_seated_person_and_other_tables_are_named(client, db, make_worker):

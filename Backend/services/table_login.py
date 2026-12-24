@@ -139,6 +139,7 @@ async def seat_at_code(
     *,
     displace: bool = False,
     expected_occupant_id: int | None = None,
+    expected_seat_id: int | None = None,
     raise_refusal: bool = False,
 ) -> dict[str, Any] | None:
     """Seat `worker` at the table whose code this device holds; commits.
@@ -172,7 +173,7 @@ async def seat_at_code(
 
     try:
         seat = await production_service.bind_worker(
-            db, worker, code, displace, expected_occupant_id
+            db, worker, code, displace, expected_occupant_id, expected_seat_id=expected_seat_id
         )
     except HTTPException as refusal:
         # `bind_worker` refuses before it writes anything, so the login and

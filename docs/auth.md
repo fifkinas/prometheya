@@ -1041,7 +1041,7 @@ locker types a payroll number and 4-6 digits on the station itself. The
 columns and their repair are `docs/database.md`, «The table PIN».
 
 **`POST /api/v1/auth/station-login`** `{payroll_number, pin, workplace_code,
-displace?, expected_occupant_id?}`:
+displace?, expected_seat_id?}`:
 
 - Behind the STATION gate (`station_gate`, the production router's: factory
   LAN, then the kiosk cookie, locked while no kiosk password is set) and
@@ -1160,7 +1160,7 @@ rather than bcrypt: this is 83 bits of randomness, not a human secret, and the
 scan must answer in milliseconds.
 
 **`POST /api/v1/auth/station-badge`** `{code, workplace_code, displace?,
-expected_occupant_id?}`:
+expected_seat_id?}`:
 
 - Behind the STATION gate and `RateLimit("station_badge", 30, 600)` per
   address. There is no per-badge counter: with 83 bits there is nothing to
@@ -1171,7 +1171,7 @@ expected_occupant_id?}`:
   which an archived owner would never get).
 - Then exactly what the PIN route does after its check: `bind_worker`,
   `occupied` as an answer with the person named, `displace` with the
-  occupant's id, the «Стіл {code}» session of 12 hours with
+  sitting shown, the «Стіл {code}» session of 12 hours with
   `worker_sessions.station_code` set, ended with the seat
   (`_end_station_sessions`), and a password-and-Telegram post seated but not
   signed in. The person's journal gets «Увійшов бейджем на столі «{label}»».
@@ -2830,6 +2830,33 @@ and no id).
 **Decided and not built yet** (plan `p237-hr-wishes-and-scans.md` 8.14): the sitting's
 own key instead of the id beside a «приховано», the floor on the wire for whoever acted,
 the named masks of the remaining reads, and the walk over every GET route.
+
+### A sitting has its own key («Ж-15c», 24.12.2026)
+
+The person's id beside a «приховано» named a hidden sitter to anybody who could read
+that id elsewhere, and nulling it alone would not do: the table's screens ran on it, and
+a null id already meant «the table is free». So a sitting is named by itself (plan
+`p237` 8.14, decision 2), and the id leaves in the deploy after this one.
+
+- **`seat_id`** is the number of the open row of `workplace_bindings`. It is new at every
+  sitting and is no person's number. It stands in every answer that says who sits at a
+  table: the bind answers (`binding`, `occupant`), the station's `binding`, the phone's
+  table and table list, the panel's table list, «Мій день» (beside `person_id`). A free
+  table has none.
+- **A scan carries it when it is of this sitting**: `last_scan.seat_id` of the station and
+  `credited.seat_id` of the scan's answer are the open sitting's when the scan is its
+  sitter's and not older than `bound_at`, else null (`production_service._sitting_of`).
+- **`expected_seat_id`** says whom the page drew, on six doors: `/production/bind` with and
+  without a table's code, the panel's seat, `/auth/station-login`, `/auth/station-badge`
+  and the wall's label run. The server alone turns it into the person
+  (`_is_somebody_else`), so the rules are the old ones: the same person who sat down again
+  is still whom the page showed, null asserts nothing, and a sitting at another table or
+  one that never was is «the table changed».
+- **The old fields** `expected_occupant_id` and `expected_worker_id` (the person's id) are
+  accepted for pages not yet reloaded. They go not before 08.01.2027, as a row of their
+  own.
+- A label run that meets a newcomer masked for the wall says «За столом тепер інша людина.
+  Оновіть сторінку і надрукуйте знову.», without a name.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

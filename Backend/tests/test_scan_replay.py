@@ -383,7 +383,11 @@ async def test_a_resend_answers_the_original_event_and_writes_no_second_row(
     one, two = first.json()["data"], again.json()["data"]
     assert (one["replayed"], two["replayed"]) == (False, True)
     assert two["event"]["id"] == one["event"]["id"]
-    assert two["credited"] == {"worker_id": welder.id, "full_name": "Коваль Петро"}
+    assert two["credited"] == one["credited"]
+    assert (two["credited"]["worker_id"], two["credited"]["full_name"]) == (
+        welder.id,
+        "Коваль Петро",
+    )
     [event] = await events_of(db, unit)
     assert str(event.client_id) == beep
 

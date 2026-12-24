@@ -371,7 +371,10 @@ async def day_feed(
     before: str | None,
     limit: int | None,
 ) -> dict[str, Any]:
-    """`{person_id, rows, has_more}` for the person seated at this table now.
+    """`{seat_id, person_id, rows, has_more}` for the person seated at this table now.
+
+    `seat_id` is the sitting the page is of, the `seat_id` of the station's
+    `binding` («Ж-15c»): one sitting's page is never drawn for the next.
 
     `bound_table` is the kiosk cookie's table claim («СК-28»): only a screen
     bound to THIS table reads its person's day, and a cookie with no claim
@@ -387,16 +390,17 @@ async def day_feed(
     ).first()
     if workplace is None:
         raise NotFoundError(UNKNOWN_TABLE.format(code=(code or "").strip()))
-    worker_id = (
+    seat = (
         await db.execute(
-            select(WorkplaceBinding.worker_id).where(
+            select(WorkplaceBinding.id, WorkplaceBinding.worker_id).where(
                 WorkplaceBinding.workplace_id == workplace.id,
                 WorkplaceBinding.released_at.is_(None),
             )
         )
-    ).scalar_one_or_none()
-    if worker_id is None:
-        return {"person_id": None, "rows": [], "has_more": False}
+    ).one_or_none()
+    if seat is None or seat.worker_id is None:
+        return {"seat_id": None, "person_id": None, "rows": [], "has_more": False}
+    worker_id = int(seat.worker_id)
 
     start, end = day_bounds(today_kyiv())
     rows = [
@@ -433,4 +437,9 @@ async def day_feed(
                 "reason": row.reason,
             }
         )
-    return {"person_id": int(worker_id), "rows": out, "has_more": has_more}
+    return {
+        "seat_id": int(seat.id),
+        "person_id": worker_id,
+        "rows": out,
+        "has_more": has_more,
+    }
