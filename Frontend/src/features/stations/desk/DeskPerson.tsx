@@ -95,17 +95,26 @@ export default function DeskPerson({
             data-testid="station-person"
             className="flex min-h-0 min-w-0 flex-col"
         >
-            <div className="flex h-dk-target shrink-0 items-center justify-between gap-[1.5vmin]">
-                <span className="text-dk-head font-semibold tnum text-ink">{clock}</span>
+            {/* «Р-27z-2»: one line in every column. Only the words after the
+                comma give way, ending in «…»; the clock and the percent are
+                never cut and nothing takes a second line. */}
+            <div className="flex h-dk-target shrink-0 items-center justify-between gap-[1.5vmin] whitespace-nowrap">
+                <span className="shrink-0 text-dk-head font-semibold tnum text-ink">{clock}</span>
                 {battery && (
                     <span
-                        className={`text-dk-body font-semibold tnum ${
+                        data-testid="desk-battery"
+                        className={`flex min-w-0 text-dk-body font-semibold tnum ${
                             battery.plugged === false ? 'text-warning' : 'text-ink-muted'
                         }`}
                     >
-                        {battery.plugged === false
-                            ? `${battery.level} %, не заряджається`
-                            : `${battery.level} %`}
+                        <span className="shrink-0">
+                            {battery.plugged === false
+                                ? `${battery.level} %,\u00a0`
+                                : `${battery.level} %`}
+                        </span>
+                        {battery.plugged === false && (
+                            <span className="min-w-0 truncate">не заряджається</span>
+                        )}
                     </span>
                 )}
             </div>
