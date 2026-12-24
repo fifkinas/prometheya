@@ -18,6 +18,7 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from core.stealth import StealthMask, mask_authors
 from core.timeutils import now_kyiv, today_kyiv
@@ -211,6 +212,39 @@ async def test_the_tablets_own_book_follows_the_same_rule(client, db, cast, auth
     assert (mark["worker_id"], mark["foreman_name"]) == (seen, HIDDEN)
     assert (note["worker_id"], note["foreman_name"]) == (seen, HIDDEN)
     assert "нотатка про unseen" not in str(book)
+
+
+async def test_a_mark_the_book_withheld_outlives_the_hand_in(client, db, cast, auth_cookie):
+    """The tablet sends back what it was shown: the hidden person's morning mark stays."""
+    seen, unseen = cast["ids"]["seen"][0], cast["ids"]["unseen"][0]
+    gone = cast["ids"]["lead"][0]
+    db.add(Attendance(shift_id=cast["own"], worker_id=unseen, is_present=True, hours=6, minutes=0))
+    db.add(Attendance(shift_id=cast["own"], worker_id=gone, is_present=True, hours=5, minutes=0))
+    await db.commit()
+
+    sent = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(cast["people"]["foreman"]),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": cast["ids"]["foreman"][1],
+            "attendances": [{"worker_id": seen, "is_present": True, "hours": 8, "minutes": 0}],
+            "work_logs": [],
+        },
+    )
+    assert sent.status_code == 200, sent.text
+
+    db.expire_all()
+    kept = (
+        await db.execute(
+            select(Attendance.worker_id, Attendance.hours).where(
+                Attendance.shift_id == cast["own"],
+                Attendance.worker_id.in_([seen, unseen, gone]),
+            )
+        )
+    ).all()
+    # The person the book showed and the payload left out goes, as «Р-5» has it.
+    assert sorted(kept) == sorted([(seen, 8), (unseen, 6)])
 
 
 async def test_a_disagreement_about_a_hidden_person_answers_as_nobody(client, cast, auth_cookie):

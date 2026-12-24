@@ -1130,7 +1130,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     Read by the shift's holder, and masked as for him («Ж-15b»): below the
     stealth gate no row about a hidden person leaves here, his own statement's
     included (the roster beside it does not name them either, and the save
-    never deletes a row it was not sent), and a hidden foreman's name over
+    spares the rows withheld here: `_upsert_attendance`), and a hidden foreman's name over
     somebody's mark or note reads «приховано».
     """
     holder = (
@@ -2071,11 +2071,15 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     does not name is now deleted from this shift, with one `AttendanceHistory`
     row each so the removal is as traceable as the mark was.
 
-    Four kinds of row are spared, and each for a reason that is not a preference:
+    Five kinds of row are spared, and each for a reason that is not a preference:
 
     - **the ones the payload was forced to omit.** Off-roster and tombstoned ids
       are dropped above rather than refused, so their absence from `by_worker`
       says nothing about what the foreman decided.
+    - **the ones the book never showed** («Ж-15b»). Below the stealth gate the
+      tablet's read leaves a hidden person out (`_shift_state`), so a row about
+      somebody marked in the morning and hidden at noon is missing from the
+      payload because the server withheld it.
     - **a day the director settled** (`locked_at`). The same rule the upsert's
       own `WHERE` carries: this panel does not rewrite an override, and deleting
       one would be the loudest form of rewriting it.
@@ -2233,11 +2237,12 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     if decided_only and shift.status == "draft":
         left_out = await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
 
+    unseen = (await stealth_mask(db, foreman)).ids
     await _delete_rows_the_payload_left_out(
         db,
         shift,
         foreman,
-        spared=set(by_worker) | set(off_roster) | set(tombstoned) | undecided,
+        spared=set(by_worker) | set(off_roster) | set(tombstoned) | undecided | unseen,
     )
     return left_out
 

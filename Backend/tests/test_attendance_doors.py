@@ -75,7 +75,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("services/foreman_service.py", "_assert_marked_self"): OWN,
     ("services/foreman_service.py", "get_or_create_shift"): WRITES,
     ("services/foreman_service.py", "_own_entry_into_management"): WRITES,
-    ("services/foreman_service.py", "_upsert_attendance"): WRITES,
     ("services/foreman_service.py", "_delete_rows_the_payload_left_out"): WRITES,
     ("services/foreman_service.py", "mark_everybody_present"): WRITES,
     ("services/foreman_service.py", "clear_attendance"): WRITES,
