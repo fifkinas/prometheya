@@ -153,6 +153,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `scripts/release_version.sh` — «Ю»: the release number `1.MM.NN` for a deploy run, from `VERSION.json` and the run number (`docs/ci.md`)
 - `scripts/check_changes_entry.py` — «Ю»: one warning line when a `main` push touches the product without a `changes.json` entry; never a failure — `is_product`, `missing_entry`
 - `scripts/check_stock_totals.py` — «Ж-4a»: the CI gate that every material's shelves add up to its total and every transfer has two legs that cancel; reads only, exit 1 with the list — `verdict`, `main`
+- `scripts/check_prestart_states.py` - «И-19»: the CI gate that runs `Backend/prestart.sh` on the twelve states a database can be in, on scratch databases `prestart_state_*`, and holds what it did apart from what it said; `--prestart` names another copy of the script (`docs/ci.md`, «A rollback after a migration») - `Bench`, `prove`, `main`
 - `scripts/hik_probe.py` — «ХК-2a»: the read-only probe of the Hik-Connect portal the owner runs on the plant: the token line, the departments with their level, the levels, the persons and whether they carry period fields; «path unknown» per refused step, never a write (`docs/hik-connect.md`) — `probe`, `main`
 - `scripts/godex_bench.py` — «НЛ-0»: a sticker from the plant's own builders, printed on a Godex plugged into the Windows laptop with no driver or queue; the job file and, inside the backend image, the preview; every kind drawn (`--picture`) and the numbered proofs with the unit labels' byte totals («НЛ-1b») — `usb_printers`, `pick_godex`, `write_raw`, `build_sticker`, `drawn_job`, `command_proofs`
 - `scripts/name_fit_report.py` — «НЛ-3b»: read-only, per printer the active cards whose name may not fit its roll, names only — the same answer as «Назви, що не влазять» — `run`
@@ -424,7 +425,7 @@ One script per gate of `.github/workflows/pr.yml`, run from the repo root inside
 - `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
 - `scripts/ci/language.sh` — `check_comment_language.py`, `check_worker_guide.py` («ПГ-5b»); on a `main` push also `check_changes_entry.py` against the commit before it
 - `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
-- `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the stock-totals gate, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
+- `scripts/ci/backend.sh` - requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the stock-totals gate, the migration-repair, start-script («И-19»), backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
 
 ## «Допомога за столом» — the stand and the paper (`scripts/worker_guide/`)
 

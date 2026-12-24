@@ -1,18 +1,22 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
 import { productionApi, StationViewSchema } from '@/api/production.api';
 import PackingStation from './PackingStation';
-import { resetOutboxForTests } from './scanOutbox';
+import { QUEUED_TEXT } from './outboxWords';
+import { outboxState, resetOutboxForTests } from './scanOutbox';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import { tableDayText } from './stationDayText';
 
 // «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
 vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
 
-afterEach(() => resetOutboxForTests());
+afterEach(() => {
+    onlineManager.setOnline(true);
+    return resetOutboxForTests();
+});
 
 /** A scanner's burst at whatever holds the focus, the way a wedge scanner types. */
 function scanBurst(serial: string) {
@@ -76,6 +80,29 @@ describe('PackingStation («ЗВ-3»)', () => {
         scanBurst('0000000025');
 
         expect(await screen.findByText(sentence)).toBeInTheDocument();
+    });
+
+    // «АУ-1»: the query library pauses a write while the browser says «offline»,
+    // so the scan never reached the outbox and died with the page.
+    it('keeps a scan made while the device itself is offline («АУ-1»)', async () => {
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(
+            new NetworkError("Помилка з'єднання з сервером. Перевірте підключення."),
+        );
+        renderStation();
+        onlineManager.setOnline(false);
+
+        scanBurst('0000000041');
+
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+        expect(outboxState().rows).toEqual([
+            expect.objectContaining({
+                serial: '0000000041',
+                workplace_code: 'pack_1',
+                kind: 'scan',
+                client_id: expect.any(String) as unknown,
+                scanned_at: expect.any(String) as unknown,
+            }),
+        ]);
     });
 
     it('reads a station answer from an older server without the packed count', () => {

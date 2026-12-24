@@ -399,6 +399,7 @@ function EditorBody({
     });
 
     const testMutation = useMutation({
+        networkMode: 'always',
         mutationFn: () =>
             labelLayoutsApi.testPrint(detail.kind, {
                 ...roll,

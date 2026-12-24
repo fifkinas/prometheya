@@ -15,7 +15,7 @@ Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution 
 - `secrets.sh` («🔑 No credential in the tree») — `scripts/check_committed_secrets.py` on a depth-1 clone: what is tracked at this commit, not history.
 - `language.sh` («🗣️ Comment language») — `scripts/check_comment_language.py`, then `scripts/check_worker_guide.py` («ПГ-5b»: a screen sentence «Допомога за столом» quotes is gone from its file, a card passed its word budget or names a phone or an address, a picture is missing, or a «Що робити?» names no card — reword the card, rebuild the paper; `docs/stations.md`, «Допомога за столом»); on a `main` push also `scripts/check_changes_entry.py` against `github.event.before` (`CHANGES_BEFORE`, fetched one deep after the checkout): one `::warning::` line when the push touches `Backend/` or `Frontend/src/` (tests, docs and the list itself excluded) without a new entry in `Backend/data/changes.json`. Never a failure — a hotfix must not wait for a sentence.
 - `frontend.sh` («🛡️ Frontend gate») — `npm ci`, `tsc -b --force`, eslint at `--max-warnings=0`, prettier, vitest with the coverage floor (plain `vitest run` on `main`), the production build, `npm audit --omit=dev --audit-level=high`.
-- `backend.sh` («🧪 Backend gate») — the union of what the two hosted backend jobs ran: `check_requirements_sync.py`, DejaVu Sans, `postgresql-client-15`, `openssh-client` and `ffmpeg` from bookworm (ffmpeg since «ЗК-4», 07.12.2026: `tests/test_staff_requests.py` and `tests/test_instructions.py` prove on real bytes that a stored video carries no place, phone or date and keeps its rotation, and without ffmpeg they skip; bookworm's 5.1 passes them, at about 27 s more of apt per run), `pip install -r requirements-dev.txt`, ruff check, ruff format --check, mypy, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_backup_restore.py` (restoring the nightly backup with a client whose major matches the server's), `scripts/check_db_roles.py` (И-8, `docs/database.md`, «Database roles (И-8)»), pip-audit. The install and the audit are plain again: on the morning of 22.10.2026 pillow 13.0.0 reached the freeze through a uv override (`Backend/overrides.txt`) with `--no-deps` installs and a `--no-deps --disable-pip` audit, because rembg ≤ 2.0.85 declared `pillow<13`; that evening rembg 2.0.86 (21.10.2026, declares `pillow<14`) let the plain resolver keep 13.0.0, and the override file, every `--no-deps` and the `--disable-pip` went.
+- `backend.sh` («🧪 Backend gate») — the union of what the two hosted backend jobs ran: `check_requirements_sync.py`, DejaVu Sans, `postgresql-client-15`, `openssh-client` and `ffmpeg` from bookworm (ffmpeg since «ЗК-4», 07.12.2026: `tests/test_staff_requests.py` and `tests/test_instructions.py` prove on real bytes that a stored video carries no place, phone or date and keeps its rotation, and without ffmpeg they skip; bookworm's 5.1 passes them, at about 27 s more of apt per run), `pip install -r requirements-dev.txt`, ruff check, ruff format --check, mypy, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_prestart_states.py` (the container's start script on the twelve states a database can be in, «И-19», 96 s on a quiet laptop and 204 s on a loaded one; below, «A rollback after a migration»), `scripts/check_backup_restore.py` (restoring the nightly backup with a client whose major matches the server's), `scripts/check_db_roles.py` (И-8, `docs/database.md`, «Database roles (И-8)»), pip-audit. The install and the audit are plain again: on the morning of 22.10.2026 pillow 13.0.0 reached the freeze through a uv override (`Backend/overrides.txt`) with `--no-deps` installs and a `--no-deps --disable-pip` audit, because rembg ≤ 2.0.85 declared `pillow<13`; that evening rembg 2.0.86 (21.10.2026, declares `pillow<14`) let the plain resolver keep 13.0.0, and the override file, every `--no-deps` and the `--disable-pip` went.
 
 `CI_STRICT` is `1` on every ref but `main`: there the coverage floor, npm audit and pip-audit block. On `main` (the deploy) they are advisory, because a deploy is an emergency button and whatever is being deployed already passed their blocking copy on `dev`. The blocking pip-audit ignores two ids and audits `requirements.txt`: PYSEC-2026-2132 (click), and since 24.12.2026 CVE-2026-137940 (Pillow's `ImageMath`, no fixed release yet; `tests/test_image_math_unused.py` holds that nothing here calls it, and both go the day a fixed Pillow is out); the fifteen pillow 12.3.0 ignores of 21–22.10.2026 went when pillow moved to 13.0.0. `pull_request` is not a trigger: a pull request's code would run on the production host.
 
@@ -30,12 +30,12 @@ So a gate job is one host step of inline bash, `working-directory: ${{ runner.te
 
 1. a per-run bridge network `ci-<run_id>-<attempt>-<gate>`;
 2. for the backend gate, `postgres:15-alpine` (a random throwaway password, data on `--tmpfs`) and `redis:7-alpine` on that network, **no `-p`** — 5432 and 6379 on the host are production's;
-3. the gate container (`node:24-bookworm` for the frontend, `python:3.11-bookworm` for the rest — `.nvmrc` and `Backend/Dockerfile`'s Python), which `git init`s, fetches `$GITHUB_SHA` at depth 1 with the job's read-only token (`permissions: contents: read`, gone with the job), unsets it and runs `scripts/ci/<gate>.sh` under `timeout 28m`. No host path, no socket, no `--privileged`, no host network; `--cpus 2 --memory 2560m --pids-limit 4096 --security-opt no-new-privileges`; postgres `--cpus 1 --memory 1g`, redis `--cpus 0.5 --memory 128m`. Only two named volumes persist between runs, `ci_npm_cache` and `ci_pip_cache`;
+3. the gate container (`node:24-bookworm` for the frontend, `python:3.11-bookworm` for the rest — `.nvmrc` and `Backend/Dockerfile`'s Python), which `git init`s, fetches `$GITHUB_SHA` at depth 1 with the job's read-only token (`permissions: contents: read`, gone with the job), unsets it and runs `scripts/ci/<gate>.sh` under `timeout 40m`. No host path, no socket, no `--privileged`, no host network; `--cpus 2 --memory 2560m --pids-limit 4096 --security-opt no-new-privileges`; postgres `--cpus 1 --memory 1g`, redis `--cpus 0.5 --memory 128m`. Only two named volumes persist between runs, `ci_npm_cache` and `ci_pip_cache`;
 4. `docker logs -f`, then `docker wait`, and the job fails with the gate's exit code.
 
-An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 30-minute job timeout, and fails if anything labelled with the run's name is left.
+An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 45-minute job timeout, and fails if anything labelled with the run's name is left.
 
-**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports; ≈ 20 min a push, measured on run 289: secrets 11 s, language 10 s, frontend 11 min — vitest 7½ of it on two workers — backend 7½ min), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
+**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports; ≈ 20 min a push, measured on run 289: secrets 11 s, language 10 s, frontend 11 min — vitest 7½ of it on two workers — backend 7½ min; by run 478, 24.12.2026, the two had grown to 20 and 25 min, so with «И-19» the gate's own limit went from 28 to 40 min and the job's from 30 to 45: a limit that is reached stops a deploy with nothing wrong in it), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
 
 **Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
 
@@ -80,7 +80,7 @@ The deploy job runs on the self-hosted runner **at the factory**, and its order 
 3. **check the new image for baked-in secrets** — before anything runs it;
 4. **hand `Backend/logs` to uid 1000** -- once, then a no-op (below, «M2-20i»);
 5. **swap** (`docker compose up -d --remove-orphans`, which recreates only what changed);
-6. **gate on `/health`**, and on failure retag `:previous` back to `:latest`, bring the previous containers up, and say so in Telegram.
+6. **gate on `/health`**, and on failure retag `:previous` back to `:latest`, bring the previous containers up, and say so in Telegram. The database stays as it is: when the failed build's migration has committed, the previous image does not have that revision and starts in `state=unknown-revision`, the old code on the new schema (below, «A rollback after a migration»).
 
 Three things about this are load-bearing and easy to undo by accident:
 
@@ -93,6 +93,50 @@ Three things about this are load-bearing and easy to undo by accident:
 Changing any of these? Rehearse it against a deliberately broken build first, the way this one was: the site must keep answering through the build, the bad image must fail the gate, the rollback must restore health, and `db` and `redis` must come out with the container ids they went in with.
 
 **A build that cannot reach Docker Hub fails at step 2 and leaves the plant as it was.** Run 430 (17.11.2026 22:18) died in «Build new images» on `lookup registry-1.docker.io on 127.0.0.53:53: … i/o timeout`: the server's resolver dropped out for a moment while the gates had passed. Nothing was tagged or swapped, so the plant kept the previous version, and two minutes later `getent hosts registry-1.docker.io` answered from the same box. The repair is a second attempt of the same job, not a code change. The owner presses «Re-run failed jobs», which repeats only «Build & Deploy» because the gates already passed. Without that click, the next push to `main` carries the batch. The session never re-runs or dispatches `deploy.yml` itself.
+
+### A rollback after a migration
+
+«И-19» (25.12.2026, plan P-252). The migrations are inside the image, and a rollback changes only the image. So when a deploy's migration committed and its `/health` then failed, the previous code comes back onto the new schema. Until «И-19» `Backend/prestart.sh` took the revision it did not know for a leftover, stamped the first revision over it and replayed the whole chain; the replay died on a column that already existed and the container restarted for ever. Now every start prints one line, `[PRESTART] state=<state> db=<the rows of alembic_version, or ->`, and the state decides:
+
+| State | What it means | What the script does |
+|---|---|---|
+| `empty` | no schema yet | `alembic upgrade head` |
+| `known` | the database is at a revision of this image | `alembic upgrade head`: nothing at head, the missing migrations behind it |
+| `unstamped` | a schema from before Alembic, with no version row | stamps `c5e4c87f84ab`, then `alembic upgrade head` |
+| `unknown-revision` | the database is at a revision this image does not have | stamps nothing, runs no migration, starts the application |
+| `stamp-lost` | a modern schema whose version row is gone or names the first revision | the same, and prints the repair (`docs/database.md`, «When the stamp is lost») |
+
+A migration that fails still keeps the application from starting, on purpose: the upgrade is one transaction, nothing of it is applied, the previous image knows the revision, and the deploy's rollback is clean.
+
+**A deploy is finished only when its state line says `known`.** Read it after every deploy: `docker logs prometheya_backend 2>&1 | grep -F '[PRESTART] state=' | tail -1`. A green run whose line says `unknown-revision` or `stamp-lost` is not finished, and two roads lead there:
+
+- «Re-run all jobs» on an older run whose image already carries this script. The old code starts on the newer schema, `/health` answers, the run ends green and nothing is written to Telegram.
+- A build with a new migration on a database whose stamp is lost. It starts green with that migration skipped.
+
+The rules that follow:
+
+- **The database does not go back with the image.** After a rolled-back deploy that carried a migration the plant runs the old code on the new schema (`state=unknown-revision`), and the way out is forward: a push to `main` that contains the revision and the cure. Until then a route that needs what the migration changed answers 500; what the old code may write wrong in silence is the rollback line of that migration (`docs/database.md`, «Migrations», rule 5).
+- **Never re-run an older run and never push an older commit.** Neither is a rollback; the deploy's own step 6 is the only one.
+- **Never delete a migration that reached `main`.** A build without the file starts in `unknown-revision`, green, and skips its own new migrations with it.
+- «Re-run failed jobs» only on the newest run of `main`, and only when nothing was swapped (run 430, above).
+- The manual retag of `:previous` (below, «The window», step 6) only when no migration separates the two images.
+- **A stamp written by hand is an entry of the deploy log**: who, when, which revision, where it was read. After it the state line says `known` whatever the truth is.
+
+**A loop made by a script from before «И-19».** The backend restarts, the stamp is now `c5e4c87f84ab` and wrong, and the schema is whole. Two signs, and the first is often gone: `re-stamping baseline` is printed by the first start only, and a container recreated since then has a fresh log. The one that stays is a log with no `[PRESTART] state=` line that ends every start in `column "shift_id" of relation "material_transactions" already exists`.
+
+- **The cure that needs no judgment is forward.** Any build that carries the new script starts in `state=stamp-lost` with the plant working, and its log names the repair and the one case it is exact in.
+- **Faster, with ssh, in one case only:** an older run was re-run, and no deploy that carried a migration had been rolled back before that. Then the image that ran before is tagged `:previous`, and its head is the last revision the database reached.
+  1. `docker run --rm --entrypoint alembic prometheya-backend:previous heads` - the revision is the first word of the line, without the ` (head)` after it.
+  2. `docker tag prometheya-backend:previous prometheya-backend:latest`, and the same for `prometheya-frontend` and `prometheya-bot`; the failed rollback has usually done it.
+  3. `docker compose run --rm --no-deps --entrypoint alembic backend stamp --purge <that revision>`
+  4. `docker compose up -d --no-deps --force-recreate backend frontend bot`
+- **After a failed deploy that carried a migration** no tagged image knows the real revision: it is the head of the build that failed. Only the forward build cures that one.
+
+What is proven and what is not:
+
+- **In the backend gate, on every push:** `scripts/check_prestart_states.py` runs the start script on twelve states of a real Postgres and the printed stamp command with it; in state 3 another session holds the lock of a table, the way a migration cut off by the rollback does, and the script must not wait for it. The check starts the script by its path, and "the application starts" means there that a stand-in ran after it, not the backend.
+- **Once, by hand, on a laptop on 25.12.2026, and by no gate:** the backend image of 11.12.2026 with this script put into it as its entrypoint, on a database nine migrations newer. It said `state=unknown-revision`, the real backend started and `/health` answered 200 within ten seconds. The same image with its old script died on that database with the signs above, and the four `docker` steps cured such a loop (a compose file with the backend alone). So an older backend is known to boot on those nine migrations, not on the next one: that is what the rollback line of a migration answers.
+- **Not run:** a real deploy whose rollback has a migration behind it. The deploy that carries the script has none, and the state line read after that deploy is the proof that the plant's own image starts with it.
 
 ## The containers run as uid 1000 («M2-20i»)
 
@@ -115,7 +159,7 @@ This deploy is the one that recreates `db` and `redis`: a healthcheck and a memo
 3. The speakers: `docker compose exec backend pactl info` answers `Server Name: …` (as uid 1000, through the 0700 socket directory).
 4. A photo on a test card: the background is gone. The first cut-out after a start takes about a minute and a half while numba compiles, as it did as root.
 5. `docker ps` shows db, redis and backend `healthy`; `docker exec prometheya_backend id` reads `uid=1000(app) … 7(lp)`.
-6. If 2, 3 or 4 fails: `docker tag prometheya-backend:previous prometheya-backend:latest && docker tag prometheya-bot:previous prometheya-bot:latest && docker compose up -d --no-deps --force-recreate backend bot`. The previous image runs as root and writes the new logs folder as well.
+6. If 2, 3 or 4 fails: `docker tag prometheya-backend:previous prometheya-backend:latest && docker tag prometheya-bot:previous prometheya-bot:latest && docker compose up -d --no-deps --force-recreate backend bot`. The previous image runs as root and writes the new logs folder as well. By hand like this only when no migration separates the two images (above, «A rollback after a migration»): `git diff --name-only <the sha of the previous image> <the sha that runs> -- Backend/alembic` prints nothing.
 
 ## Node version
 

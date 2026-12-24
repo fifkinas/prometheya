@@ -90,6 +90,11 @@ python scripts/check_stock_totals.py
 step "Migrations survive a damaged database"
 python scripts/check_migration_repairs.py
 
+# «И-19»: a rollback after a deploy with a migration starts an image older than
+# its database. The start script must leave that database alone and still start.
+step "The start script survives every database state"
+python scripts/check_prestart_states.py
+
 step "The backup restores"
 python scripts/check_backup_restore.py
 

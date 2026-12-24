@@ -121,6 +121,10 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
     }, []);
 
     const seat = useMutation({
+        // «АУ-1»: a badge read offline is refused now. Paused, it blocked every
+        // later badge and took the table when the link came back, for somebody
+        // who may have gone home.
+        networkMode: 'always',
         /** `displaceFor` null: take a free table. A sitting's id: displace that person only. */
         mutationFn: ({
             badge,

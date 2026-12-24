@@ -310,6 +310,7 @@ export default function PrintersTab() {
 
     // The proof beside the switch: that kind's own sticker, drawn, on its printer.
     const testKindMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ kind }: { kind: LabelKindRow }) =>
             staffApi.testPrintKind(kind.printer_code, kind.code),
         onSuccess: (res, { kind }) => {
@@ -327,6 +328,7 @@ export default function PrintersTab() {
     // reporting the queue, because «Готово» that means «queued» is exactly the
     // answer that made three dead printers look healthy.
     const testMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ code, mode }: { code: string; mode: TestPrintMode | undefined }) =>
             staffApi.testPrint(code, mode),
         onSuccess: (res, { mode }) => {

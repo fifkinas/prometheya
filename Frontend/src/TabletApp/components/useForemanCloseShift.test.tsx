@@ -12,19 +12,24 @@
  * answer from the server, whatever its number, is news for the person holding
  * the tablet.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
 import { foremanKeys } from '@/api/queryKeys';
 import * as idb from 'idb-keyval';
 import { UNDECIDED_REFRESH_MS, useForemanDashboard } from './useForemanDashboard';
 
 const syncShift = vi.fn();
 // A mark the server took: the hook's own `onSettled` is what is under test.
-const updateAttendance = vi.fn((_payload: unknown, options?: { onSettled?: () => void }) =>
+interface MarkOptions {
+    onSettled?: () => void;
+    onError?: (error: Error) => void;
+}
+const updateAttendance = vi.fn((_payload: unknown, options?: MarkOptions) =>
     options?.onSettled?.(),
 );
 // Whether the server's book says it hands in only decided rows, and its count.
@@ -52,14 +57,22 @@ vi.mock('@/features/foreman/api/foremanQueries', () => ({
     useShiftDayQuery: () => ({ data: undefined }),
 }));
 
-vi.mock('@/features/foreman/api/foremanMutations', () => ({
-    useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
-    useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
-    useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
-    useSyncShiftMutation: () => ({ mutateAsync: syncShift }),
-    useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
-    useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
-}));
+// The real mutation, for the one question a stub cannot answer: does React
+// Query call it at all while the device says it is offline («АУ-1»)?
+let realSync = false;
+
+vi.mock('@/features/foreman/api/foremanMutations', async (importOriginal) => {
+    const { useSyncShiftMutation: original } =
+        await importOriginal<typeof import('@/features/foreman/api/foremanMutations')>();
+    return {
+        useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
+        useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
+        useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
+        useSyncShiftMutation: () => (realSync ? original() : { mutateAsync: syncShift }),
+        useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+        useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
+    };
+});
 
 vi.mock('@/components/ui', () => ({ useConfirm: () => () => Promise.resolve(true) }));
 
@@ -91,8 +104,10 @@ beforeEach(() => {
     shiftStatus = 'draft';
     decidedOnly = false;
     undecidedCount = 108;
+    realSync = false;
     syncShift.mockResolvedValue({ status: 'success' });
 });
+afterEach(() => onlineManager.setOnline(true));
 
 describe('a report the server refused is not reported as submitted', () => {
     it("repeats the refusal in the server's own words", async () => {
@@ -161,6 +176,33 @@ describe('a report that never reached the server is kept', () => {
                 expect.objectContaining({ foreman_code: 'F1' }),
             ]),
         );
+    });
+
+    it('is queued while the device itself is offline, and not sent twice when the link is back («АУ-1»)', async () => {
+        realSync = true;
+        const send = vi
+            .spyOn(foremanApi, 'syncShift')
+            .mockRejectedValue(new NetworkError("Немає зв'язку із сервером"));
+        const { result, queryClient } = renderDashboardHook();
+        onlineManager.setOnline(false);
+
+        act(() => void result.current.actions.executeCloseShift());
+
+        await waitFor(() =>
+            expect(queued()).toEqual([expect.objectContaining({ foreman_code: 'F1' })]),
+        );
+        await waitFor(() =>
+            expect(result.current.state.statusMsg.text).toBe(
+                'Немає мережі: звіт збережено на цьому пристрої',
+            ),
+        );
+        expect(cachedStatus(queryClient)).toBe('closed');
+        // The queue sends it from here; nothing of the press itself is left over.
+        await act(async () => {
+            onlineManager.setOnline(true);
+            await queryClient.resumePausedMutations();
+        });
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -281,5 +323,51 @@ describe('the count of untouched people follows the marks', () => {
         expect(updateAttendance).toHaveBeenCalledTimes(1);
         expect(updateAttendance.mock.calls[0]?.[1]).not.toHaveProperty('onSettled');
         expect(invalidate).not.toHaveBeenCalled();
+    });
+});
+
+// «АУ-1»: the save bar draws these lines now, so one that outlives its press
+// is a wrong statement on the screen.
+describe('a line about a mark lives as long as it is true («АУ-1»)', () => {
+    const LOCKED = 'Відмітку закріпило керівництво - змінити не можна';
+    const refuseNextMark = () =>
+        updateAttendance.mockImplementationOnce((_payload, options) =>
+            options?.onError?.(new ApiError(409, { detail: LOCKED })),
+        );
+
+    it('goes with the next tap', () => {
+        const { result } = renderDashboardHook();
+        refuseNextMark();
+        act(() => result.current.actions.toggleAttendance(5));
+        expect(result.current.state.statusMsg.text).toBe(LOCKED);
+
+        act(() => result.current.actions.toggleAttendance(5));
+
+        expect(result.current.state.statusMsg.text).toBe('');
+    });
+
+    it('does not take the answer of «Зберегти зміну» with it', async () => {
+        syncShift.mockRejectedValue(new ApiError(500, { detail: 'Internal Server Error' }));
+        const { result } = renderDashboardHook();
+        await act(() => result.current.actions.executeCloseShift());
+
+        act(() => result.current.actions.toggleAttendance(5));
+
+        expect(result.current.state.statusMsg.text).toBe(
+            'Сервер не відповів. Спробуйте здати звіт ще раз.',
+        );
+    });
+
+    it('goes once the shift is recalled, together with the refusal of the last close', async () => {
+        shiftStatus = 'closed';
+        syncShift.mockRejectedValue(new ApiError(409, { detail: 'Зміну вже здано' }));
+        const { result, rerender } = renderDashboardHook();
+        await act(() => result.current.actions.executeCloseShift());
+        expect(result.current.state.statusMsg.text).toBe('Зміну вже здано');
+
+        shiftStatus = 'draft';
+        rerender();
+
+        expect(result.current.state.statusMsg.text).toBe('');
     });
 });

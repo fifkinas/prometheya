@@ -217,6 +217,7 @@ function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) =
         void queryClient.invalidateQueries({ queryKey: productionKeys.labelRuns() });
     };
     const press = useMutation({
+        networkMode: 'always',
         mutationFn: (action: PanelPress) =>
             action === 'resume'
                 ? productionApi.continuePanelLabelRun(runId)

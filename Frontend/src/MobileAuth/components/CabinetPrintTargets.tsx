@@ -87,6 +87,7 @@ export function CabinetPrintTargets({
     // sticker came out of a printer somewhere, and the person holding the
     // phone has to know which one to walk to.
     const badgeMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ id }: { id: number; name: string }) => staffApi.printBadge(id),
     });
 

@@ -5,6 +5,7 @@ import { transfersInFlight } from '@/lib/transfers';
 import {
     ApiError,
     MAX_UPLOAD_BYTES,
+    NOT_SENT_OFFLINE,
     announcePromotionPending,
     api,
     expectSessionDeath,
@@ -322,6 +323,67 @@ describe('request deadline', () => {
 
         controller.abort();
         await settled;
+    });
+
+    /**
+     * «АУ-1»: with the device itself offline nothing has left it, so the
+     * sentence says exactly that and what to do. The judgement is made as the
+     * request starts: a link lost halfway may have taken the request with it.
+     */
+    it('a write started offline says nothing was sent, and to try again', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+        await expect(api.post('/api/v1/production/units', {})).rejects.toThrow(NOT_SENT_OFFLINE);
+        // A read sends nothing anybody would repeat by hand.
+        await expect(api.get('/api/v1/admin/workers')).rejects.toThrow(
+            "Помилка з'єднання з сервером",
+        );
+        online.mockRestore();
+    });
+
+    /**
+     * A truly offline fetch fails at once. One that ran its whole time was in
+     * the air, whatever the browser said as it started, so the server may have
+     * the print or the movement already.
+     */
+    it('a write that ran out its deadline never claims that nothing was sent', async () => {
+        vi.useFakeTimers();
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockImplementation(
+                (_url: string, init: RequestInit) =>
+                    new Promise((_resolve, reject) => {
+                        init.signal?.addEventListener('abort', () =>
+                            reject(new DOMException('aborted', 'AbortError')),
+                        );
+                    }),
+            ),
+        );
+
+        const settled = expect(api.post('/api/v1/production/units', {})).rejects.toThrow(
+            'Сервер не відповідає',
+        );
+        await vi.advanceTimersByTimeAsync(120_000);
+        await settled;
+        online.mockRestore();
+    });
+
+    it('a link lost on the way does not claim that nothing was sent', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockImplementation(() => {
+                online.mockReturnValue(false);
+                return Promise.reject(new TypeError('Failed to fetch'));
+            }),
+        );
+
+        await expect(api.post('/api/v1/production/units', {})).rejects.toThrow(
+            "Помилка з'єднання з сервером",
+        );
+        online.mockRestore();
     });
 
     /**
