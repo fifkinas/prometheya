@@ -71,7 +71,9 @@ export function playLine(slot: AnnouncementSlot, now: string): PlayLine {
                 text: `Відтворено ${formatStartDate(dayOf(last.at))} о ${clockOf(last.at)}${off}`,
             };
         }
-        if (slot.play_on < today) {
+        // Only while it is still on: an ok play switches the slot off, so one
+        // that is off sounded, or somebody called it off.
+        if (slot.enabled && slot.play_on < today) {
             return {
                 tone: 'danger',
                 text: `${day} о ${slot.time} не відтворено - дата минула`,
@@ -82,9 +84,14 @@ export function playLine(slot: AnnouncementSlot, now: string): PlayLine {
     // A play since the missed minute, by hand, is the newer news of the two.
     const sinceItsMinute = last !== null && last.at.slice(0, 16) >= `${today}T${slot.time}`;
     if (slot.missed_today && !sinceItsMinute) {
+        // A slot for one day is also missed when its recording came too late.
+        const why =
+            slot.play_on === null
+                ? 'сервер у цю хвилину не працював'
+                : 'сервер не працював або запису ще не було';
         return {
             tone: 'danger',
-            text: `Сьогодні о ${slot.time} не відтворено: сервер у цю хвилину не працював.`,
+            text: `Сьогодні о ${slot.time} не відтворено: ${why}.`,
         };
     }
     if (last === null) return { tone: 'quiet', text: 'Ще не відтворювалось.' };
