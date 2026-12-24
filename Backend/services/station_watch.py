@@ -189,10 +189,12 @@ async def watch_stations(now: datetime | None = None) -> int:
             else list(
                 (
                     await db.execute(
-                        select(StationTablet).where(
+                        select(StationTablet)
+                        .where(
                             StationTablet.offline_notified_at.is_(None),
                             StationTablet.last_seen_at < cutoff,
                         )
+                        .order_by(StationTablet.id)
                     )
                 ).scalars()
             )
@@ -204,13 +206,17 @@ async def watch_stations(now: datetime | None = None) -> int:
         pcs = list(
             (
                 await db.execute(
-                    select(PrintAgent).where(
+                    # By id: devices silent since the same second are named in
+                    # one order, not in whatever order the rows lie on disk.
+                    select(PrintAgent)
+                    .where(
                         PrintAgent.key_hash.is_not(None),
                         PrintAgent.revoked_at.is_(None),
                         PrintAgent.offline_notified_at.is_(None),
                         PrintAgent.last_seen_at.is_not(None),
                         PrintAgent.last_seen_at < cutoff,
                     )
+                    .order_by(PrintAgent.id)
                 )
             ).scalars()
         )

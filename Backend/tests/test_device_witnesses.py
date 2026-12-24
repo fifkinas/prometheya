@@ -265,6 +265,24 @@ async def test_5_every_device_silent_within_a_minute_is_one_message(db, told):
 
 
 @pytest.mark.asyncio
+async def test_5b_devices_silent_since_the_same_second_are_named_in_one_order(db, told):
+    """The dev gate of 24.12.2026 (run 812) drew «station-2» first: the rows came
+    in the order they lay on disk, and an update moves a row to the end."""
+    hall = Hall(db, told)
+    first, second = await hall.pc("station-1"), await hall.pc("station-2")
+    for device in (first, second):
+        device.silent_from = at(10, 0, 1)
+    assert await hall.run(at(9, 30), at(10, 5)) == 0
+    assert first.row.last_seen_at == second.row.last_seen_at
+
+    first.row.hostname = "station-01"
+    await db.flush()
+
+    assert await hall.run(at(10, 6), at(10, 6)) == 2
+    assert "ПК «station-01», ПК «station-2»" in hall.sent[0][1]
+
+
+@pytest.mark.asyncio
 async def test_6_four_of_ten_silent_together_while_six_poll_is_one_message(db, told):
     hall = Hall(db, told)
     devices = [await hall.pc(f"station-{n}") for n in range(1, 11)]
