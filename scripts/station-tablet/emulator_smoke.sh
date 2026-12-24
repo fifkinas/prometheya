@@ -411,16 +411,18 @@ s10() {
     wait_for 20 not_in_front || bad+="the Home key did not leave the shell; "
     sleep 2
     LAUNCHER=$(front_now)
+    # So that its absence after the restart below says something.
+    { [[ -n "$LAUNCHER" ]] && launcher_open; } || bad+="the launcher in front is not in Android's own list: $LAUNCHER; "
     adb_sh input keyevent KEYCODE_HOME > /dev/null
     sleep 4
     not_in_front || bad+="the Home key on the launcher came back to the shell; "
     wait_for 210 window_closed_again || bad+="after the window: $(window_says); "
 
-    # The launcher the window opened is still there, behind the locked shell. A crash of the
-    # shell must bring the shell back by itself, not leave Android's desktop: no start here.
+    # The launcher the window opened is still there, behind the locked shell. A shell that died
+    # must come back by itself, not leave Android's desktop: no start here.
     kill_shell || bad+="the locked shell's process was not killed; "
     sleep 3
-    wait_for 60 locked_and_home || bad+="after a crash of the locked shell: $(window_says), in front $(front_now); "
+    wait_for 60 locked_and_home || bad+="after the locked shell was killed: $(window_says), in front $(front_now); "
 
     control '{"command": "open_tablet", "minutes": 2}'
     if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 unlocked && kill_shell; then
@@ -447,7 +449,6 @@ s10() {
         if wait_boot 600; then
             start_logcat 3
             wait_for 180 window_closed_again || bad+="after a restart inside the window: $(window_says); "
-            [[ -n "$LAUNCHER" ]] || bad+="no launcher was seen in the first window; "
             launcher_open && bad+="after a restart inside the window Android opened $LAUNCHER; "
         else
             bad+="the emulator did not boot again after a restart inside the window; "
@@ -457,7 +458,7 @@ s10() {
     fi
     dump activity s10
     if [[ -z "$bad" ]]; then
-        record S10 PASS "in the window: unlocked, HOME still ours, the Home key leads to $LAUNCHER, location settings open; after its end locked, in front, location settings shut; a crash after it brings the locked shell back by itself; the same after a process killed inside it; after a restart inside it the shell alone came up, locked"
+        record S10 PASS "in the window: unlocked, HOME still ours, the Home key leads to $LAUNCHER, location settings open; after its end locked, in front, location settings shut; the locked shell killed after it comes back by itself; the same after a process killed inside it; after a restart inside it the shell alone came up, locked"
     else
         record S10 FAIL "$bad"
         shell_story "$since"
@@ -493,6 +494,12 @@ seven_taps() {
     log "seven taps in the corner took $((($(date +%s%N) - started) / 1000000)) ms"
     on_screen pin_title
 }
+# digit_reaches_page: the page has the focus back, so a scan lands in it and in no box.
+digit_reaches_page() {
+    adb_sh input keyevent KEYCODE_7 > /dev/null
+    sleep 1
+    reading_quiet typed
+}
 s11() {
     local bad="" since
     since=$(device_clock)
@@ -510,12 +517,16 @@ s11() {
         wait_for 60 reading_quiet offline || bad+="no page from the cache without the server: $(reading offline); "
         wait_for 30 not_on_screen offline_title || bad+="the «no server» card is up, so this proves nothing of the corner; "
         if wait_for 60 seven_taps; then
-            on_screen offline_title && bad+="the PIN box over a loaded page speaks of a lost server; "
+            wait_for 10 not_on_screen offline_title || bad+="the PIN box over a loaded page speaks of a lost server; "
+            adb_sh input keyevent KEYCODE_7 > /dev/null
+            sleep 2
+            reading_quiet typed && bad+="a digit typed into the PIN box reached the page; "
             on_screen pin_cancel || bad+="no «Скасувати» on the PIN box; "
             # $BUTTON is «x y».
             # shellcheck disable=SC2086
             adb_sh input tap $BUTTON > /dev/null
-            wait_for 30 not_on_screen pin_title || bad+="«Скасувати» did not give the page back; "
+            wait_for 30 not_on_screen pin_title || bad+="«Скасувати» did not close the PIN box; "
+            wait_for 20 digit_reaches_page || bad+="after «Скасувати» a scanner's digit does not reach the page; "
         else
             bad+="seven taps in the corner did not open the PIN box; "
         fi
@@ -527,7 +538,7 @@ s11() {
     control '{"keep_page": false}'
     dump activity s11
     if [[ -z "$bad" ]]; then
-        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it, «Скасувати» gave the page back"
+        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it, «Скасувати» gave the page back, and a digit typed then reached it"
     else
         record S11 FAIL "$bad"
         shell_story "$since"

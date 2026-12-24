@@ -445,6 +445,14 @@ class Routes(unittest.TestCase):
         self.client.post("/smoke/control", {"down": False})
         self.assertEqual(self.client.post(beat, beat_body())[0], 200)
 
+    def test_a_digit_the_page_took_is_read_while_the_site_is_down(self):
+        self.client.post("/smoke/control", {"down": True})
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot())[0])
+        with self.assertRaises(OSError):
+            self.client.post("/smoke/key", {})
+        self.assertTrue(smoke_stub.typed_reading(self.state.snapshot())[0])
+        self.assertIn('post("/smoke/key"', smoke_stub.PAGE)
+
     def test_the_browser_may_keep_the_station_page_only_when_told(self):
         def cache(path: str) -> list[str]:
             return self.client.get(path)[2].get_all("Cache-Control")

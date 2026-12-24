@@ -275,6 +275,10 @@ PAGE = """<!doctype html>
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
     return;
   }
+  // A scanner is a keyboard: a digit reaches the page only while the page has the focus.
+  document.addEventListener("keydown", function (e) {
+    if (/^[0-9]$/.test(e.key)) post("/smoke/key", {});
+  });
   var next = 0;
   var waiting = {};
   port.onmessage = function (event) {
@@ -801,6 +805,13 @@ def offline_reading(state: dict) -> tuple[bool, str]:
     )
 
 
+def typed_reading(state: dict) -> tuple[bool, str]:
+    """S11: digits the page took while the site was away, so no box of the shell's had the focus."""
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    took = sum(u.get("path") == "/smoke/key" for u in unanswered)
+    return took > 0, f"the page took {took} digits"
+
+
 def centre(window: str, text: str) -> tuple[int, int] | None:
     """S9, S11: the middle of the view saying [text] in a `uiautomator dump`, or None."""
     try:
@@ -908,6 +919,8 @@ def _read(argv: list[str]) -> int:
         holds, detail = kept_reading(state)
     elif name == "offline":
         holds, detail = offline_reading(state)
+    elif name == "typed":
+        holds, detail = typed_reading(state)
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -926,8 +939,8 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served|kept|offline <state.json>, version <state.json> <code>, "
-        "or acked <state.json> <kind> <count>",
+        help="table|gate|served|kept|offline|typed <state.json>, "
+        "version <state.json> <code>, or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")
     middle.add_argument("window", type=Path)

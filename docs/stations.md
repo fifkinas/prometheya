@@ -450,7 +450,9 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   tablet that is out of the lock task with no door open. The app is HOME: a crash or a
   reboot comes back to it. After a crash Android shows what is left on the home screen, and once
   door 1 was used that is the launcher; so the keep-alive service, which Android starts again by
-  itself a second or two later, opens the shell's screen (`KeepAliveService`, 24.12.2026).
+  itself a second or two later, opens the shell's screen (`KeepAliveService`, 24.12.2026). A shell that
+  crashes twice within a minute is not started again by Android (its own rule, not tried here): then
+  the Home button or a restart brings it back.
 - **The focus rule** (P-150 D1). The WebView takes the focus after every resume, every window
   focus and after the card closes, and a key that arrives while it is unfocused gives it the
   focus first.
@@ -731,7 +733,9 @@ and Home, within two minutes no location permission for the shell in the setting
 shell inside the window and returns to it after the end; 9 restarted from the power menu inside the
 window, the tablet comes up with the shell and never shows Android's desktop; 10 with the router's Wi-Fi
 off, seven taps in the top left corner open the PIN box over the page, and the Wi-Fi card joins a network;
-11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start.
+11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start
+(adb over Wi-Fi, the restart cuts a cable); 12 with the scanner in the hub, the touch keyboard comes up for
+the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot).
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -761,7 +765,7 @@ after the window comes back by itself, locked; `adb reboot`
 inside a third window with the launcher in front brings up the shell alone, locked, and the launcher is
 never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser keep its page and stops
 answering, the shell started again shows the page with no server and no card, seven taps in the corner
-open the PIN box, «Скасувати» gives the page back (the plant's page comes from a service worker, which
+open the PIN box, «Скасувати» gives the page back and a digit typed then reaches it (the plant's page comes from a service worker, which
 `http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job

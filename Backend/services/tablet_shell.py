@@ -227,7 +227,7 @@ def note_access_point(device_id: str, ap: object, battery_status: object = UNSAI
     Never one per beat, and never a refusal: `ap` comes in any shape, and anything but
     an object is «none». A place gone or back, and one kept past an hour, are changes
     too. An older shell, which says neither, writes nothing. Kept in memory: a restart
-    writes each tablet once more.
+    writes each tablet once more, twice when its own ask, which has no battery, came first.
     """
     before = _access_points.get(device_id)
     if battery_status is UNSAID:
