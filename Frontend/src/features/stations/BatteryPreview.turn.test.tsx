@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useImperativeHandle, type Ref } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useImperativeHandle, type Ref } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModelTurn } from '@/features/catalog-media/ModelViewer';
@@ -11,6 +11,8 @@ import BatteryPreview from './BatteryPreview';
  * WebGL) by one that reports every turn it was asked for.
  */
 const turned = vi.fn<(url: string, dx: number) => void>();
+/** The address whose viewer throws, the way a refused WebGL context does. */
+const broken = vi.hoisted(() => ({ url: '' }));
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
     default: function Viewer({
         ref,
@@ -22,6 +24,9 @@ vi.mock('@/features/catalog-media/ModelViewer', () => ({
         still?: string;
     }) {
         useImperativeHandle(ref, () => ({ turnBy: (dx: number) => turned(url, dx) }), [url]);
+        useEffect(() => {
+            if (broken.url === url) throw new Error('Error creating WebGL context.');
+        }, [url]);
         return (
             <div data-testid="model-viewer" data-still={still ?? ''}>
                 {url}
@@ -54,7 +59,10 @@ function drag(target: HTMLElement, points: [[number, number], ...[number, number
 const total = (url = URL) =>
     turned.mock.calls.filter(([of]) => of === url).reduce((sum, [, dx]) => sum + dx, 0);
 
-beforeEach(() => turned.mockClear());
+beforeEach(() => {
+    turned.mockClear();
+    broken.url = '';
+});
 
 describe('a finger on the model beside a card («Р-27z-3»)', () => {
     it('turns the model in place on a sideways drag and does not open the whole screen', async () => {
@@ -184,6 +192,60 @@ describe('a finger on the model beside a card («Р-27z-3»)', () => {
         expect(
             within(screen.getByRole('dialog', { name: NAME })).getByTestId('model-viewer'),
         ).toHaveTextContent(URL);
+    });
+
+    it('a mouse let go outside the picture does not turn the model when it comes back', async () => {
+        render(<BatteryPreview batteryId={7} name={NAME} media={MODEL} fill />);
+        await screen.findByTestId('model-viewer');
+        const at = (clientX: number, buttons: number) => ({
+            pointerId: 1,
+            pointerType: 'mouse',
+            clientX,
+            clientY: 100,
+            buttons,
+        });
+
+        fireEvent.pointerDown(button(), at(100, 1));
+        fireEvent.pointerMove(button(), at(160, 0));
+        expect(turned).not.toHaveBeenCalled();
+
+        fireEvent.pointerDown(button(), at(100, 1));
+        fireEvent.pointerMove(button(), at(160, 1));
+        expect(total()).toBe(60);
+    });
+
+    it('a viewer that throws costs the model alone: its picture, and the next article opens', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        broken.url = URL;
+        const { container, rerender } = render(
+            <BatteryPreview batteryId={7} name={NAME} media={MODEL} fill />,
+        );
+
+        await waitFor(() =>
+            expect(container.querySelector(`img[src="${STILL}"]`)).toBeInTheDocument(),
+        );
+        expect(screen.queryByTestId('model-viewer')).toBeNull();
+        expect(button()).toBeInTheDocument();
+
+        rerender(<BatteryPreview batteryId={8} name="Інша" media={MODEL} fill />);
+        expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
+    });
+
+    it('says so when the model that threw has no picture', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        broken.url = URL;
+        render(
+            <BatteryPreview
+                batteryId={7}
+                name={NAME}
+                media={{ ...MODEL, model3d_thumb: null }}
+                wide
+            />,
+        );
+
+        expect(await screen.findByText('Модель не відкрилася')).toBeInTheDocument();
     });
 
     it('leaves a photograph as it was: every press opens it', () => {

@@ -69,6 +69,12 @@ export function useDragToTurn(
             onPointerMove: (event) => {
                 const current = press.current;
                 if (current?.id !== event.pointerId) return;
+                if (event.pointerType === 'mouse' && event.buttons === 0) {
+                    // Let go outside the picture before it was a drag: nothing
+                    // held the pointer, so its end never arrived here.
+                    press.current = null;
+                    return;
+                }
                 if (current.course === 'undecided') {
                     const across = Math.abs(event.clientX - current.startX);
                     const along = Math.abs(event.clientY - current.startY);

@@ -7,6 +7,8 @@ import { log } from '@/lib/log';
 interface Props {
     /** The card's own title, as the person sees it above the card. */
     name: string;
+    /** What stands in the card's place instead of the sentence with its button. */
+    fallback?: ReactNode;
     children: ReactNode;
 }
 
@@ -40,6 +42,7 @@ export class CardBoundary extends Component<Props, State> {
 
     public override render() {
         if (!this.state.failed) return this.props.children;
+        if (this.props.fallback !== undefined) return this.props.fallback;
         return (
             <div
                 role="alert"

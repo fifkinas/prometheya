@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -20,12 +20,17 @@ const read = (name: string) => readFileSync(resolve(process.cwd(), name), 'utf8'
 /** The first folder of every named location that nginx answers from its own disk. */
 function staticFolders(conf: string): string[] {
     const blocks = conf.matchAll(
-        /location (?:=|\^~) \/([a-z]+)\/? \{([^}]*(?:\{[^}]*\}[^}]*)*)\}/g,
+        /location\s+(?:(?:=|\^~)\s+)?\/([\w-]+)[^\s{]*\s*\{([^}]*(?:\{[^}]*\}[^}]*)*)\}/g,
     );
     return [...blocks]
-        .filter(([, , body]) => /root\s+\/usr\/share\/nginx\/html;/.test(body ?? ''))
+        .filter(([, , body]) => /\b(?:root|alias)\s+\/usr\/share\/nginx\/html\b/.test(body ?? ''))
         .map(([, folder]) => folder ?? '');
 }
+
+/** The folders of `public/` with a page or a file of their own; the fonts are the app's. */
+const publicFolders = readdirSync(resolve(process.cwd(), 'public'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== 'fonts')
+    .map((entry) => entry.name);
 
 function denylist(): RegExp[] {
     const list = /navigateFallbackDenylist: \[([\s\S]*?)\n\s*\],/.exec(read('vite.config.ts'));
@@ -34,10 +39,22 @@ function denylist(): RegExp[] {
 }
 
 const folders = [
-    ...new Set([...staticFolders(read('nginx.conf')), ...staticFolders(read('nginx-ssl.conf'))]),
+    ...new Set([
+        ...staticFolders(read('nginx.conf')),
+        ...staticFolders(read('nginx-ssl.conf')),
+        ...publicFolders,
+    ]),
 ];
 
 describe('static pages beside the app', () => {
+    it('sees a location however it is written', () => {
+        const at = (line: string) => staticFolders(`${line} {\n  root /usr/share/nginx/html;\n}\n`);
+        expect(at('location /guide/')).toEqual(['guide']);
+        expect(at('location = /guide-2')).toEqual(['guide-2']);
+        expect(at('location ^~ /guide/deep/')).toEqual(['guide']);
+        expect(at('location /')).toEqual([]);
+    });
+
     it('reads the folders and the list it compares', () => {
         expect(folders).toEqual(expect.arrayContaining(['kiosk', 'planshet', 'skaner']));
         expect(denylist().length).toBeGreaterThanOrEqual(5);
