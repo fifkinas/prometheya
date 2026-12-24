@@ -5,7 +5,8 @@
 # «The emulator smoke («Т-14e»)».
 #
 #   emulator_smoke.sh boot   makes the AVD and starts the emulator in the background
-#   emulator_smoke.sh run    waits for the boot, starts the stub site, runs S1-S8,
+#   emulator_smoke.sh run    waits for the boot, starts the stub site, runs S1-S7,
+#                            S10, S9 and S8 last (it reads the whole run's logcat),
 #                            prints PASS or FAIL per check and exits 1 on any FAIL
 #
 # Environment (all required):
@@ -19,8 +20,9 @@
 #   SMOKE_RESTRICTIONS  Restrictions.always(<sdk>, release = false), one per line
 #
 # Tools: avdmanager, apkanalyzer (cmdline-tools), emulator, adb -- the SDK's own.
-# Nothing touches the screen: no tap, no key, no swipe once the shell runs, so
-# every wake and every relock below is the shell's own doing.
+# S1-S8 touch nothing: no tap, no key, no swipe once the shell runs, so every wake
+# and every relock there is the shell's own doing. S10 presses Home once in the open
+# window, and S9 holds the retire card's button, as the person at the tablet does.
 
 set -uo pipefail
 
@@ -148,6 +150,68 @@ awake_locked_in_front() { awake && locked && in_front; }
 installed_code() { adb_sh dumpsys package "$PKG" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1; }
 has_code() { [[ "$(installed_code)" == "$1" ]]; }
 
+# A «not» is proved by an answer: silence from adb, or Android's own chooser, is no launcher.
+adb_alive() { [[ "$(adb_sh echo up)" == "up" ]]; }
+home_is_not_ours() {
+    local home
+    home=$(home_now)
+    [[ "$home" == */* && "$home" != "$PKG"/* && "$home" != android/* ]]
+}
+# After «Зняти кіоск» on Android 14 the resolver still names the shell: copies of its HOME
+# preference that no call of the owner's removes (OwnerCalls.kt). There the shell hands Home
+# on, and the Home key is the check; from Android 15 both hold.
+home_given_up() { ((SMOKE_API <= 34)) || home_is_not_ours; }
+home_now() {
+    adb_sh cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1
+}
+is_owner() { adb_sh dumpsys device_policy | grep "package=$PKG" > /dev/null; }
+not_owner() { adb_alive && ! is_owner; }
+unlocked() { [[ "$(lock_state)" == "NONE" ]]; }
+not_in_front() { adb_alive && ! in_front; }
+locked_and_home() { locked_in_front && home_is_ours; }
+# location_shut: `no_config_location` is in force, read as S7 reads its list.
+location_shut() {
+    adb_sh dumpsys device_policy > "$SMOKE_OUT/dumpsys-device_policy-now.txt"
+    adb_sh dumpsys user > "$SMOKE_OUT/dumpsys-user-now.txt"
+    echo no_config_location > "$SMOKE_OUT/one-restriction.txt"
+    python3 "$STUB" restrictions "$SMOKE_OUT/one-restriction.txt" \
+        "$SMOKE_OUT/dumpsys-device_policy-now.txt" "$SMOKE_OUT/dumpsys-user-now.txt" > /dev/null
+}
+location_open() { adb_alive && ! location_shut; }
+location_mode() { adb_sh settings get secure location_mode; }
+place_granted() { adb_sh dumpsys package "$PKG" | grep 'ACCESS_FINE_LOCATION: granted=true' > /dev/null; }
+place_not_granted() {
+    adb_sh dumpsys package "$PKG" | grep 'ACCESS_FINE_LOCATION: granted=false' > /dev/null && ! place_granted
+}
+# kill_shell: the process dies as it does when Android takes its memory back; `am
+# force-stop` would drop its alarms too. The system images are userdebug: `su 0` works.
+KILLED=""
+killed_gone() { adb_alive && ! adb_sh pidof "$PKG" | grep -w "$KILLED" > /dev/null; }
+kill_shell() {
+    KILLED=$(adb_sh pidof "$PKG" | awk '{print $1}')
+    [[ -n "$KILLED" ]] || return 1
+    adb_sh su 0 kill -9 "$KILLED"
+    log "killed the shell's process $KILLED"
+    wait_for 15 killed_gone
+}
+# A start sent while Android still clears a killed process is handed to the dying screen and
+# lost with it (run 27, API 34: 12 ms after the kill), so it is sent until the shell is in front.
+started_again() {
+    in_front && return 0
+    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+    in_front
+}
+
+# shell_story <since>: what the shell and Android's own starter said of it, from the smoke's
+# clock <since> on, into the job's log: the artifact is not at hand where the log is.
+shell_story() {
+    log "the shell's own story since $1:"
+    cat "$SMOKE_OUT"/logcat-*.txt | awk -v since="$1" '$2 >= since' \
+        | grep -E "PrometheyaKiosk|(ActivityManager|ActivityTaskManager|LockTaskController|DevicePolicyManager).*$PKG" \
+        | tail -n 70 | cut -c1-260 | sed 's/^/  | /'
+}
+device_clock() { adb_sh date +%H:%M:%S; }
+
 # manifest <apk> <what>: read from the APK itself, never from a copy of the manifest.
 manifest() {
     "$TOOLS/apkanalyzer" manifest print "$1" | python3 -c '
@@ -174,6 +238,7 @@ elif what == "version":
 ' "$2"
 }
 
+CHECKS=(S1 S2 S3 S4 S5 S6 S7 S8 S9 S10)
 declare -A RESULT DETAIL
 record() {
     RESULT[$1]=$2
@@ -184,7 +249,7 @@ NOT_PROVABLE=()
 
 dump() { adb_sh dumpsys "$1" > "$SMOKE_OUT/dumpsys-$1-$2.txt"; }
 
-# -- S1-S8 ---------------------------------------------------------------------
+# -- S1-S10 --------------------------------------------------------------------
 
 s1() {
     local out
@@ -317,6 +382,128 @@ s7() {
     fi
 }
 
+# «Т-14f» and P-234 A9, A11: «Відкрити планшет на 10 хвилин». Home leaves the shell
+# and the location settings can be opened while the window is open; both are back at
+# its end, also when the shell's process died inside it.
+window_closed_again() { locked_and_home && location_shut; }
+window_says() {
+    echo "lock $(lock_state), HOME $(home_now), location settings $(location_shut && echo shut || echo open)"
+}
+s10() {
+    local bad="" away="" since
+    since=$(device_clock)
+    control '{"command": "open_tablet", "minutes": 2}'
+    wait_for 150 reading_quiet acked open_tablet 1 || bad+="the order was not taken: $(reading acked open_tablet 1); "
+    wait_for 20 unlocked || bad+="lock task still $(lock_state) in the window; "
+    wait_for 20 home_is_not_ours || bad+="HOME still ours in the window; "
+    away=$(home_now)
+    location_open || bad+="no_config_location still in force in the window; "
+    adb_sh input keyevent KEYCODE_HOME > /dev/null
+    wait_for 20 not_in_front || bad+="the Home key did not leave the shell; "
+    wait_for 210 window_closed_again || bad+="after the window: $(window_says); "
+
+    control '{"command": "open_tablet", "minutes": 2}'
+    if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 home_is_not_ours && kill_shell; then
+        # Started again inside the window, the shell must not take Home back early.
+        sleep 1
+        wait_for 30 started_again || bad+="the shell did not start again inside the window; "
+        sleep 5
+        home_is_not_ours || bad+="the shell started again inside the window took HOME back; "
+        wait_for 20 unlocked || bad+="the shell started again inside the window locked it; "
+        wait_for 210 window_closed_again || bad+="after a window with a killed process: $(window_says); "
+    else
+        bad+="the second window did not open, or its process was not killed: $(window_says); "
+    fi
+    dump activity s10
+    if [[ -z "$bad" ]]; then
+        record S10 PASS "in the window: unlocked, HOME $away, the Home key leaves the shell, location settings open; after its end locked, in front, HOME ours, location settings shut; the same after a process killed inside it"
+    else
+        record S10 FAIL "$bad"
+        shell_story "$since"
+    fi
+}
+
+# The button's words (`retire_hold`), read from the app's own strings.
+retire_words() {
+    sed -n 's/.*<string name="retire_hold">\(.*\)<\/string>.*/\1/p' \
+        "$HERE/../../kiosk-android/app/src/main/res/values/strings.xml"
+}
+BUTTON=""
+retire_button() {
+    adb_sh uiautomator dump /data/local/tmp/window.xml > /dev/null
+    "$ADB" exec-out cat /data/local/tmp/window.xml > "$SMOKE_OUT/window.txt" 2> /dev/null
+    BUTTON=$(python3 "$STUB" centre "$SMOKE_OUT/window.txt" "$(retire_words)")
+}
+mark_file() { echo "/data/user_de/0/$PKG/shared_prefs/kiosk_device.xml"; }
+mark_gone() {
+    local kept
+    kept=$(adb_sh su 0 cat "$(mark_file)")
+    grep -q '<map' <<< "$kept" && ! grep -q 'name="retiring" value="true"' <<< "$kept"
+}
+
+# P-234 A2: «Зняти кіоск». First by the hand on the card, whole; then with the process
+# killed right after the mark was written, and the next start must finish it.
+s9() {
+    local bad="" since
+    since=$(device_clock)
+    place_granted || bad+="the location permission was not held before the retire; "
+    [[ "$(location_mode)" != "0" ]] || bad+="location was off before the retire; "
+    control '{"command": "retire_kiosk"}'
+    if wait_for 180 retire_button; then
+        # $BUTTON is «x y»: a swipe from the point to itself is a hold.
+        # shellcheck disable=SC2086
+        adb_sh input swipe $BUTTON $BUTTON 3800 > /dev/null
+    else
+        bad+="the retire card was not found on the screen; "
+    fi
+    wait_for 60 reading_quiet acked retire_kiosk 1 || bad+="no ack «done»: $(reading acked retire_kiosk 1); "
+    wait_for 30 not_owner || bad+="still the device owner; "
+    wait_for 20 unlocked || bad+="lock task still $(lock_state); "
+    wait_for 20 home_given_up || bad+="HOME still ours; "
+    [[ "$(location_mode)" == "0" ]] || bad+="location still on ($(location_mode)); "
+    log "the permission while the shell is in front: $(place_granted && echo held || echo gone)"
+    # As a person does it: Home, and nothing of the shell is left running. No force-stop.
+    adb_sh input keyevent KEYCODE_HOME > /dev/null
+    wait_for 20 not_in_front || bad+="the Home key did not leave the retired shell; "
+    wait_for 120 place_not_granted || bad+="ACCESS_FINE_LOCATION still granted two minutes after the shell was left; "
+    log "after Home: the process $(adb_sh pidof "$PKG" | grep . || echo ended)"
+    dump package s9
+
+    log "dpm again: $(adb_sh dpm set-device-owner "$PKG/$ADMIN")"
+    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+    if wait_for 60 locked_and_home; then
+        # The state a kill after the first step leaves: the mark, everything else in force.
+        {
+            echo "f=$(mark_file)"
+            echo "t=/data/local/tmp/kiosk_device.xml"
+            echo "grep -v 'name=\"retiring\"' \"\$f\" | sed 's#</map>#<boolean name=\"retiring\" value=\"true\" /></map>#' > \$t"
+            echo "grep -q retiring \$t || exit 1"
+            echo "cat \$t > \"\$f\""
+            echo "kill -9 \$(pidof $PKG)"
+        } > "$SMOKE_OUT/cut-retire.txt"
+        "$ADB" push "$SMOKE_OUT/cut-retire.txt" /data/local/tmp/cut-retire.sh > /dev/null 2>&1
+        log "the cut: $(adb_sh 'su 0 sh /data/local/tmp/cut-retire.sh; echo status $?')"
+        adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" | sed 's/^/  am: /'
+        wait_for 60 not_owner || bad+="a retire cut short was not finished by the next start; "
+        wait_for 20 mark_gone || bad+="the mark of the retire is still there; "
+        wait_for 20 unlocked || bad+="after the cut: lock task $(lock_state); "
+        wait_for 20 home_given_up || bad+="after the cut: HOME still ours; "
+        adb_sh input keyevent KEYCODE_HOME > /dev/null
+        wait_for 20 not_in_front || bad+="after the cut: the Home key did not leave the shell; "
+        cat "$SMOKE_OUT"/logcat-*.txt | grep 'an unfinished retire: still the owner false' > /dev/null \
+            || bad+="logcat has no word of the unfinished retire; "
+    else
+        bad+="the shell did not lock again for the second half (owner: $(is_owner && echo yes || echo no)); "
+    fi
+    dump activity s9
+    if [[ -z "$bad" ]]; then
+        record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start"
+    else
+        record S9 FAIL "$bad"
+        shell_story "$since"
+    fi
+}
+
 s8() {
     local found
     stop_logcat
@@ -365,10 +552,14 @@ run() {
     s5
     s6
     s7
+    # The window before the retire: after S9 there is no kiosk left. S8 reads it all.
+    s10
+    s9
     s8
 
     NOT_PROVABLE+=("S1: QR provisioning (the Android 12+ admin-integrated flow) needs a factory-reset device and a camera; the smoke makes the owner with dpm, the bench by QR")
     NOT_PROVABLE+=("S3: a scanner present -- the emulator has no USB HID scanner, so only the flag's delivery is proved (present=false)")
+    NOT_PROVABLE+=("S3: a real access point's id, and which way saw a new one -- the emulator's Wi-Fi is one simulated point; the bench carries a tablet between two units")
     NOT_PROVABLE+=("S4: the panel's own darkness and the power key -- the emulator reports wakefulness, not a backlight; the bench looks at the glass")
 
     save_state
@@ -380,7 +571,7 @@ run() {
         echo ""
         echo "| Check | Result | What it saw |"
         echo "|---|---|---|"
-        for check in S1 S2 S3 S4 S5 S6 S7 S8; do
+        for check in "${CHECKS[@]}"; do
             echo "| $check | ${RESULT[$check]:-FAIL} | ${DETAIL[$check]:-not run} |"
         done
         echo ""
@@ -390,7 +581,7 @@ run() {
 
     echo ""
     echo "API $SMOKE_API"
-    for check in S1 S2 S3 S4 S5 S6 S7 S8; do
+    for check in "${CHECKS[@]}"; do
         printf '%s %s  %s\n' "$check" "${RESULT[$check]:-FAIL}" "${DETAIL[$check]:-not run}"
         [[ "${RESULT[$check]:-FAIL}" == "PASS" ]] || failed=1
     done

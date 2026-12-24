@@ -534,6 +534,8 @@ function ScheduleCard() {
     /** Whether the date is somebody's choice; until then it follows the time. */
     const [dayChosen, setDayChosen] = useState(false);
     const [dayReadable, setDayReadable] = useState(true);
+    /** The form switched the slot on for the picked day; nobody pressed «Увімкнено». */
+    const [onForTheDay, setOnForTheDay] = useState(false);
     /** Which row has a button spinning, so one slot's wait does not disable the rest. */
     const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -576,12 +578,14 @@ function ScheduleCard() {
         setOnce(next === 'once');
         setDayChosen(false);
         setDayReadable(true);
+        setOnForTheDay(next === 'once' && (onForTheDay || !draft.enabled));
         setDraft({
             ...draft,
             // A day was picked for it to sound on. A new slot opens switched
             // off, and one that has played is off too: saved like that, the
-            // day would pass in silence.
-            enabled: next === 'once' || draft.enabled,
+            // day would pass in silence. Back on «Щодня» that press is undone:
+            // a slot that was off would otherwise sound every day.
+            enabled: next === 'once' || (draft.enabled && !onForTheDay),
             play_on: next === 'once' ? defaultDay(draft.time, kyivNow()) : null,
         });
     };
@@ -614,6 +618,7 @@ function ScheduleCard() {
         setOnce(false);
         setDayChosen(false);
         setDayReadable(true);
+        setOnForTheDay(false);
     };
 
     const saveMutation = useMutation({
@@ -736,6 +741,7 @@ function ScheduleCard() {
         // A saved date is a choice: moving the time must not move it.
         setDayChosen(slot.play_on !== null);
         setDayReadable(true);
+        setOnForTheDay(false);
         setModalOpen(true);
     };
 
@@ -980,6 +986,7 @@ function ScheduleCard() {
                                     onValidityChange={setDayReadable}
                                     onChange={(day) => {
                                         setDayChosen(true);
+                                        if (day !== null && !draft.enabled) setOnForTheDay(true);
                                         setDraft({
                                             ...draft,
                                             enabled: day !== null || draft.enabled,
@@ -1257,7 +1264,10 @@ function ScheduleCard() {
                     />
                     <Switch
                         checked={draft.enabled}
-                        onChange={(enabled) => setDraft({ ...draft, enabled })}
+                        onChange={(enabled) => {
+                            setOnForTheDay(false);
+                            setDraft({ ...draft, enabled });
+                        }}
                         label="Увімкнено"
                         description="Вимкнене оголошення зберігається, але не звучить."
                     />

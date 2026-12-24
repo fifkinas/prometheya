@@ -153,6 +153,8 @@ class Bridge(private val activity: KioskActivity) {
                 BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
                 else -> null
             },
+            "battery_status" to batteryWord(battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1),
+            "ap" to AccessPoint.report(context),
             "screen" to linkedMapOf(
                 "on" to power.isInteractive,
                 "want" to if (target.want) "on" else "off",
@@ -183,4 +185,16 @@ class Bridge(private val activity: KioskActivity) {
             "update" to Updater.note,
         )
     }
+}
+
+/**
+ * «Т-17a»: whether the battery is really charging. `plugged` says only that a cable
+ * is in: at Samsung's 80 % limit the cable is in and nothing charges.
+ */
+internal fun batteryWord(status: Int): String? = when (status) {
+    BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+    BatteryManager.BATTERY_STATUS_FULL -> "full"
+    BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "not_charging"
+    BatteryManager.BATTERY_STATUS_DISCHARGING -> "discharging"
+    else -> null
 }

@@ -382,12 +382,27 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   package (no home, recents, notifications or power menu inside it) and the persistent HOME;
   keyguard and status bar off; system updates only 22:00–05:00. The lock-task allowlist is
   the shell alone, always — no Settings package ever joins it.
+- **The location permission, for one id** («Т-17a», P-234, version 1.1.0). Android gives an app
+  the id of the Wi-Fi access point only with `ACCESS_FINE_LOCATION`, with the tablet's location
+  switched on and with the app in front of a lit screen. So the Device Owner grants it to itself
+  (fine and coarse, never the background one), switches location on (`setLocationEnabled`) and
+  shuts its settings (`DISALLOW_CONFIG_LOCATION`), all of it from Android 11. **Satellite location
+  stays refused**: the shell calls no location service at all and a test reads the sources for one
+  (`NoLocationServiceTest`), and the page's own geolocation stays off in the WebView. Whether the
+  owner may grant it is decided by the enrolment (`canAdminGrantSensorsPermissions`, Android 12+):
+  a refused grant throws nothing, so `ap.grant` says what is really held. **Nobody else is told**:
+  our readings go to our server only. Every phone in the hall whose Google switch «Точність
+  геолокації» is on already sends the same ids to Google; what holds is that the tablets are not set
+  up to send them, by a hand step of the cable route on `/planshet`. A tablet set up by QR, or one
+  that got 1.1.0 over 1.0.0 at night, has no such step: there the switch can be reached only in
+  door 1's ten minutes.
 - **One restriction list, always on** (P-154 D1.2, `core/Restrictions.kt`). Not «for the
   window»: a restriction lifted and set again is one a crash leaves lifted. `DISALLOW_SAFE_BOOT`,
   `_ADD_USER`, `_MOUNT_PHYSICAL_MEDIA`, `_USB_FILE_TRANSFER`, `_INSTALL_UNKNOWN_SOURCES`,
   `_FACTORY_RESET`, `_NETWORK_RESET`, `_CONFIG_DATE_TIME`, `_MODIFY_ACCOUNTS`,
   `_CONFIG_CREDENTIALS`, `_APPS_CONTROL`, `_CONFIG_VPN`, `_SYSTEM_ERROR_DIALOGS`,
-  `_CREATE_WINDOWS`; `_CONFIG_PRIVATE_DNS` from Android 10; `_DEBUGGING_FEATURES` in a release
+  `_CREATE_WINDOWS`; `_CONFIG_PRIVATE_DNS` from Android 10; `_CONFIG_LOCATION` from Android 11, the
+  one exception, lifted for door 1's window and set again at its end; `_DEBUGGING_FEATURES` in a release
   build (a debug build clears it, so the bench keeps adb). Beside the list: no accessibility
   service but the system's own (`setPermittedAccessibilityServices(admin, [])`) and the
   clock from the network (`setAutoTimeEnabled` on 11+, `setAutoTimeRequired` below).
@@ -417,8 +432,8 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   `shouldOverrideUrlLoading` (a link or a redirect; refused, never handed to a browser or an
   `intent:`) and in `onPageStarted` (the backstop). A sub-frame stays on the origin by the same
   hook and by the site's CSP (`default-src 'self'`). Https only, system CAs only, no cleartext; cookies and storage persist (the kiosk cookie
-  outlives an update of the app); media without a gesture; no camera, microphone or location
-  permission in the manifest at all; `textZoom` 100; landscape; Safe Browsing and the
+  outlives an update of the app); media without a gesture; no camera or microphone permission in the
+  manifest at all, and the location one never reaches the page; `textZoom` 100; landscape; Safe Browsing and the
   WebView's metrics off; the user agent ends with ` PrometheyaKiosk/<version>`. A scanner
   plugged in is a keyboard: the activity takes that configuration change instead of
   recreating itself and reloading the page.
@@ -451,12 +466,38 @@ one answer; error words: `malformed`, `unknown_call`, `bad_args`, `not_device_ow
 | Call | Args | Does / answers |
 |---|---|---|
 | `hello` | — | the `info` object, its scanner counters untouched |
-| `info` | — | `carrier: "prometheya"`, `app` («Прометея 1.0.0»), `version`, `version_code`, `debug`, `device_id` (32 hex, made once and kept by the app, so the tablet keeps its row on «Пристрої» across updates), `model`, `manufacturer`, `android`, `sdk`, `charge` (0–100), `cable`, `plugged` (`none`/`ac`/`usb`/`wireless`), `screen: {on, want, until, width, height}`, `device_owner`, `locked`, `unlocked_until` (the open door's end, wall time, for display), `door` (`site`/null), `screen_lock` (`none`/`cleared`/`stuck`), `screen_lock_cleared_at`, `scanner: {present, name, lost_at, returned_at, losses, absent_ms}`, `usb_pulse` (`supported`/`unsupported`), `update`. **Each `info` takes the two counters** (`losses`, `absent_ms` — since the previous read) and starts them again; a beat that fails hands them to the next, as with the wedge bursts |
+| `info` | — | `carrier: "prometheya"`, `app` («Прометея 1.1.0»), `version`, `version_code`, `debug`, `device_id` (32 hex, made once and kept by the app, so the tablet keeps its row on «Пристрої» across updates), `model`, `manufacturer`, `android`, `sdk`, `charge` (0–100), `cable`, `plugged` (`none`/`ac`/`usb`/`wireless`), `battery_status` (`charging`/`full`/`not_charging`/`discharging`, null when Android says none of them: a cable that is in does not mean a battery that is charging), `ap` (the access point, below), `screen: {on, want, until, width, height}`, `device_owner`, `locked`, `unlocked_until` (the open door's end, wall time, for display), `door` (`site`/null), `screen_lock` (`none`/`cleared`/`stuck`), `screen_lock_cleared_at`, `scanner: {present, name, lost_at, returned_at, losses, absent_ms}`, `usb_pulse` (`supported`/`unsupported`), `update`. **Each `info` takes the two counters** (`losses`, `absent_ms` — since the previous read) and starts them again; a beat that fails hands them to the next, as with the wedge bursts |
 | `reload` | — | answers, then loads `<origin>/station` |
 | `reboot` | — | answers, then reboots (Device Owner only, else `not_device_owner`); `too_soon` within ten minutes of the previous one the page ordered, a floor kept across the reboot (P-154 D2.5) |
 | `setScreenPlan` | `{screen, usb?, shell_mark?}` | keeps each part it can use (a missing or malformed part leaves the last one), flips the screen now, arms the next alarm; a `pin` or `shell` still sent is ignored. Answers `{screen: {want, until}, accepted: {screen, usb, shell_mark, pin: false, shell: false}}` |
 | `alive` | `{seated?: bool}` | the page's «I am alive»; `seated` says whether a worker sits at the table (an update waits for `false` or a dark screen) |
 | `usbPulse` | — | USB data signaling off for 2 s, then on, where `canUsbDataSignalingBeDisabled()` (API 31+, Device Owner); else `unsupported`; `too_soon` within a minute of the last one (P-154 D2.5). Only on the site's command (P-150 D5) |
+
+**`ap`, the access point** («Т-17a», `core/WifiPlace.kt`, `AccessPoint.kt`). One object on two roads:
+in `info`, which the page copies onto both beats, and in the shell's own request below, which works
+under a dead page too. The key is always sent; the value is null until the first reading and on a
+tablet the shell does not own:
+
+    {"state": "ok", "via": "callback", "id": "9c:53:22:0a:1b:2c", "rssi": -51, "freq": 5180,
+     "age": 4, "grant": true, "can_grant": true, "loc_on": true}
+
+- `state`: `ok` (an id in lower case); `refused` (Android gave the placeholder `02:00:00:00:00:00`
+  or refused the call); `no_wifi` (by the connection, never by the id); `unsupported` (below
+  Android 11).
+- **One gate**: the shell reads only while the screen is lit and its activity is in front. Outside
+  that Android refuses the id, and a refusal would wipe the place the tablet is known to stand at,
+  so the kept reading goes out with its growing `age` (whole seconds). Inside it an `ok` younger
+  than 90 s is not replaced by a `refused` either.
+- `via` is the way that **first** saw this answer: `callback` (Android's notice of a changed
+  network, Android 12+) or `read` (the shell's own question at every `info` and every request of its
+  own). The question comes with each beat and would always be the newer, so the same answer keeps the
+  old word; the bench reads from it which way sees a move between two units.
+- `grant` is the permission as held now, `can_grant` whether the enrolment lets the owner grant it
+  (null below Android 12), `loc_on` the tablet's location switch.
+- **The server** takes `ap` and `battery_status` in any shape, stores neither and answers as before:
+  «Т-17b» is their reader. Until then `services/tablet_shell.note_access_point` writes one info line
+  when a tablet's (`state`, `via`, `id`, `grant`, `loc_on`) differs from the last this process saw
+  for it («[ПРИСТРОЇ] tablet … access point: …»), never one per beat; «Т-17b» removes it.
 
 `unlock` and `retire` left the codec in «Т-14a-2» (P-154 D2.1): any other call, those two
 included, is `unknown_call`.
@@ -486,7 +527,7 @@ shell's own request.
 
 **The shell's own orders route** (P-154 D2.2, `core/ShellOrders.kt`, `Orders.kt`). The shell
 asks `POST <origin>/api/v1/production/station/tablet-shell` itself, with the body
-`{"device_id": "…"}` and the kiosk cookie the WebView holds (read from `CookieManager`, so an
+`{"device_id": "…", "ap": {…} | null}` and the kiosk cookie the WebView holds (read from `CookieManager`, so an
 HttpOnly cookie counts). System trust only, no redirect followed, an answer of at most 64 KB
 and of type JSON — anything else is refused and the last state kept. The answer, bare or in
 the site's `{"status": "success", "data": …}`:
@@ -573,7 +614,17 @@ key) can never replace a release one, nor the reverse.
 
 1. «Відкрити планшет на 10 хвилин» on the tablet's row → the order `open_tablet` on the
    shell's own route: the lock task and the status bar open, and an exact alarm relocks after
-   the minutes asked (≤ 10). The restriction list stays on inside the window.
+   the minutes asked (≤ 10). The restriction list stays on inside the window, but for the location
+   settings. **Home leaves the shell** («Т-14f», `core/OwnerActs.kt` `HomeDoor`, `OpenWindow`):
+   Android's bars are shown, the shell drops its persistent HOME, and only where Android then still
+   leads Home back to it, or would ask, is the system's launcher named instead. The end of the window, a reboot and
+   an update take HOME back, switch location on again and shut its settings; a shell started again
+   inside the window leaves all three as the window has them, and leaves the lock task Android puts
+   a fresh start into by itself (`if_whitelisted`). **Android 14 needs two things more** (the smoke
+   on API 34, 24.12.2026): it adds a copy of the shell's HOME preference at every boot and removes one
+   copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in Android 15), so the launcher's
+   preference outranks ours by its priority, and a shell that still gets the Home button in the window
+   or after «Зняти кіоск» passes it on to the launcher.
 2. With no server: seven taps on the version line of the «Немає зв'язку» card, then the
    service PIN → **the shell's own Wi-Fi card** (P-154 D1.1), never Android's Settings: «Wi-Fi
    цього планшета», «Назва мережі», «Пароль мережі», «Показати пароль», «Мережа прихована»,
@@ -595,7 +646,15 @@ key) can never replace a release one, nor the reverse.
    tablet (acked `done`); «Не знімати» acks `declined`; ten minutes untouched ack `expired`.
    Retiring clears exactly the restriction list, the accessibility rule, the reset token and
    the other policies and gives up Device Owner, so a tablet can be retired — and the fleet
-   rescued if the signing key is ever lost — without 110 factory resets.
+   rescued if the signing key is ever lost — without 110 factory resets. **The order** (P-234 A2,
+   `Retire`, tested with a kill at every step): a mark in device-protected storage before the first
+   step, cleared after the last; every start that finds it (the activity, the boot, the service, an
+   alarm) finishes the retire and applies nothing. Home goes back to the launcher and location is switched off. The
+   location permission is handed back to its default state and never denied, because Android ends
+   the process of an app whose permission is taken away, half-way through; from Android 13
+   `revokeSelfPermissionsOnKill` takes it once the shell has been left with Home (its keep-alive
+   service stops with the retire, or it would hold the process and the permission for good), below it
+   the grant stays and `/planshet` says where a hand removes it.
 
 A window is timed on the boot clock (`elapsedRealtime`, `ELAPSED_REALTIME_WAKEUP`), never the
 wall clock, and remembers the boot it was opened in: setting the date back cannot stretch it,
@@ -644,14 +703,24 @@ re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` say
 a PIN set in door 1, then a restart from the power menu inside the window — the locked boot's
 `resetPasswordWithToken` clears it before the first unlock.
 
+**And for 1.1.0** («Т-17a», «Т-14f»), on one SM-X130: 1 lit, the server's log line names an id,
+`grant` true and what `can_grant` says after a cable enrolment; 2 carried from one Deco unit to
+another, the other unit's id within two minutes, and which `via` saw it; 3 beside each of the four
+units, their ids written down; 4 a night on the screen plan, and what `ap` said in the dark; 5 in the
+ten-minute window, what the location switch and «Точність геолокації» show; 6 «Захист акумулятора» at
+its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
+and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
+shell inside the window and returns to it after the end.
+
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
 stub site on the runner (`scripts/station-tablet/smoke_stub.py`: the station page speaking the
 bridge as `tabletShell.ts` does, the beat, orders and ack routes in the plant's own shapes, which
-its tests read from `Backend/`). `scripts/station-tablet/emulator_smoke.sh` proves, with no touch:
+its tests read from `Backend/`). `scripts/station-tablet/emulator_smoke.sh` proves, S1 to S8 with no touch:
 S1 the APK installs and `dpm set-device-owner` takes the admin named in its manifest; S2 lock task
 `LOCKED` and the shell the HOME activity; S3 the page loads, `info` answers and the beat carries
-version, device id, battery and the scanner flag, and a GET and a form POST to `/panel` are refused
+version, device id, battery, `battery_status`, the scanner flag and the key `ap` (absent from either
+road is a FAIL, null is not), and a GET and a form POST to `/panel` are refused
 by the load gate (logcat) without reaching the site; S4 the plan's «off» puts the screen to sleep
 and «on» wakes it; S5 after `adb reboot` the shell is in front and locked; S6 a second debug APK with
 a higher versionCode is offered through the shell's own route, downloaded, installed in the dark,
@@ -660,7 +729,13 @@ dark again by itself after the new version starts, then lit and locked at «on»
 checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, release = false)` names
 is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
-user`; S8 no `FATAL EXCEPTION` and no ANR for the package. For the smoke alone a debug build
+user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
+the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
+still name the shell, there the Home key leaving it is the proof), location off and, once
+Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
+is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
+the lock task, the Home key leaves the shell, the location settings open, and after the end all of it
+back, also when the shell's process was killed inside the window. S10 runs before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
 `shell` fails if its origin, versionCode or network-security file moves. **Not provable there**, so

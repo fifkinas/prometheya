@@ -54,9 +54,10 @@ object Orders {
         val app = context.applicationContext
         val cookie = cookie()
         val deviceId = Kiosk.store.deviceId
+        val ap = AccessPoint.report(app)
         worker.execute {
             val fetched = try {
-                client.fetch(deviceId, cookie)
+                client.fetch(deviceId, cookie, ap)
             } catch (e: Exception) {
                 OrdersClient.Fetched.Refused("error ${e.javaClass.simpleName}")
             }

@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+from collections import OrderedDict
 from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
@@ -195,6 +196,51 @@ def forget_manifest() -> None:
     """For the tests: read the file again on the next call."""
     global _manifest_cache
     _manifest_cache = None
+
+
+# ==========================================
+# THE ACCESS POINT, IN THE LOG
+# ==========================================
+
+# «Т-17a» (P-234 A3): until «Т-17b» reads `ap`, this line is the only place where the
+# bench sees which unit a tablet named and which way saw it. «Т-17b» removes it.
+ACCESS_POINT_DEVICES = 500
+_SAID = ("state", "via", "id", "grant", "loc_on")
+_UNSAFE = re.compile(r"[^A-Za-z0-9._:-]")
+_access_points: OrderedDict[str, tuple[str, ...]] = OrderedDict()
+
+
+def _plain(value: object) -> str:
+    """One value of the tablet's own as a short word that cannot break the log's line."""
+    if value is None or isinstance(value, bool | int):
+        return str(value)[:40]
+    return _UNSAFE.sub("?", value[:40]) if isinstance(value, str) else "?"
+
+
+def note_access_point(device_id: str, ap: object) -> None:
+    """One line when what a tablet says of its access point differs from its last word.
+
+    Never one per beat, and never a refusal: `ap` comes in any shape, and anything
+    but an object says nothing. Kept in memory: a restart writes each tablet once more.
+    """
+    if not isinstance(ap, dict):
+        return
+    said = tuple(_plain(ap.get(key)) for key in _SAID)
+    before = _access_points.get(device_id)
+    _access_points[device_id] = said
+    _access_points.move_to_end(device_id)
+    if len(_access_points) > ACCESS_POINT_DEVICES:
+        _access_points.popitem(last=False)
+    if said == before:
+        return
+    line = " ".join(f"{key}={word}" for key, word in zip(_SAID, said, strict=True))
+    more = " ".join(f"{key}={_plain(ap.get(key))}" for key in ("can_grant", "rssi", "freq", "age"))
+    logger.info(f"[ПРИСТРОЇ] tablet {_plain(device_id)} access point: {line} {more}")
+
+
+def forget_access_points() -> None:
+    """For the tests: as a fresh process has it."""
+    _access_points.clear()
 
 
 # ==========================================

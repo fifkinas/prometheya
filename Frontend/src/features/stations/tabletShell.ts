@@ -271,7 +271,12 @@ interface ShellInfo {
     screen_lock?: unknown;
     screen_lock_cleared_at?: unknown;
     device_owner?: unknown;
+    battery_status?: unknown;
+    ap?: unknown;
 }
+
+/** The four words of `battery_status` (`Bridge.kt`); any other is sent as nothing. */
+const BATTERY_WORDS = ['charging', 'full', 'not_charging', 'discharging'] as const;
 
 /** The shell says the moment as ISO (`Bridge.kt`); the server reads epoch ms. Either is taken. */
 export function epochMs(raw: unknown): number | null {
@@ -281,6 +286,10 @@ export function epochMs(raw: unknown): number | null {
         return Number.isFinite(ms) ? ms : null;
     }
     return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** The beat's body from the shell's `info`; a field it does not give is sent empty. */
@@ -299,6 +308,9 @@ export function readingFromInfo(info: ShellInfo, fallbackId: () => string): Tabl
         screen_on: typeof info.screen?.on === 'boolean' ? info.screen.on : null,
         screen_lock: lock === 'none' || lock === 'cleared' || lock === 'stuck' ? lock : null,
         screen_lock_cleared_at: epochMs(info.screen_lock_cleared_at),
+        battery_status: BATTERY_WORDS.find((word) => word === info.battery_status) ?? null,
+        // «Т-17a»: the shell's own object, passed on as it is; the server reads it.
+        ap: isRecord(info.ap) ? info.ap : null,
     };
 }
 

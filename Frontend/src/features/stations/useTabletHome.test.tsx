@@ -49,6 +49,20 @@ async function settle(ms = 0): Promise<void> {
     });
 }
 
+/** Our shell, answering every call with the same `info`. */
+function setShellInfo(info: Record<string, unknown>): void {
+    const port = {
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+        postMessage(text: string) {
+            const { id } = JSON.parse(text) as { id: string };
+            queueMicrotask(() =>
+                port.onmessage?.({ data: JSON.stringify({ id, ok: true, value: info }) }),
+            );
+        },
+    };
+    (window as unknown as { PrometheyaKiosk?: unknown }).PrometheyaKiosk = port;
+}
+
 beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(productionApi.tabletHomeBeat).mockResolvedValue(UNBOUND);
@@ -56,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    Reflect.deleteProperty(window, 'PrometheyaKiosk');
     localStorage.clear();
     vi.useRealTimers();
     vi.clearAllMocks();
@@ -81,6 +96,16 @@ describe('useTabletHome', () => {
         await settle(TABLET_BEAT_MS);
         await settle(TABLET_BEAT_MS);
         expect(productionApi.tabletHomeBeat).toHaveBeenCalledTimes(3);
+    });
+
+    it('the beat of an unbound tablet carries the access point and the battery word («Т-17a»)', async () => {
+        const ap = { state: 'ok', via: 'read', id: '9c:53:22:0a:1b:2c', age: 0 };
+        setShellInfo({ device_id: 'f'.repeat(32), battery_status: 'charging', ap });
+        renderHome();
+        await settle();
+        expect(productionApi.tabletHomeBeat).toHaveBeenCalledWith(
+            expect.objectContaining({ battery_status: 'charging', ap }),
+        );
     });
 
     it('a move lands within one beat, and leaves no table behind to return to', async () => {

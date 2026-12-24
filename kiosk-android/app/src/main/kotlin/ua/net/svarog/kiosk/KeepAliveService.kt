@@ -12,8 +12,11 @@ import android.os.IBinder
 
 /**
  * Holds the process while the screen is dark so the page keeps beating
- * (P-144 D6). It does nothing else; the notification is the price Android
- * asks for a foreground service, at the lowest importance.
+ * (P-144 D6); the notification is the price Android asks for a foreground
+ * service, at the lowest importance. Android starts it again by itself after a
+ * kill, so a «Зняти кіоск» cut short is finished here too; on a tablet the shell
+ * does not own it stops, or a retired shell would never end and would keep its
+ * location permission (P-234 A2).
  */
 class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -34,6 +37,10 @@ class KeepAliveService : Service() {
         } else {
             startForeground(ID, notification)
         }
+        if (Doors.finishRetire(this) || !Policies.isOwner(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -47,6 +54,10 @@ class KeepAliveService : Service() {
             } catch (e: Exception) {
                 android.util.Log.w("PrometheyaKiosk", "keep-alive service refused", e)
             }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, KeepAliveService::class.java))
         }
     }
 }
