@@ -88,7 +88,8 @@ object HomeDoor {
 
     /**
      * The window closes, or the shell starts with none open. Whatever the window named
-     * goes before ours is set: of two persistent preferences Android obeys the older.
+     * goes before ours is set: the launcher's outranks ours, and of two equal persistent
+     * preferences Android obeys the older.
      */
     fun takeBack(ours: HomeApp, acts: OwnerActs) {
         for (pkg in others(ours, acts)) acts.forgetHome(pkg)
