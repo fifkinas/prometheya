@@ -2668,6 +2668,10 @@ journal's, asked from the same place (`JournalSubjects`):
   person with no lines answers, byte for byte, and so is an unknown id
   (`history_clause`, in the one query all three run).
 - **The author.** A hidden author of a visible person's line reads «приховано».
+- **The words.** A hidden person named in a line's `details` («у бригадира: …») reads
+  «приховано» too (`StealthMask.scrub`), here, on the card, in «Люди › Журнал» and on
+  one's own page: found by reading every GET route on a copy of the plant's data,
+  25.12.2026.
 - **One's own** history is read whole whatever the flag, one's own name in it
   included; another hidden author there stays masked (`history_actor`).
 

@@ -52,7 +52,7 @@ from sqlalchemy.orm import QueryableAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.permissions import Permission
-from core.stealth import HIDDEN_NAME, sees_hidden
+from core.stealth import HIDDEN_NAME, sees_hidden, stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import AttendanceHistory, Worker, WorkerJournalEntry
 from services.admin_authority import may_read_contacts
@@ -399,6 +399,9 @@ async def worker_journal(
     marks = (
         await db.execute(marks_query.order_by(AttendanceHistory.created_at.desc()).limit(limit))
     ).all()
+    # A line's words name people too: «(у бригадира: …)». By the reader himself,
+    # not by `subjects`: on one's own card a hidden foreman is still hidden.
+    mask = await stealth_mask(db, subjects.reader)
 
     # Sorted on the datetimes, not on their serialized forms: Kyiv isoformat
     # strings change offset at the DST border, and a string sort across that
@@ -412,7 +415,7 @@ async def worker_journal(
                 "kind": "journal",
                 "action_type": e.action_type,
                 "actor_name": subjects.actor(e.actor_name, e_hidden),
-                "details": subjects.details(e.details, person),
+                "details": mask.scrub(subjects.details(e.details, person)),
                 "created_at": to_kyiv(e.created_at).isoformat() if e.created_at else None,
             },
         )
@@ -424,7 +427,7 @@ async def worker_journal(
                 "kind": "attendance",
                 "action_type": m.action,
                 "actor_name": subjects.actor(m.actor_name, m_hidden),
-                "details": m.details,
+                "details": mask.scrub(m.details),
                 "work_date": m.work_date.isoformat(),
                 "created_at": to_kyiv(m.created_at).isoformat() if m.created_at else None,
             },

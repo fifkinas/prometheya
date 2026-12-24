@@ -44,6 +44,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.errors import ForbiddenError, ValidationError
 from core.permissions import PERMISSION_LABELS, Permission
+from core.stealth import stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import Worker, WorkerJournalEntry
 from services.director_journal import check_period, parse_day
@@ -192,6 +193,7 @@ async def read(
         )
     ).all()
     page = rows[:PAGE]
+    mask = await stealth_mask(db, subjects.reader)
     following = None
     if len(rows) > PAGE:
         last_line = page[-1][0]
@@ -206,7 +208,7 @@ async def read(
                 "worker_id": entry.worker_id,
                 "worker_name": person.full_name if person is not None else None,
                 "worker_archived": person is not None and person.archived_at is not None,
-                "details": subjects.details(entry.details, person),
+                "details": mask.scrub(subjects.details(entry.details, person)),
             }
             for entry, person, actor_hidden in page
         ],

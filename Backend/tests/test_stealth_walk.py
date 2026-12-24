@@ -677,9 +677,13 @@ async def test_a_route_about_one_hidden_person_knows_nobody(walker, reader):
 
         former = await answer(path, "former", reader)
         lead = await answer(path, "former", "above")
+        visible = await answer(path, "former" if subject == LEFT else "seen", reader)
+        # What is said about somebody visible names nobody hidden either.
+        for read in (former, visible):
+            named = finds(read[1], SUBJECT | DOER)
+            walker.judge(path, reader, not named, f"a visible person's names {sorted(named)}")
         if reader == "below":
             walker.judge(path, reader, former[0] == lead[0], f"former: {former[0]}, not {lead[0]}")
-            visible = await answer(path, "former" if subject == LEFT else "seen", reader)
             walker.judge(path, reader, visible[0] == 200, f"a visible person: {visible}")
         known = await answer(path, subject, "above")
         walker.judge(

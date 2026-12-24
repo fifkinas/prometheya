@@ -1319,7 +1319,7 @@ class Seed:
                     worker_id=self.person(who),
                     actor_name=SCRIBE,
                     action_type="post",
-                    details="Змінено посаду",
+                    details=f"Змінено посаду, зі слів: {SCRIBE}",
                     created_at=self.now,
                 ),
                 AttendanceHistory(
@@ -1327,7 +1327,7 @@ class Seed:
                     work_date=self.today,
                     actor_name=SCRIBE,
                     action="override",
-                    details="виправив явку",
+                    details=f"виправив явку (у бригадира: {SCRIBE}): присутній",
                     created_at=self.now,
                 ),
             ]
