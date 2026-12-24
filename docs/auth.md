@@ -2893,7 +2893,44 @@ The reader comes from `request.state`, where `get_current_user` leaves `RequestR
 **Accepted.** A hidden person whose card holds one word («Іван») takes that word out of
 other people's refusals too.
 
-**Decided and not built yet**: the walk over every GET route.
+#### A route about one person answers as an id nobody has
+
+`GONE` is one answer, not two that look alike: the status, the sentence and what was
+written are those of an id nobody has. In a service that is
+`(await stealth_mask(db, reader)).hides(worker_id)` or `is_unknown_to(reader, worker)`,
+raising what the missing row raises, **before** any other test of the row: «already
+closed» or «not your people» said first tells that he exists. Never `is_masked_for` there:
+it hides an archived person too, and the archive is not a secret. The same holds for a
+write that names a person in its body, and for a write keyed by a row that is his alone (a
+mark, an output row, a phone, a request of a new phone). A row that stays on a worklist
+masked (an ask, a holder of an access, a step of a checklist) is worked with as anybody's
+and reads «приховано».
+
+#### The walk: every route has a line
+
+Two test files hold the rule for the whole application, and **a new route fails them until
+it has a line with a reason** - that line is where the author decides how a hidden person
+looks in it. Both run over one plant (`tests/stealth_walk_seed.py`) where a hidden worker
+and a hidden director left a trace in every place that keeps one.
+
+- `tests/test_stealth_walk.py`: every GET route, one verdict each. The whole answer is
+  searched (JSON, every cell of a workbook, a file's name) for the two of them: id, number,
+  name, surname, phone. `above` (rank 5) is the control: an answer without them proves
+  something only when `above` finds them in the same answer.
+- `tests/test_stealth_walk_writes.py`: every other route that names a person in its
+  address, query or body, found by the field's name (`names_a_person`). The write is sent
+  about him, about nobody and about somebody visible, each undone after; the answers and
+  the tables that moved are compared. `ROW_WRITES` is the one list kept by hand, because no
+  field name says that a row belongs to one person: **a new write by the id of such a row is
+  added there.**
+
+Two readers below the gate: `below` holds every right of rank 4, so only the person is left
+to refuse; `below_plain` holds the shipped bundle, for the leak that exists only without a
+right. The verdicts are the six kinds: `PEOPLE`, `NOBODY`, `GONE`, `NAMED_PAY`,
+`NAMED_WHOLE`, `REFUSED` (a whole door from rank 5) and the few with a reason of their own.
+`UNTIL_STEP_B` names the hall routes that still carry a masked sitter's id beside
+`seat_id`; the next deploy empties it. `GET /workers/{id}/photo` stands on `OWNER`: whether
+a face may be read by a guessed number is the owner's question, open since 24.12.2026.
 
 ### A sitting has its own key («Ж-15c», 24.12.2026)
 
