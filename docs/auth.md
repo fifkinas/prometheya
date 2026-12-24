@@ -2809,8 +2809,7 @@ sequence no longer count the lines left out.
 **The roster** leaves the rows out on the server («What the roster answers with»).
 
 **The pay answers.** `core.stealth.authors_for(db, reader, answer)` replaces a hidden
-author by «приховано» under every `*_by_name` key and the keys of `AUTHOR_KEYS`
-(`marked_by`, `paid_by`, `voided_by`, `generated_by` …) in the month, the period, one
+author by «приховано» under every doer's key (`*_by`, `*_by_name` and `DOER_KEYS`) in the month, the period, one
 person's payments, one's own pay tab, the pay rates, the premiums and their receipts
 and the built workbooks; the premium sheet of the salary workbook and the refusals
 that say who was first («вже скасовано … - …») go through the same mask. So do the
@@ -2827,9 +2826,74 @@ was deleted or merged away, a one-word name with no quotes around it, and the fo
 name of whoever pressed the day's export or answered an ask (those rows copied a name
 and no id).
 
-**Decided and not built yet** (plan `p237-hr-wishes-and-scans.md` 8.14): the sitting's
-own key instead of the id beside a «приховано», the floor on the wire for whoever acted,
-the named masks of the remaining reads, and the walk over every GET route.
+#### What a hidden person may look like: six kinds, and nothing else
+
+The rule of 24.12.2026 (plan `p237-hr-wishes-and-scans.md` 8.14). A new read below the gate
+is one of these; a place that fits none is a question for the design, not a guess.
+
+| Kind | Below the gate |
+|---|---|
+| (a) a list of people, or a route about ONE person | the row is absent; the route answers what it answers for an id nobody has, a filter by the hidden id included |
+| (b) a figure somebody made (output, scrap, labels, scans) | the figure stays in the total; the person is «приховано» with no id, number, post or photo, and several hidden people may be one row |
+| (c) who did it (marked, printed, reset, answered) | «приховано» |
+| (d) who sits at a table | «приховано» |
+| (e) a line of the general journal | absent, above |
+| (f) named on purpose | «Оплати» and the salary files for a holder of `export_salary`, and the timesheet sheets («Явка», «Виробіток») with the people whole and a comment's hidden author masked |
+
+Kinds (a) and (b) are built where the answer is built: `stealth_mask(db, reader)` once a
+request, then `.hides(id)`, `.person(id, name)` or `.name(id, name)`. The predicate is always
+the mask's, never `is_masked_for`: that one lets a person read himself, which a list for
+others must not depend on. Two consequences worth knowing:
+
+- a workbook that groups by the name adds the hidden people up under one «приховано», so
+  the plant's total does not move (`admin_reports`, `director_analytics`, `defect_service`);
+- a filter by a hidden id answers as the filter by an id nobody has, not with an error and
+  not with masked rows: either would say that somebody is there (`production_reads`).
+
+**An ask to the office** is drawn for a reader by ONE function
+(`services/worker_requests._office_view`): the list, «прочитано», the hand-over and the
+answer. The kinds about pay name the asker to a holder of `export_salary`, as «Оплати»
+does; every other kind of a hidden person reads «приховано» for whoever answers it.
+
+**Hik-Connect** (`/director/hik/*`) opens from rank 5: a portal has people by name and
+photograph, the hidden ones too, and matching them is the whole of its use. Whoever
+holds the right below that rank has no such screen any more; the refusal is «Hik-Connect відкривають лише керівник зміни,
+директор і програміст.», and the panel's card follows the rank.
+
+#### The floor on the wire: whoever acted
+
+About sixty keys in forty services say who did a thing, and a mask per route loses to the
+next new key. `main.mask_hidden_doers` closes the class once, on the bytes a route has
+already answered (`core/stealth_floor.py`, whose docstring is the contract):
+
+- in any JSON answer, the value of a doer's key that IS a hidden full name reads
+  «приховано». The keys: whatever ends in `_by` or `_by_name`, and `DOER_KEYS` (`actor`,
+  `admin`, `author`, `by`, `foreman` …). **A new field that says who acted gets such a
+  name, and is then masked with nothing else to do**;
+- in a refusal (400 and up) the hidden names inside `detail` are replaced as whole words;
+- the reader's own name is never masked from him; the paths that name the person paid
+  (`names_the_paid`) keep their refusals.
+
+Not in its reach, so masked where they are built: an id, a payroll number, «Прізвище І.», a
+workbook, a WebSocket frame, text in a data field (a page may save it back), and the name
+a renamed person had before, copied in an old row with no id beside it.
+
+The list of the hidden people is one per process, five seconds old at most, dropped by
+every write that changes it (`forget_hidden`: hiding, showing, renaming, creating,
+merging, the nightly expiry). **It is read before the route runs**, one read at a time:
+read after it, every request of a full pool would wait for a second connection while it
+held its first (30 at once stood still until the pool's timeout, measured in the review of
+24.12.2026). When the read fails or takes longer than 1.5 s, nobody is assumed visible:
+every doer in that answer reads «приховано» until a read succeeds. `/` and `/health` skip
+it, so a hung database does not fail a deploy's check.
+
+The reader comes from `request.state`, where `get_current_user` leaves `RequestReader`
+(who, rank, full name) and nothing else: the hook asks the database for nobody.
+
+**Accepted.** A hidden person whose card holds one word («Іван») takes that word out of
+other people's refusals too.
+
+**Decided and not built yet**: the walk over every GET route.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

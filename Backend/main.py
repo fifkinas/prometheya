@@ -67,7 +67,7 @@ from core.security import (
 )
 from core.spec_registry import refresh_specs
 from core.stealth import sees_hidden
-from core.stealth_floor import floor_mask, mask_body
+from core.stealth_floor import PROBES, floor_mask, mask_body, refresh_hidden
 from database.config import AsyncSessionLocal, get_db
 from services import catalog_tuning_service, telegram_service
 from services import changes as changes_service
@@ -1457,6 +1457,10 @@ async def mask_hidden_doers(
     # «Ж-15c»: the floor on the wire (core/stealth_floor.py says what it masks
     # and what it leaves). Declared first so it sits innermost: it reads the
     # bytes a route answered, before anything outside could compress them.
+    if request.url.path in PROBES:
+        return await call_next(request)
+    # Before the route, while this request holds no connection of the pool yet.
+    await refresh_hidden()
     response = await call_next(request)
     kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
     if kind != "application/json":
@@ -1467,7 +1471,8 @@ async def mask_hidden_doers(
     mask = await floor_mask(reader)
     if mask.idle:
         return response
-    body = b"".join([chunk async for chunk in cast(StreamingResponse, response).body_iterator])
+    chunks = [chunk async for chunk in cast(StreamingResponse, response).body_iterator]
+    body = b"".join(chunk.encode() if isinstance(chunk, str) else bytes(chunk) for chunk in chunks)
     masked = mask_body(body, mask, status=response.status_code, path=request.url.path)
     answer = Response(content=masked, status_code=response.status_code)
     # The route's own headers in their order, every `Set-Cookie` among them.

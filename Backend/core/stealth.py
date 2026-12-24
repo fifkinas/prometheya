@@ -114,6 +114,17 @@ def mask_person(
     }
 
 
+def whole_word(name: str) -> re.Pattern[str]:
+    """`name` standing by itself: «Іван» in «(Іван, №7)», never in «Івановим» or «Іван-Франківськ».
+
+    A name is left alone when a letter or a digit touches it, or an apostrophe
+    or a hyphen that itself has one on its other side («Мар'яна» for «Мар»).
+    Quotes around a name are not that: «'Іван'» is the name.
+    """
+    joint = "['’ʼ-]"
+    return re.compile(rf"(?<![^\W_])(?<![^\W_]{joint}){re.escape(name)}(?![^\W_])(?!{joint}[^\W_])")
+
+
 @dataclass(frozen=True)
 class StealthMask:
     """Who a reader may not read by name: the hidden people's ids and names.
@@ -133,8 +144,14 @@ class StealthMask:
         return worker_id is not None and worker_id in self.ids
 
     def scrub(self, value: str) -> str:
+        """`value` without the hidden names, each only as a whole word and as it is written.
+
+        The server's sentences put a name in as it is stored and never decline
+        it, so nothing is lost by leaving «Івановим» alone.
+        """
         for name in self.names:
-            value = value.replace(name, self.word)
+            if name in value:
+                value = whole_word(name).sub(lambda _: self.word, value)
         return value
 
     def person(self, worker_id: int | None, name: str | None) -> tuple[int | None, str | None]:
@@ -183,7 +200,6 @@ NAMED_PAY_PATHS = (
     "/api/v1/director/export/salary",
     "/api/v1/director/salary/runs",
     "/api/v1/director/pay-rates",
-    "/api/v1/director/worker-requests",
     "/api/v1/admin/worker/{worker_id}/pay-rate",
 )
 _NAMED_PAY = re.compile(
