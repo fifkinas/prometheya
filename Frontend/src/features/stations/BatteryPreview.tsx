@@ -14,6 +14,7 @@ import { catalogMediaUrl } from '@/api/catalog.api';
 import type { BatteryCard, StationKind } from '@/api/production.api';
 import { Modal } from '@/components/ui';
 import type { ModelTurn } from '@/features/catalog-media/ModelViewer';
+import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 
 import { StationButton } from './StationButton';
 import { useDragToTurn, useOneLiveModel } from './turnInPlace';
@@ -94,6 +95,10 @@ export default function BatteryPreview({
     // What stands in the model's box while there is no model in it.
     const still =
         catalogMediaUrl('battery', batteryId, 'model3d', media?.model3d_thumb, 'thumb') ?? photo;
+    // A tablet that refuses one more WebGL context, or a chunk that did not
+    // arrive, throws inside the viewer. The person at the table loses the
+    // turning model and keeps the scan: never the whole screen for a picture.
+    const instead = still ? <StillPicture src={still} /> : <NoModel />;
     if (fill && picture) {
         return (
             <PressToEnlarge
@@ -105,28 +110,30 @@ export default function BatteryPreview({
             >
                 {(whole, takeTurn) =>
                     model ? (
-                        <Suspense
-                            fallback={
-                                still ? (
-                                    <StillPicture src={still} />
-                                ) : (
-                                    <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
-                                        Модель відкривається
-                                    </div>
-                                )
-                            }
-                        >
-                            <ModelViewer
-                                ref={takeTurn}
-                                url={model}
-                                still={still}
-                                autoRotate
-                                compact
-                                fill
-                                bare={!whole}
-                                stage={stage}
-                            />
-                        </Suspense>
+                        <CardBoundary name="Модель виробу" fallback={instead}>
+                            <Suspense
+                                fallback={
+                                    still ? (
+                                        <StillPicture src={still} />
+                                    ) : (
+                                        <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
+                                            Модель відкривається
+                                        </div>
+                                    )
+                                }
+                            >
+                                <ModelViewer
+                                    ref={takeTurn}
+                                    url={model}
+                                    still={still}
+                                    autoRotate
+                                    compact
+                                    fill
+                                    bare={!whole}
+                                    stage={stage}
+                                />
+                            </Suspense>
+                        </CardBoundary>
                     ) : (
                         <img
                             src={picture}
@@ -140,24 +147,29 @@ export default function BatteryPreview({
     }
     if (model) {
         return (
-            <Suspense
-                fallback={
-                    <div
-                        className={`flex ${wide ? `${height} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
-                    >
-                        Модель відкривається
-                    </div>
-                }
+            <CardBoundary
+                key={model}
+                name="Модель виробу"
+                fallback={<div className={`${height} w-full`}>{instead}</div>}
             >
-                <ModelViewer
-                    key={model}
-                    url={model}
-                    autoRotate
-                    compact
-                    heightClass={wide ? WIDE_HEIGHT : undefined}
-                    stage={stage}
-                />
-            </Suspense>
+                <Suspense
+                    fallback={
+                        <div
+                            className={`flex ${wide ? `${height} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
+                        >
+                            Модель відкривається
+                        </div>
+                    }
+                >
+                    <ModelViewer
+                        url={model}
+                        autoRotate
+                        compact
+                        heightClass={wide ? WIDE_HEIGHT : undefined}
+                        stage={stage}
+                    />
+                </Suspense>
+            </CardBoundary>
         );
     }
     if (photo) {
@@ -182,6 +194,15 @@ function StillPicture({ src }: { src: string }) {
             alt=""
             className="h-full w-full rounded-lg border border-line bg-surface object-contain"
         />
+    );
+}
+
+/** The box of a model that did not open and has no picture of its own. */
+function NoModel() {
+    return (
+        <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
+            Модель не відкрилася
+        </div>
     );
 }
 

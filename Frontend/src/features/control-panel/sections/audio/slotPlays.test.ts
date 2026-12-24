@@ -148,6 +148,29 @@ describe('the line of a slot for one day («ОГ-2»)', () => {
         });
     });
 
+    it('a trial after it sounded does not turn a played day red', () => {
+        const row = slot({
+            play_on: '2026-12-23',
+            enabled: false,
+            last_play: play({ at: '2026-12-24T12:00:00+02:00', source: 'manual', ok: false }),
+        });
+
+        expect(playLine(row, NOW).text).toMatch(/^Помилка сьогодні о 12:00/);
+        expect(playLine(slot({ play_on: '2026-12-23', enabled: false }), NOW)).toEqual({
+            tone: 'quiet',
+            text: 'Ще не відтворювалось.',
+        });
+    });
+
+    it('missed on its own day, it does not blame the server alone', () => {
+        const row = slot({ play_on: '2026-12-24', time: '14:25', missed_today: true });
+
+        expect(playLine(row, NOW)).toEqual({
+            tone: 'danger',
+            text: 'Сьогодні о 14:25 не відтворено: сервер не працював або запису ще не було.',
+        });
+    });
+
     it('on its own day a failure still says what to press', () => {
         const row = slot({ play_on: '2026-12-24', last_play: FAILED });
 

@@ -501,6 +501,34 @@ def test_a_hang_while_the_radio_is_restored_costs_neither_the_play_nor_the_next_
     assert audio.calls[-1] == ("pactl", "set-sink-input-volume", "9", "40000")
 
 
+def test_a_hang_while_the_radio_is_turned_down_does_not_cancel_the_announcement(audio, monkeypatch):
+    plain = audio.__call__
+
+    def hang(*cmd, limit=bs.COMMAND_LIMIT_S):
+        plain(*cmd, limit=limit)
+        if cmd[1:] == ("set-sink-input-volume", "7", "10%"):
+            raise bs.PlaybackHungError(limit)
+        return 0
+
+    monkeypatch.setattr(bs, "_run_audio", hang)
+
+    assert bs.play_announcement_audio(SPEECH, duck_percent=10) == "Sync Speaker"
+    assert ("pactl", "set-sink-input-volume", "9", "10%") in audio.calls
+    assert any(c[0] == "paplay" for c in audio.calls)
+
+
+def test_a_list_that_hangs_costs_its_answer_and_nothing_else(monkeypatch):
+    def ask(*args):
+        if args[0] == "list":
+            raise bs.PlaybackHungError(bs.COMMAND_LIMIT_S)
+        return "bluez_output.F4_4E.1\n"
+
+    monkeypatch.setattr(bs, "_ask_pactl", ask)
+
+    assert bs.default_sink() == "bluez_output.F4_4E.1"
+    assert bs._sink_input_volumes() == {}
+
+
 def test_a_hung_sound_server_is_a_red_row_and_not_a_crash(audio, monkeypatch):
     def hang(*cmd, limit=bs.COMMAND_LIMIT_S):
         raise bs.PlaybackHungError(limit)
@@ -564,6 +592,22 @@ def test_a_missing_socket_is_the_row_that_goes_red(audio):
     # And the check does not stop there: the remaining three are still answered.
     assert rows[bs.CHECK_DECODER]["ok"] is True
     assert rows[bs.CHECK_PLAYER]["ok"] is True
+
+
+def test_no_speaker_is_a_red_row_even_when_the_sound_system_answers(audio, monkeypatch):
+    """Every announcement fails without a device, so a green row here was a lie."""
+    assert "Sync Speaker" in _by_name(bs.audio_selfcheck())[bs.CHECK_SINK]["detail"]
+
+    monkeypatch.setattr(bs, "default_sink", lambda: None)
+    row = _by_name(bs.audio_selfcheck())[bs.CHECK_SINK]
+    assert row["ok"] is False
+    assert "увімкніть колонку" in row["detail"]
+
+    def hang():
+        raise bs.PlaybackHungError(bs.COMMAND_LIMIT_S)
+
+    monkeypatch.setattr(bs, "default_sink", hang)
+    assert _by_name(bs.audio_selfcheck())[bs.CHECK_SINK]["ok"] is False
 
 
 def test_a_binary_missing_from_the_image_says_so(audio):

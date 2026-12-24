@@ -100,8 +100,9 @@ class SlotIn(BaseModel):
     # The PUT replaces the whole row, so this field obliges every editor the
     # way `gain` does — a payload without it clears a chosen speed.
     tempo: int | None = None
-    # «ОГ-2»: the one Kyiv date this slot plays on; None is every day. The PUT
-    # replaces the whole row, so this too obliges every editor to send it back.
+    # «ОГ-2»: the one Kyiv date this slot plays on; None is every day. The one
+    # field a PUT may leave out: a tab opened before the deploy does not know
+    # it, and its toggle turned a one-day slot into a daily one.
     play_on: date | None = None
     # Whether to record the slot after saving it. None keeps the rule that has
     # always applied — record when the words changed, and not when a toggle
@@ -207,16 +208,16 @@ async def _accept_audio_upload(upload: UploadFile) -> bytes:
 # ==========================================
 
 
-def _refuse_a_past_moment(payload: SlotIn) -> None:
+def _refuse_a_past_moment(payload: SlotIn, play_on: date | None) -> None:
     """A slot for one day has to have its moment still ahead of it («ОГ-2»).
 
     The database cannot hold this rule, a CHECK does not know the clock. A row
     saved switched off is let through: it cannot sound, and refusing it would
     leave a one-day slot that failed impossible to switch off.
     """
-    if payload.play_on is None or not payload.enabled:
+    if play_on is None or not payload.enabled:
         return
-    if announce_service.moment_of(payload.play_on, payload.time) <= now_kyiv():
+    if announce_service.moment_of(play_on, payload.time) <= now_kyiv():
         raise HTTPException(
             status_code=422,
             detail="Цей час уже минув - оберіть пізніший час або іншу дату.",
@@ -566,7 +567,7 @@ async def add_slot(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
-    _refuse_a_past_moment(payload)
+    _refuse_a_past_moment(payload, payload.play_on)
     slot = AnnouncementSlot(
         time=payload.time.replace(second=0, microsecond=0),
         text=payload.text.strip(),
@@ -611,7 +612,8 @@ async def edit_slot(
     slot = await db.get(AnnouncementSlot, slot_id)
     if slot is None:
         raise HTTPException(status_code=404, detail="Оголошення не знайдено")
-    _refuse_a_past_moment(payload)
+    play_on = payload.play_on if "play_on" in payload.model_fields_set else slot.play_on
+    _refuse_a_past_moment(payload, play_on)
 
     text_changed = slot.text != payload.text.strip()
     # An uploaded recording's text is a caption, not a script, so editing it
@@ -631,7 +633,7 @@ async def edit_slot(
     slot.chime = payload.chime
     slot.gain = payload.gain
     slot.tempo = payload.tempo
-    slot.play_on = payload.play_on
+    slot.play_on = play_on
 
     db.add(
         AdminActionLog(
