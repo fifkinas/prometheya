@@ -1147,6 +1147,18 @@ def promotion_pending_detail(user: Worker, step: str) -> str:
     return f"Посада «{post}» входить через Telegram: підключіть бота, щоб продовжити."
 
 
+class RequestReader(NamedTuple):
+    """`request.state.reader`: whom this request answers, for the floor on the wire.
+
+    A copy of the three fields and not the row: a refusal rolls the session
+    back, and an expired row cannot be read once the route is over.
+    """
+
+    id: int
+    full_name: str
+    system_role: str | None
+
+
 async def get_current_user(
     request: Request,
     response: Response,
@@ -1406,8 +1418,10 @@ async def get_current_user(
             request.state.viewing_as = ViewAsState(
                 actor=user, target=target, expires_at=view_claims.expires_at
             )
-            return target
+            user = target
 
+    # «Ж-15c»: the person the answer is drawn for, the viewed one in the mode.
+    request.state.reader = RequestReader(user.id, user.full_name, user.system_role)
     return user
 
 

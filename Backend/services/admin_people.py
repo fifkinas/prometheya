@@ -27,6 +27,7 @@ from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.security import permissions_for
 from core.sessions import revoke_all
 from core.spec_registry import ensure_specs_fresh
+from core.stealth_floor import forget_hidden
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
 from database.models import (
@@ -1419,6 +1420,7 @@ async def update_worker_profile(
         db, worker_id=worker.id, others=renamed_past, actor=current_user, act="rename"
     )
     await db.commit()
+    forget_hidden()  # hidden, shown or renamed: the next answer reads the list again
     return rights_reset
 
 

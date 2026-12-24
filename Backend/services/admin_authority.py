@@ -31,7 +31,7 @@ from core.role_registry import (
     role_rank,
     roles_snapshot,
 )
-from core.security import permissions_for
+from core.security import RequestReader, permissions_for
 from core.spec_registry import refresh_specs, spec_facts
 from core.timeutils import today_kyiv
 from database.models import (
@@ -67,7 +67,7 @@ def has_full_authority(actor: Worker) -> bool:
     return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
 
 
-def has_supervisor_authority(actor: Worker) -> bool:
+def has_supervisor_authority(actor: Worker | RequestReader) -> bool:
     """Rank 5 and up: «Керівник зміни», «Директор», «Програміст».
 
     The doors that were rank 6 until 07.10.2026 («Х-2»): the owner's word is

@@ -33,6 +33,7 @@ a person's own acts are lines about that person too.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.schemas import post_label
+from core.security import RequestReader
 from database.models import AdminActionLog, Worker
 from services.admin_authority import has_supervisor_authority
 
@@ -48,7 +50,7 @@ from services.admin_authority import has_supervisor_authority
 HIDDEN_NAME = "приховано"
 
 
-def sees_hidden(viewer: Worker | None) -> bool:
+def sees_hidden(viewer: Worker | RequestReader | None) -> bool:
     """Whether this viewer may see who is hidden: «Керівник зміни» and up.
 
     The rank the stealth switches open at (`has_supervisor_authority`) --
@@ -150,24 +152,42 @@ class StealthMask:
 NO_MASK = StealthMask()
 
 
-# The author fields whose key does not end in «_by_name»: whoever marked a day,
-# paid, voided, built a file, sent a command, saved a setting last.
-AUTHOR_KEYS = frozenset(
-    {
-        "archived_by",
-        "changed_by",
-        "confirmed_by",
-        "generated_by",
-        "marked_by",
-        "paid_by",
-        "registered_by",
-        "removed_by",
-        "reset_by",
-        "sent_by",
-        "updated_by",
-        "voided_by",
-    }
+# The fields that say who did a thing: any key with one of these endings
+# («paid_by», «printed_by_name»), and these words.
+DOER_SUFFIXES = ("_by", "_by_name")
+DOER_KEYS = frozenset({"actor", "actor_name", "admin", "author", "by", "foreman", "foreman_name"})
+
+# «Ж-15c», kind (f) of plan 8.14: the documents of pay, which name the person
+# paid on purpose. Their doers are masked like anybody's, but a refusal there
+# may say whose money it is about, so the floor on the wire leaves the sentence
+# to the service (`core/stealth_floor.py`). `tests/test_stealth_walk.py` reads
+# the same list.
+NAMED_PAY_PATHS = (
+    "/api/v1/director/payments",
+    "/api/v1/director/premiums",
+    "/api/v1/director/export/salary",
+    "/api/v1/director/salary/runs",
+    "/api/v1/director/pay-rates",
+    "/api/v1/director/worker-requests",
+    "/api/v1/admin/worker/{worker_id}/pay-rate",
 )
+_NAMED_PAY = re.compile(
+    "(?:" + "|".join(re.sub(r"\{\w+\}", "[^/]+", path) for path in NAMED_PAY_PATHS) + ")(?:/.*)?"
+)
+# The plant's timesheet workbooks: whole for whoever may open one.
+NAMED_WHOLE_PATHS = (
+    "/api/v1/admin/export/daily_shift",
+    "/api/v1/director/export/attendance",
+    "/api/v1/director/export/attendance-by-employment",
+    "/api/v1/director/export/day-book",
+    "/api/v1/director/export/day-book-by-employment",
+    "/api/v1/director/export/output",
+)
+
+
+def names_the_paid(path: str) -> bool:
+    """Whether this path, or anything under it, is a document of pay (`NAMED_PAY_PATHS`)."""
+    return _NAMED_PAY.fullmatch(path) is not None
 
 
 class CopiedName(str):
@@ -191,10 +211,9 @@ def copied_name(name: str | None, worker_id: int | None) -> CopiedName | None:
     return CopiedName(name, worker_id) if name is not None else None
 
 
-def _names_an_author(key: Any, keys: frozenset[str] | None) -> bool:
-    if keys is not None:
-        return key in keys
-    return isinstance(key, str) and (key.endswith("_by_name") or key in AUTHOR_KEYS)
+def names_a_doer(key: Any) -> bool:
+    """Whether a field of this name says who did a thing."""
+    return isinstance(key, str) and (key.endswith(DOER_SUFFIXES) or key in DOER_KEYS)
 
 
 def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str] | None = None) -> Any:
@@ -202,16 +221,16 @@ def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str] | None = Non
 
     For an answer that is already built with the names in it (a month of pay
     days, the attendance board): the reader above the gate gets it untouched.
-    The author keys are every `*_by_name` and `AUTHOR_KEYS` («Ж-15c»), so a new
-    field of an answer that already goes through here is masked without being
-    listed; `keys` narrows it to the ones named.
+    The author keys are the doers' (`names_a_doer`, «Ж-15c»), so a new field of
+    an answer that already goes through here is masked without being listed;
+    `keys` narrows it to the ones named.
     """
     if not mask.ids and not mask.names:
         return data
     if isinstance(data, dict):
         return {
             key: mask.author(value, getattr(value, "worker_id", None))
-            if _names_an_author(key, keys) and isinstance(value, str)
+            if (names_a_doer(key) if keys is None else key in keys) and isinstance(value, str)
             else mask_authors(value, mask, keys)
             for key, value in data.items()
         }
