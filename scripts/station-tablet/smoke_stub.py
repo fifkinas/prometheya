@@ -86,6 +86,7 @@ HARNESS = ("/smoke/state", "/smoke/control")
 
 # The two acts of the site's shell box (`ShellCommand` in `ShellOrders.kt`).
 COMMANDS = ("open_tablet", "retire_kiosk")
+PIN_ITERATIONS = 600_000
 
 # `TabletBeat` in `Backend/api/routers/production.py`: (type, max length). `object`
 # is a field the server takes in any shape («Т-17a»).
@@ -124,11 +125,19 @@ def screen_wire(want: str, until: str | None, by_schedule: bool, now: str) -> di
 
 
 def shell_mark(offer: dict | None, waiting: str | None = None) -> str:
-    """`tablet_shell.shell_mark`: the waiting command, no PIN, the offer."""
+    """`tablet_shell.shell_mark`: the waiting command, the offer, and no word of the PIN: the
+    smoke sets one only before a start of the shell, which asks for its orders by itself."""
     seed = "|".join(
         (waiting or "-", "-", str(offer["version_code"]) if offer is not None else "-")
     )
     return hashlib.sha256(seed.encode()).hexdigest()[:16]
+
+
+def pin_record(pin: str) -> dict:
+    """The service PIN as the site sends it: a salted hash the shell checks a try against."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, PIN_ITERATIONS)
+    return {"salt": salt.hex(), "hash": digest.hex(), "iterations": PIN_ITERATIONS}
 
 
 def beat_problems(body: object) -> list[str]:
@@ -183,6 +192,7 @@ class State:
         self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
+        self.pin: dict | None = None
         self.keep_page = False
         self.kept_pages = 0
         self.down = False
@@ -191,8 +201,10 @@ class State:
     def control(self, change: dict) -> dict:
         """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
         offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, keep_page?: bool,
-        down?: bool}`."""
+        down?: bool, pin?: digits|null}`."""
         with self.lock:
+            if "pin" in change:
+                self.pin = pin_record(change["pin"]) if change["pin"] else None
             if "keep_page" in change:
                 self.keep_page = bool(change["keep_page"])
             if "down" in change:
@@ -545,7 +557,7 @@ def make_handler(state: State, log):
             device_id = body.get("device_id") if isinstance(body, dict) else None
             with state.lock:
                 known = isinstance(device_id, str) and device_id in state.devices
-                offer = state.offer
+                offer, pin = state.offer, state.pin
                 commands = []
                 if cookie and known and state.command is not None:
                     commands.append(state.command)
@@ -564,7 +576,7 @@ def make_handler(state: State, log):
                 status = 200
                 value = {
                     "status": "success",
-                    "data": {"commands": commands, "pin": None, "shell": offer},
+                    "data": {"commands": commands, "pin": pin, "shell": offer},
                 }
             with state.lock:
                 state.shell_asks.append(
@@ -805,11 +817,11 @@ def offline_reading(state: dict) -> tuple[bool, str]:
     )
 
 
-def typed_reading(state: dict) -> tuple[bool, str]:
+def typed_reading(state: dict, before: int = 0) -> tuple[bool, str]:
     """S11: digits the page took while the site was away, so no box of the shell's had the focus."""
     unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
     took = sum(u.get("path") == "/smoke/key" for u in unanswered)
-    return took > 0, f"the page took {took} digits"
+    return took > before, f"the page took {took} digits"
 
 
 def centre(window: str, text: str) -> tuple[int, int] | None:
@@ -920,7 +932,7 @@ def _read(argv: list[str]) -> int:
     elif name == "offline":
         holds, detail = offline_reading(state)
     elif name == "typed":
-        holds, detail = typed_reading(state)
+        holds, detail = typed_reading(state, int(rest[0]))
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -939,7 +951,7 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served|kept|offline|typed <state.json>, "
+        help="table|gate|served|kept|offline <state.json>, typed <state.json> <before>, "
         "version <state.json> <code>, or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")

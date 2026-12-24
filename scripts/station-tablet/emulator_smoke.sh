@@ -496,18 +496,96 @@ seven_taps() {
 }
 # digit_reaches_page: the page has the focus back, so a scan lands in it and in no box.
 digit_reaches_page() {
+    local before
+    before=$(reading typed 0 | tr -dc 0-9)
     adb_sh input keyevent KEYCODE_7 > /dev/null
     sleep 1
-    reading_quiet typed
+    reading_quiet typed "${before:-0}"
+}
+page_is_back() { not_on_screen pin_title && not_on_screen wifi_title && digit_reaches_page; }
+# The PIN door as the shell keeps it: is the site's record there, and «<wrong tries> <locks>».
+# No «0 0» without a file that was read.
+SMOKE_PIN=482913
+shell_prefs() { adb_sh su 0 cat "/data/user/0/$PKG/shared_prefs/kiosk.xml"; }
+pin_stored() { shell_prefs | grep 'name="pin"' > /dev/null; }
+pin_tries() {
+    local kept name value said=""
+    kept=$(shell_prefs)
+    grep -q '<map' <<< "$kept" || { echo "unread"; return; }
+    for name in pin_failures pin_level; do
+        value=$(sed -n "s/.*name=\"$name\" value=\"\([0-9]*\)\".*/\1/p" <<< "$kept")
+        said+="${value:-0} "
+    done
+    echo "${said% }"
+}
+pin_tries_are() { [[ "$(pin_tries)" == "$1" ]]; }
+# press <name>: a finger on the button with that sentence, where it stands now.
+press() {
+    on_screen "$1" || return 1
+    # $BUTTON is «x y».
+    # shellcheck disable=SC2086
+    adb_sh input tap $BUTTON > /dev/null
+}
+# The box over a page nobody asked for a PIN on: six scans change nothing, a finger with an
+# empty field counts nothing, and a wrong PIN still counts. Both parts add to s11's own $bad:
+# what they print is the smoke's log.
+s11_scans() {
+    adb_sh 'for i in 1 2 3 4 5 6; do input text 4820000123457; input keyevent KEYCODE_ENTER; done' > /dev/null
+    sleep 3
+    reading_quiet typed 0 && bad+="a digit typed into the PIN box reached the page; "
+    on_screen pin_title || bad+="six scans closed the PIN box; "
+    pin_tries_are "0 0" || bad+="six scans into the PIN box counted as tries: $(pin_tries); "
+    not_on_screen pin_empty || bad+="a scan's Enter pressed the button; "
+    press pin_cancel || bad+="no «Скасувати» on the PIN box; "
+    wait_for 30 not_on_screen pin_title || bad+="«Скасувати» did not close the PIN box; "
+    wait_for 20 digit_reaches_page || bad+="after «Скасувати» a scanner's digit does not reach the page; "
+
+    wait_for 60 seven_taps || bad+="the PIN box did not open again; "
+    press pin_open || bad+="no button to open the Wi-Fi card; "
+    wait_for 20 on_screen pin_empty || bad+="an empty PIN got no answer; "
+    pin_tries_are "0 0" || bad+="an empty PIN counted: $(pin_tries); "
+    adb_sh input text 1111 > /dev/null
+    press pin_open || bad+="no button to open the Wi-Fi card for a wrong PIN; "
+    wait_for 40 pin_tries_are "1 0" || bad+="a wrong PIN did not count: $(pin_tries); "
+}
+# Nobody's: the PIN box closes a minute after the last touch, the Wi-Fi card behind the right
+# PIN after two, both when the screen goes dark, and the next scan reaches the page.
+s11_left_alone() {
+    local opened
+    adb_sh input text "$SMOKE_PIN" > /dev/null
+    press pin_open || bad+="no button to open the Wi-Fi card for the right PIN; "
+    opened=$(date +%s)
+    wait_for 40 on_screen wifi_title || bad+="the right PIN did not open the Wi-Fi card: $(pin_tries); "
+    sleep $((opened + 100 - $(date +%s)))
+    on_screen wifi_title || bad+="the Wi-Fi card closed before its two minutes; "
+    wait_for 60 page_is_back || bad+="the Wi-Fi card left alone did not give the page back; "
+
+    wait_for 60 seven_taps || bad+="the PIN box did not open for its minute; "
+    opened=$(date +%s)
+    adb_sh input text 4820000123457 > /dev/null
+    sleep $((opened + 40 - $(date +%s)))
+    on_screen pin_title || bad+="the PIN box closed before its minute; "
+    wait_for 60 page_is_back || bad+="the PIN box left alone did not give the page back; "
+    log "the PIN box left alone was closed, and a scan reached the page, $(($(date +%s) - opened)) s after the taps"
+
+    wait_for 60 seven_taps || bad+="the PIN box did not open before the dark; "
+    adb_sh input keyevent KEYCODE_SLEEP > /dev/null
+    wait_for 20 asleep || bad+="the screen did not go dark; "
+    sleep 2
+    adb_sh input keyevent KEYCODE_WAKEUP > /dev/null
+    wait_for 20 awake || bad+="the screen did not light again; "
+    wait_for 20 page_is_back || bad+="a dark screen did not close the PIN box; "
 }
 s11() {
     local bad="" since
     since=$(device_clock)
-    control '{"keep_page": true}'
+    control "{\"keep_page\": true, \"pin\": \"$SMOKE_PIN\"}"
     kill_shell || bad+="the shell's process was not killed; "
     sleep 1
     wait_for 30 started_again || bad+="the shell did not start again; "
     if wait_for 90 reading_quiet kept; then
+        wait_for 60 pin_stored || bad+="the site's PIN did not reach the shell; "
+        pin_tries_are "0 0" || bad+="the PIN door was not fresh: $(pin_tries); "
         # For the page's first words and the cache's last byte.
         sleep 5
         control '{"down": true}'
@@ -518,15 +596,8 @@ s11() {
         wait_for 30 not_on_screen offline_title || bad+="the «no server» card is up, so this proves nothing of the corner; "
         if wait_for 60 seven_taps; then
             wait_for 10 not_on_screen offline_title || bad+="the PIN box over a loaded page speaks of a lost server; "
-            adb_sh input keyevent KEYCODE_7 > /dev/null
-            sleep 2
-            reading_quiet typed && bad+="a digit typed into the PIN box reached the page; "
-            on_screen pin_cancel || bad+="no «Скасувати» on the PIN box; "
-            # $BUTTON is «x y».
-            # shellcheck disable=SC2086
-            adb_sh input tap $BUTTON > /dev/null
-            wait_for 30 not_on_screen pin_title || bad+="«Скасувати» did not close the PIN box; "
-            wait_for 20 digit_reaches_page || bad+="after «Скасувати» a scanner's digit does not reach the page; "
+            s11_scans
+            s11_left_alone
         else
             bad+="seven taps in the corner did not open the PIN box; "
         fi
@@ -535,10 +606,10 @@ s11() {
     else
         bad+="the shell never loaded the page to keep: $(reading kept); "
     fi
-    control '{"keep_page": false}'
+    control '{"keep_page": false, "pin": null}'
     dump activity s11
     if [[ -z "$bad" ]]; then
-        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it, «Скасувати» gave the page back, and a digit typed then reached it"
+        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it; six scans into it and an empty PIN counted nothing, a wrong PIN counted; «Скасувати», a minute alone, a dark screen, and two minutes alone on the Wi-Fi card each gave the page back, and a digit typed then reached it"
     else
         record S11 FAIL "$bad"
         shell_story "$since"
