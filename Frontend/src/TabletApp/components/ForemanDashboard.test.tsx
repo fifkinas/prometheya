@@ -603,10 +603,32 @@ describe('what the last press came to, said in the save bar («АУ-1»)', () =>
         );
         renderDashboard(['submit_reports']);
 
-        expect(await screen.findByText('Помилка завантаження зміни')).toHaveAttribute(
+        expect(
+            await screen.findByText('Зміну не завантажено: сервер не відповів. Оновіть сторінку.'),
+        ).toHaveAttribute('role', 'alert');
+    });
+
+    it('says why, in the server’s words, when it was the server that refused the shift', async () => {
+        openRealBook();
+        const detail = 'Немає права здавати зміну';
+        vi.spyOn(foremanApi, 'getCurrentShift').mockRejectedValue(new ApiError(403, { detail }));
+        renderDashboard(['submit_reports']);
+
+        expect(await screen.findByText(`Зміну не завантажено. ${detail}`)).toHaveAttribute(
             'role',
             'alert',
         );
+    });
+
+    it('tells a warning by its icon, not by its colour alone', () => {
+        statusMsg = { text: QUEUED, type: 'warning' };
+        const { unmount } = renderDashboard(['submit_reports']);
+        expect(screen.getByText(QUEUED).querySelector('svg')).not.toBeNull();
+        unmount();
+
+        statusMsg = { text: 'Збереження…', type: '' };
+        renderDashboard(['submit_reports']);
+        expect(screen.getByText('Збереження…').querySelector('svg')).toBeNull();
     });
 
     it('keeps the queued line only while the report is waiting on the device', async () => {

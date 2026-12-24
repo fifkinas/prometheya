@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
 import { productionApi } from '@/api/production.api';
 
 import { beatFacts, loadOutbox } from './scanOutbox';
@@ -41,6 +41,12 @@ export type TabletHome =
 export function unboundTabletText(name: string): string {
     return `Планшет «${name}» ще не закріплений за столом - закріпіть його на «Пристрої → Планшети»`;
 }
+
+/**
+ * No answer at all. The screen's next line says that the tablet asks again by
+ * itself, so this one never says «спробуйте ще раз», as the request's own does.
+ */
+const NO_ANSWER = "Немає зв'язку із сервером. Перевірте Wi-Fi на планшеті.";
 
 export function useTabletHome(): { home: TabletHome; askAgain: () => void } {
     const navigate = useNavigate();
@@ -108,7 +114,12 @@ export function useTabletHome(): { home: TabletHome; askAgain: () => void } {
                 } else if (!answered) {
                     const kept = readHomedCode();
                     if (kept !== null) go(kept);
-                    else setHome({ state: 'unreachable', sentence: stationErrorText(error) });
+                    else
+                        setHome({
+                            state: 'unreachable',
+                            sentence:
+                                error instanceof NetworkError ? NO_ANSWER : stationErrorText(error),
+                        });
                 }
                 // Answered before: a failed beat keeps the last good screen,
                 // and the next one tries again.

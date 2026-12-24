@@ -101,14 +101,17 @@ describe('a scan is stored on the device whatever the browser says about the net
 });
 
 /**
- * The calls behind the badge seat, the stock movements and every button that
- * puts a sticker out of a printer. Three hooks are handed their call by the
+ * The calls behind the badge seat, the stock movements, the recall of a shift
+ * and every button that puts a sticker out of a printer. Three hooks are handed their call by the
  * screen, so they are named by the hook's own word for it.
  */
 const PRESSES = [
     'authApi.stationBadge(',
     'directorApi.addTransaction(',
     'directorApi.addTransfer(',
+    // The foreman's own take and return, and the recall of a handed-in shift.
+    'foremanApi.recordWarehouseMove(',
+    'foremanApi.reopenShift(',
     // The stations and the worker's phone.
     'productionApi.createUnits(',
     'productionApi.createMyTableUnits(',

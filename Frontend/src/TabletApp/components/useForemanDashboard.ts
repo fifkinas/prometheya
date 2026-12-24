@@ -25,6 +25,7 @@ import type { ArchiveChoice } from '@/lib/workerStatus';
 import { UNORDERED_SPEC, compareWorkers, normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import { enqueue } from '@/features/foreman/offlineShiftQueue';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 
 /**
@@ -84,6 +85,17 @@ const ALREADY_HANDED_IN: BookStatus = {
 /** True only while the report waits on the device: see `reportWaiting`. */
 const QUEUED_REPORT = 'Немає мережі: звіт збережено на цьому пристрої';
 
+/** No answer, and the device refused to keep the report: this page is its only copy. */
+const KEPT_NOWHERE =
+    'Звіт не збережено: немає мережі, і цей пристрій не зміг його записати. ' +
+    "Не закривайте сторінку і здайте звіт ще раз, коли зв'язок повернеться.";
+
+/** Why there is no book on the screen: the server's own reason when it gave one. */
+const notLoadedText = (error: unknown): string =>
+    error instanceof ApiError && error.status < 500
+        ? `Зміну не завантажено. ${stationErrorText(error)}`
+        : 'Зміну не завантажено: сервер не відповів. Оновіть сторінку.';
+
 export function useForemanDashboard({
     foremanCode,
     enabled = true,
@@ -108,7 +120,11 @@ export function useForemanDashboard({
 
     // STRICT READS FROM THE CACHE
     const { data: workersList = [] } = useWorkersQuery(foremanCode, enabled);
-    const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode, enabled);
+    const {
+        data: shiftData,
+        isError: isShiftError,
+        error: shiftError,
+    } = useCurrentShiftQuery(foremanCode, enabled);
     // «Р-27» pass 2: the day under each name — output, forecast, table, mark.
     const { data: shiftDay } = useShiftDayQuery(enabled);
     const dayByWorker = useMemo(
@@ -200,6 +216,18 @@ export function useForemanDashboard({
             setStatusMsg((said) => (said.type === 'error' || said.ofMark ? NOTHING_SAID : said));
         }
     }
+    // Another day's book: a refusal or a warning was about the one before it.
+    // A page left open overnight said «повторне закриття неможливе» over a
+    // shift nobody had closed. A success goes by itself in four seconds.
+    const [seenShiftId, setSeenShiftId] = useState(currentShiftId);
+    if (seenShiftId !== currentShiftId) {
+        setSeenShiftId(currentShiftId);
+        if (seenShiftId !== null) {
+            setStatusMsg((said) =>
+                said.type === 'error' || said.type === 'warning' ? NOTHING_SAID : said,
+            );
+        }
+    }
     const handInSummary =
         handIn?.shiftId === currentShiftId && shiftStatus !== 'draft'
             ? handInSentence(handIn.handedIn, handIn.leftOut)
@@ -238,19 +266,30 @@ export function useForemanDashboard({
 
     // A derived value rather than an effect: a shift that failed to load is simply
     // another state of the same status line. The effect that wrote it into state
-    // caused an extra cascading render and bought nothing.
+    // caused an extra cascading render and bought nothing. Only a book that is
+    // not there: `isError` is true as well after a refresh failed over a book
+    // that did load, and that one is still on the screen to work in.
+    const notLoaded = isShiftError && !shiftData;
     const visibleStatus = useMemo<BookStatus>(() => {
         const said = statusMsg.text === QUEUED_REPORT && !reportWaiting ? NOTHING_SAID : statusMsg;
-        return isShiftError && !said.text
-            ? { text: 'Помилка завантаження зміни', type: 'error' }
-            : said;
-    }, [isShiftError, reportWaiting, statusMsg]);
+        return notLoaded && !said.text ? { text: notLoadedText(shiftError), type: 'error' } : said;
+    }, [notLoaded, reportWaiting, shiftError, statusMsg]);
+
+    /**
+     * A handed-in book as it stood before an edit that still needs the recall;
+     * null when there is none. A declined or failed recall puts it back, because
+     * offline the refetch waits, and until it ran the screen showed hours that
+     * no report holds («АУ-1»).
+     */
+    const handedInBook = useRef<CurrentShift | null>(null);
 
     // OPTIMISTIC UPDATE (the UI changes before the server answers)
     const updateCacheOptimistically = useCallback(
         (workerId: number, updater: (prev: AttendanceRecord) => AttendanceRecord) => {
             queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) => {
                 if (!oldData) return oldData;
+                if (oldData.shift_status === 'draft') handedInBook.current = null;
+                else handedInBook.current ??= oldData;
                 const attendances = oldData.attendances || [];
 
                 const exists = attendances.some((a) => a.worker_id === workerId);
@@ -361,13 +400,13 @@ export function useForemanDashboard({
      * mark springs back on its own — and a switch that flips itself back with
      * nothing said reads as a broken tablet, which is how the whole
      * «директора нельзя отметить» report started. A NETWORK failure stays
-     * silent on purpose: working offline is a supported state here, the marks
-     * ride out with the shift, and a message per tap would teach the foreman
-     * to ignore messages.
+     * silent on purpose: working offline is a supported state here, a mark made
+     * offline waits in the open page and goes out by itself when the link is
+     * back, and a message per tap would teach the foreman to ignore messages.
      */
     const reportMarkError = useCallback((error: unknown) => {
         if (error instanceof ApiError)
-            setStatusMsg({ text: error.message, type: 'error', ofMark: true });
+            setStatusMsg({ text: stationErrorText(error), type: 'error', ofMark: true });
     }, []);
 
     /**
@@ -476,9 +515,13 @@ export function useForemanDashboard({
             }
             // Restores the server's truth over the optimistic edit: nothing else
             // ever would, and a mark that stays on screen unsent is worse than
-            // one that never moved.
-            const restore = () =>
+            // one that never moved. The kept book first: offline the refetch waits.
+            const restore = () => {
+                const before = handedInBook.current;
+                handedInBook.current = null;
+                if (before) queryClient.setQueryData(foremanKeys.currentShift(), before);
                 void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+            };
 
             void (async () => {
                 const ok = await confirm({
@@ -494,13 +537,11 @@ export function useForemanDashboard({
                 }
                 try {
                     await reopenShiftMut.mutateAsync(payload.shiftId);
+                    handedInBook.current = null;
                     updateAttMut.mutate(payload, markOptions);
                     showStatus('Звіт відкликано - не забудьте здати його знову', 'warning');
                 } catch (e) {
-                    showStatus(
-                        e instanceof Error ? e.message : 'Не вдалося відкликати звіт',
-                        'error',
-                    );
+                    setStatusMsg({ text: stationErrorText(e), type: 'error', ofMark: true });
                     restore();
                 }
             })();
@@ -564,9 +605,9 @@ export function useForemanDashboard({
      * Each person is written by the same route a single tap uses, drawn
      * optimistically first. The promise resolves once every write has an
      * answer: a refusal comes back in the server's words (invariant 29) and
-     * the popup stays open; a network failure stays in the cache and rides
-     * out with the shift close, as a single mark does offline. A mark the
-     * director settled is skipped, and the popup says so before the tap.
+     * the popup stays open; a network failure is no refusal. Offline the writes
+     * wait in the open page, as a single mark does. A mark the director settled
+     * is skipped, and the popup says so before the tap.
      */
     const applyToMany = useCallback(
         async (ids: number[], choice: BatchChoice): Promise<BatchOutcome> => {
@@ -628,7 +669,7 @@ export function useForemanDashboard({
                 (a): a is PromiseRejectedResult =>
                     a.status === 'rejected' && a.reason instanceof ApiError,
             );
-            return { refused: refusal ? (refusal.reason as ApiError).message : null };
+            return { refused: refusal ? stationErrorText(refusal.reason) : null };
         },
         [
             attendance,
@@ -820,7 +861,7 @@ export function useForemanDashboard({
         // Whatever an earlier press said belongs to that press (invariant 29).
         setHandIn(null);
         setModalConfig({ show: false, type: null });
-        showStatus('Збереження…', 'warning');
+        showStatus('Збереження…', '');
 
         const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId),
@@ -882,7 +923,7 @@ export function useForemanDashboard({
                 showStatus(
                     error.status >= 500
                         ? 'Сервер не відповів. Спробуйте здати звіт ще раз.'
-                        : error.message,
+                        : stationErrorText(error),
                     'error',
                 );
                 return;
@@ -905,7 +946,7 @@ export function useForemanDashboard({
                 // says the report is still on this device until it is sent.
                 showStatus(QUEUED_REPORT, 'warning');
             } catch {
-                showStatus('Критична помилка', 'error');
+                showStatus(KEPT_NOWHERE, 'error');
             }
         }
     }, [
@@ -938,10 +979,7 @@ export function useForemanDashboard({
         } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            // ApiError has already pulled `detail` out of the FastAPI response; the
-            // e.response.data.detail path (axios style) never existed here.
-            const detail = e instanceof Error ? e.message : 'Помилка архівування';
-            showStatus(`Помилка: ${detail}`, 'error');
+            showStatus(`Помилка: ${stationErrorText(e)}`, 'error');
         }
     };
 

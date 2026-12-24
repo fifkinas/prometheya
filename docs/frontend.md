@@ -1597,7 +1597,8 @@ happened until the server says it did.**
   a 409 «зміну вже здано» looked exactly like a report that went in, and the
   queue then replayed the same refusal at the server for ever. An `ApiError`
   means the server ANSWERED, and is told to the person holding the tablet; only
-  a thrown `TypeError` is offline. The queued report is written through
+  a failure with no answer (`client.ts`'s `NetworkError`) is offline. The queued
+  report is written through
   `features/foreman/offlineShiftQueue.ts` and replayed from the book itself
   («СК-43»): `useOfflineShiftReplay`, mounted by `ForemanDashboard`, sends only
   the signed-in foreman's own reports, and `OfflineShiftNotice` at the top of
@@ -1632,21 +1633,28 @@ happened until the server says it did.**
   every `deliver(`. «Зберегти зміну» is the second such mutation
   (`useSyncShiftMutation`: its failure is what queues the report). The
   attendance marks are the deliberate exception and say so in code: they store
-  nothing, wait for the link and go out by themselves.
+  nothing, wait in the open page (a reload loses them) and go out by themselves
+  when the link is back.
 - **A press that would be wrong an hour later names it too** («АУ-1», the
   second half of the same rule). A paused badge took the table when the link
   came back, for somebody who may have gone home, and `isPending` blocked every
   badge after it; a paused stock movement or print came out on top of the one
   repeated by hand. The badge seat (`useBadgeSeat`), both movements of
-  `useStockActions` and every mutation that puts a sticker out of a printer
-  (the stations, the phone, the panel, the test prints) run at once, fail at
-  once, and are made again by a person. `offlinePresses.test.ts` lists the
-  calls: a new print button adds its line there. The sentence is `client.ts`'s
+  `useStockActions`, the foreman's own take and return
+  (`useRecordWarehouseMoveMutation`), the recall of a handed-in shift
+  (`useReopenShiftMutation`) and every mutation that puts a sticker out of a
+  printer (the stations, the phone, the panel, the test prints) run at once,
+  fail at once, and are made again by a person. `offlinePresses.test.ts` lists
+  the calls: a new print button adds its line there. The sentence is `client.ts`'s
   `NOT_SENT_OFFLINE`, «Немає мережі: нічого не надіслано. Спробуйте ще раз,
   коли зв'язок повернеться.», for a write that STARTED with the device
   offline. A link lost on the way keeps «Помилка з'єднання з сервером»: the
   server may have that request already, and «nothing was sent» would be a lie
-  that prints twice.
+  that prints twice. So does a write that ran out its deadline, whatever the
+  browser said as it started. The sentence asks for a second press, so a caller
+  that sends again by itself does not show it: the line of an order's draft
+  (`draftWords.ts`) and a tablet with no table (`useTabletHome.ts`) have their
+  own.
 
 - **A sentence a hook writes has to be drawn by a screen** («АУ-1»,
   24.12.2026). `useForemanDashboard` keeps `statusMsg`: the server's refusal
@@ -1656,13 +1664,23 @@ happened until the server says it did.**
   state, and for five months a refused close looked like a button that did
   nothing. The save bar draws it now: `role="alert"` for an error, `status`
   otherwise, on its own row above the button below `md` and beside it from
-  `md` up, wrapped, never cut. It stays only while it is true: a line about a
-  mark goes with the next tap, a refusal goes when the shift is recalled, and
-  «Немає мережі…» goes when the report has left the device or was refused. A
-  test of such a sentence looks for it on the rendered screen.
+  `md` up, wrapped, never cut; an error is bold and a warning carries an icon,
+  so neither is told by colour alone. It stays only while it is true: a line
+  about a mark goes with the next tap, a refusal goes when the shift is recalled,
+  both go with a warning when the book becomes another day's, «Немає мережі…»
+  goes when the report has left the device or was refused, and «Зміну не
+  завантажено…» is said only while there is no book on the screen, not when a
+  later refresh of one failed. A refusal that came with no sentence (nginx's 502
+  during a deploy) goes through `stationErrorText`, or the bar reads «API Error:
+  502». A test of such a sentence looks for it on the rendered screen.
+- **A recall that did not go takes its edit back** («АУ-1»). An edit on a
+  handed-in shift is drawn before the recall is asked for. Declined or failed,
+  the book as it stood before the edit is put back from the page's own memory:
+  offline the refetch waits, and until it ran the screen showed hours that the
+  report on the device does not hold.
 
-Pinned by `WorkLogsTab.test.tsx`, `useForemanCloseShift.test.tsx` and
-`ForemanDashboard.test.tsx`; the bar's layout by `e2e/p27-panel.spec.ts`.
+Pinned by `WorkLogsTab.test.tsx`, `useForemanCloseShift.test.tsx`,
+`useForemanBookSays.test.tsx` and `ForemanDashboard.test.tsx`; the bar's layout by `e2e/p27-panel.spec.ts`.
 
 **A refusal that carries its consequences is answered where it was made**
 («Х-9», 29.10.2026). A write on a day already on Drive comes back 409 with
@@ -2451,7 +2469,7 @@ On the wall kiosk (retired 11.11.2026, «СК-9b») three steps were the excepti
 
 **«Явка» is one full-width list.** The 240px rail is gone. Over the list, at every width, one row of chips (`role="group"`, «Фільтр»): «Усі N», a chip per trade on the roster («Зварка», «Пайка», «Збірка» — `trade_group` first, management under none), «Без відмітки N», and «Всі фільтри» last with the count of what is holding people back. The trade and «Без відмітки» chips are the screen's own; the presence switches (`role="switch"`, the account's, «К-N11») and the post groups live only in the sheet. The summary line is «N з M відмічені · K без відмітки · J відсутні · посада → прізвище»; «Показано N з M» joins it only while something narrows the list, and names every narrowing. The minutes are a second 48 px box beside the hours — a native select drawn as the box, the set still 00/15/30/45. The selection bar is portalled to `body`: the tab enters with `animate-fade-in`, whose kept `transform` would make it the containing block of anything `fixed`. Rows are grouped by post as runs of the roster's own order (invariant 28 — grouping never re-sorts). Under each name, from `GET /foreman/shift/current/day` (`useShiftDayQuery`, a minute): the table or the post with who marked and when, «сьогодні зварено N шт», and «за темпом норма о HH:MM · з поправкою на вечір ≈ HH:MM» (warning colour past 17:00). A line with nothing to say is not drawn — no «0 шт» under the director. The state chip *is* the presence switch («Присутність: {ПІБ}»), and every chip and hours field sits on one right edge.
 
-**Several people at once, and the truth about each.** Ticked rows raise `SelectionBar`; «Змінити явку N людей» opens `BatchPopup` (six states; hours only for «Присутні»). `applyToMany` in `useForemanDashboard` writes each person through the single-mark mutation, drawn optimistically, skips a mark the director settled, and resolves once every write has an answer: an `ApiError` comes back in the server's words and the popup stays open (invariant 29); a network failure stays in the cache and rides out with the shift close, as a single mark does offline. A handed-in shift is refused before anything is drawn. The shift strip above is a card — «Зміна», the state chip, «пт 06.11 · N людей» — and «Відкликати» stays in it, away from the sticky «Зберегти зміну».
+**Several people at once, and the truth about each.** Ticked rows raise `SelectionBar`; «Змінити явку N людей» opens `BatchPopup` (six states; hours only for «Присутні»). `applyToMany` in `useForemanDashboard` writes each person through the single-mark mutation, drawn optimistically, skips a mark the director settled, and resolves once every write has an answer: an `ApiError` comes back in the server's words and the popup stays open (invariant 29); a network failure is no refusal, and the popup closes. With the device offline the writes wait in the open page, as a single mark does: a reload loses them, and they go out by themselves when the link is back. A handed-in shift is refused before anything is drawn. The shift strip above is a card — «Зміна», the state chip, «пт 06.11 · N людей» — and «Відкликати» stays in it, away from the sticky «Зберегти зміну».
 
 <!-- «Р-27», pass 3a: the one panel. -->
 ## Одна «Панель» (Р-27, прохід 3)

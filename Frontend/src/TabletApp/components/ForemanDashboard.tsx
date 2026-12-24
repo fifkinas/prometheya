@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+    AlertTriangle,
     ClipboardCheck,
     Hammer,
     LogOut,
@@ -22,6 +23,7 @@ import OfflineShiftNotice from '@/features/foreman/OfflineShiftNotice';
 import { useOfflineShiftReplay } from '@/features/foreman/useOfflineShiftReplay';
 import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
 import { useTraineePromotionsQuery } from '@/features/foreman/api/foremanQueries';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
 // Tab and modal imports
@@ -122,7 +124,10 @@ function tabLabel(Icon: LucideIcon, word: string) {
     );
 }
 
-/** The save bar's line, by what it is about; a failure is said in bold as well. */
+/**
+ * The save bar's line, by what it is about. Never by colour alone: a failure is
+ * bold as well, and a warning carries its icon.
+ */
 const STATUS_TONE = {
     error: 'font-semibold text-danger',
     warning: 'text-warning',
@@ -364,7 +369,7 @@ export default function ForemanDashboard({
                     : 'Звіти відкликано - зміна знову у чернетці',
             );
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : 'Не вдалося відкликати звіти', 6000);
+            toast.error(stationErrorText(e), 6000);
         }
     };
 
@@ -674,6 +679,13 @@ export default function ForemanDashboard({
                                 role={statusLine.type === 'error' ? 'alert' : 'status'}
                                 className={`w-full min-w-0 text-right text-sm break-words md:flex-1 ${STATUS_TONE[statusLine.type]}`}
                             >
+                                {statusLine.type === 'warning' && (
+                                    <AlertTriangle
+                                        size={16}
+                                        aria-hidden="true"
+                                        className="mr-1.5 inline-block align-text-bottom"
+                                    />
+                                )}
                                 {statusLine.text}
                             </p>
                         )}

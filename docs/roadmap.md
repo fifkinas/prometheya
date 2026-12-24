@@ -329,7 +329,7 @@ The whole code was read by area in the night of 24.12.2026 and every finding was
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| АУ-1 | A device that knows it is offline loses nothing and says so (area A9). A scan made at a table with its own network down is kept on the device with the moment of the beep: since «СК-20» of 31.10.2026 it lived only in the page and died with a reload. «Зберегти зміну» pressed offline goes into the device's queue. The save bar says what the hand-in came to (the server's refusal, «Немає мережі…», a shift that did not load), which no screen had said since 30.07.2026. A badge, a stock movement and a label print pressed offline are refused at once and are never sent by themselves when the link returns | on dev | 24.12.2026 |
+| АУ-1 | A scan, the shift hand-in and a press made while the device knows it is offline no longer vanish or fire later in silence (area A9). A scan made at a table with its own network down is kept on the device with the moment of the beep: since «СК-20» of 31.10.2026 it lived only in the page and died with a reload. «Зберегти зміну» pressed offline goes into the device's queue. The save bar says what the hand-in came to (the server's refusal, «Немає мережі…», a shift that did not load), which no screen had said since 30.07.2026. A badge, a stock movement (the storekeeper's and the foreman's own), the recall of a shift and a label print pressed offline are refused at once and are never sent by themselves when the link returns. An attendance mark made offline is as before: it waits in the open page, and a reload loses it (A9-9, a later batch) | on dev | 24.12.2026 |
 
 ## Batch И — infrastructure
 

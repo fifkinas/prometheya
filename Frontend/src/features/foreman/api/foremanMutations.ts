@@ -123,10 +123,16 @@ export const useDeleteWorkLogMutation = () => {
     });
 };
 
-/** «Відкликати звіти» from the tablet: the shift returns to draft for corrections. */
+/**
+ * «Відкликати звіти» from the tablet: the shift returns to draft for corrections.
+ *
+ * Offline it fails at once («АУ-1»): held, the foreman's correction stood on
+ * the screen with nothing said, while the report on the device kept the old one.
+ */
 export const useReopenShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (shiftId: number) => foremanApi.reopenShift(shiftId),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
@@ -240,10 +246,13 @@ export const useExtendTraineePromotionMutation = () => {
  * Only a success refreshes «Мої рухи»: a refused write must never look done
  * (invariant 29). Nothing is queued for replay — the server answers a retry
  * within a minute with the row it already wrote, so pressing again is the way.
+ * Pressed offline it is refused now («АУ-1»): held, it was written by itself
+ * when the link came back, on top of the one entered again by hand.
  */
 export const useRecordWarehouseMoveMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: ({ kind, body }: { kind: ForemanMoveKind; body: ForemanMoveBody }) =>
             foremanApi.recordWarehouseMove(kind, body),
         onSuccess: () => {

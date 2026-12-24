@@ -114,7 +114,9 @@ export class NetworkError extends Error {
 
 /**
  * What a write says when the device had no link as it started («АУ-1»): nothing
- * has left, nothing is waiting, and the person repeats it themselves.
+ * has left it. Written for a person's press, which is repeated by hand. A
+ * caller that sends again by itself (an order's draft, the beat of a tablet
+ * with no table) says so in its own words instead.
  */
 export const NOT_SENT_OFFLINE =
     "Немає мережі: нічого не надіслано. Спробуйте ще раз, коли зв'язок повернеться.";
@@ -131,7 +133,9 @@ function networkFailure(
     startedOffline = false,
 ): Error {
     log.warn(`[network] ${what} failed:`, error);
-    if (startedOffline) return new NetworkError(NOT_SENT_OFFLINE);
+    // Offline a fetch fails at once. One that ran its whole time was in the air
+    // whatever the browser said, so «nothing was sent» is not known.
+    if (startedOffline && !expired) return new NetworkError(NOT_SENT_OFFLINE);
     return expired
         ? new NetworkError("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.")
         : new NetworkError("Помилка з'єднання з сервером. Перевірте підключення.");
