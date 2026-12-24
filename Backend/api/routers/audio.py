@@ -14,9 +14,9 @@ a developer would grep for. The details a developer needs go to the log.
 """
 
 import asyncio
-from datetime import time
+from datetime import date, time
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -26,6 +26,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequirePermission
+from core.timeutils import now_kyiv
 from database.config import get_db
 from database.models import (
     AdminActionLog,
@@ -99,6 +100,9 @@ class SlotIn(BaseModel):
     # The PUT replaces the whole row, so this field obliges every editor the
     # way `gain` does — a payload without it clears a chosen speed.
     tempo: int | None = None
+    # «ОГ-2»: the one Kyiv date this slot plays on; None is every day. The PUT
+    # replaces the whole row, so this too obliges every editor to send it back.
+    play_on: date | None = None
     # Whether to record the slot after saving it. None keeps the rule that has
     # always applied — record when the words changed, and not when a toggle
     # moved — and the two explicit answers are the owner's, 29.08.2026:
@@ -203,7 +207,34 @@ async def _accept_audio_upload(upload: UploadFile) -> bytes:
 # ==========================================
 
 
-def _slot_out(slot: AnnouncementSlot, settings: AudioSettings) -> dict:
+def _refuse_a_past_moment(payload: SlotIn) -> None:
+    """A slot for one day has to have its moment still ahead of it («ОГ-2»).
+
+    The database cannot hold this rule, a CHECK does not know the clock. A row
+    saved switched off is let through: it cannot sound, and refusing it would
+    leave a one-day slot that failed impossible to switch off.
+    """
+    if payload.play_on is None or not payload.enabled:
+        return
+    if announce_service.moment_of(payload.play_on, payload.time) <= now_kyiv():
+        raise HTTPException(
+            status_code=422,
+            detail="Цей час уже минув - оберіть пізніший час або іншу дату.",
+        )
+
+
+async def _slot_answer(db: AsyncSession, slot: AnnouncementSlot) -> dict:
+    """One slot as the panel needs it, with what the journal says about it."""
+    settings = await announce_service.get_settings(db)
+    plays = await announce_service.plays_of(db, now_kyiv().date(), [slot.id])
+    return _slot_out(slot, settings, plays.get(slot.id))
+
+
+def _slot_out(
+    slot: AnnouncementSlot,
+    settings: AudioSettings,
+    plays: announce_service.SlotPlays | None = None,
+) -> dict:
     """A slot as the panel needs it — the audio itself is a separate request.
 
     `has_audio`, `stale` and `audio_source` are what the row's badge is drawn
@@ -222,7 +253,12 @@ def _slot_out(slot: AnnouncementSlot, settings: AudioSettings) -> dict:
     ▶ after «Озвучити» replayed the previous voice — the same bug the worker
     photos had, fixed the same way. It moves on any edit of the row, not only
     on new audio; a spare refetch is nothing, a stale replay was the complaint.
+
+    `last_play` and `missed_today` are what the row's second line is written
+    from («ОГ-1»); `audio_seconds` is the length of the recording, which is all
+    a person sees of a file they have just uploaded.
     """
+    plays = plays or announce_service.SlotPlays()
     return {
         "id": slot.id,
         "time": slot.time.strftime("%H:%M"),
@@ -238,6 +274,15 @@ def _slot_out(slot: AnnouncementSlot, settings: AudioSettings) -> dict:
         "voice_id": slot.voice_id,
         "audio_source": slot.audio_source,
         "audio_version": int(slot.updated_at.timestamp()) if slot.updated_at else 0,
+        "audio_seconds": audio_pipeline.mp3_seconds(slot.audio) if slot.audio else None,
+        "play_on": slot.play_on.isoformat() if slot.play_on else None,
+        "last_play": None
+        if plays.last is None
+        else {
+            **announce_service.play_out(plays.last),
+            "previous_sink": plays.previous_sink,
+        },
+        "missed_today": announce_service.missed_today(slot, plays, now_kyiv()),
     }
 
 
@@ -440,9 +485,41 @@ async def list_slots(
     result = await db.execute(
         select(AnnouncementSlot).order_by(AnnouncementSlot.time, AnnouncementSlot.id)
     )
+    slots = result.scalars().all()
+    plays = await announce_service.plays_of(db, now_kyiv().date())
     return {
         "status": "success",
-        "data": [_slot_out(s, settings) for s in result.scalars().all()],
+        "data": [_slot_out(s, settings, plays.get(s.id)) for s in slots],
+    }
+
+
+@router.get("/plays")
+async def list_plays(
+    limit: int = Query(announce_service.PLAYS_PAGE, ge=1),
+    before: int | None = Query(None, ge=1),
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """«Журнал відтворень», newest first («ОГ-1»).
+
+    Keyset by `id` and never more than a hundred rows at once: the table is
+    kept forever, so an offset would get slower with every announcement.
+    """
+    rows, has_more = await announce_service.list_plays(db, limit, before)
+    return {
+        "status": "success",
+        "data": {
+            "rows": [
+                {
+                    "id": row.id,
+                    "slot_time": row.slot_time.strftime("%H:%M"),
+                    "text": row.text,
+                    **announce_service.play_out(row),
+                }
+                for row in rows
+            ],
+            "has_more": has_more,
+        },
     }
 
 
@@ -480,8 +557,7 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot, record: bool
     # row fetched above and read down in `_slot_out` would be a lazy load —
     # which under async SQLAlchemy is a MissingGreenlet rather than a value,
     # and the path that hits it is the one where the synthesiser was down.
-    settings = await announce_service.get_settings(db)
-    return {"status": "success", "data": _slot_out(slot, settings), "warning": warning}
+    return {"status": "success", "data": await _slot_answer(db, slot), "warning": warning}
 
 
 @router.post("/slots")
@@ -490,6 +566,7 @@ async def add_slot(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
+    _refuse_a_past_moment(payload)
     slot = AnnouncementSlot(
         time=payload.time.replace(second=0, microsecond=0),
         text=payload.text.strip(),
@@ -497,6 +574,7 @@ async def add_slot(
         chime=payload.chime,
         gain=payload.gain,
         tempo=payload.tempo,
+        play_on=payload.play_on,
     )
     db.add(slot)
     db.add(
@@ -533,6 +611,7 @@ async def edit_slot(
     slot = await db.get(AnnouncementSlot, slot_id)
     if slot is None:
         raise HTTPException(status_code=404, detail="Оголошення не знайдено")
+    _refuse_a_past_moment(payload)
 
     text_changed = slot.text != payload.text.strip()
     # An uploaded recording's text is a caption, not a script, so editing it
@@ -552,6 +631,7 @@ async def edit_slot(
     slot.chime = payload.chime
     slot.gain = payload.gain
     slot.tempo = payload.tempo
+    slot.play_on = payload.play_on
 
     db.add(
         AdminActionLog(
@@ -567,14 +647,9 @@ async def edit_slot(
         else ((text_changed or tempo_changed) and not was_uploaded)
     )
     if not record:
-        settings = await announce_service.get_settings(db)
         await db.commit()
         await db.refresh(slot)
-        return {
-            "status": "success",
-            "data": _slot_out(slot, settings),
-            "warning": None,
-        }
+        return {"status": "success", "data": await _slot_answer(db, slot), "warning": None}
 
     return await _save_and_voice(db, slot, True)
 
@@ -624,13 +699,9 @@ async def voice_slot(
         await db.rollback()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    settings = await announce_service.get_settings(db)
     await db.commit()
     await db.refresh(slot)
-    return {
-        "status": "success",
-        "data": _slot_out(slot, settings),
-    }
+    return {"status": "success", "data": await _slot_answer(db, slot)}
 
 
 @router.post(
@@ -677,14 +748,10 @@ async def upload_slot_audio(
             description=f"Завантажив свій запис для оголошення о {slot.time:%H:%M}",
         )
     )
-    settings = await announce_service.get_settings(db)
     await db.commit()
     await db.refresh(slot)
     logger.info(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} - свій запис ({len(slot.audio or b'')} байт)")
-    return {
-        "status": "success",
-        "data": _slot_out(slot, settings),
-    }
+    return {"status": "success", "data": await _slot_answer(db, slot)}
 
 
 @router.get("/slots/{slot_id}/audio")
@@ -731,7 +798,13 @@ async def play_slot_now(
         # The slot's own gain, exactly as the dispatcher would play it: the
         # button exists to hear what 10:20 will sound like, not a preview at
         # a loudness the real thing will not use.
-        await announce_service.play_audio(db, slot.audio, slot.chime, slot.gain)
+        await announce_service.play_audio(
+            db,
+            slot.audio,
+            slot.chime,
+            slot.gain,
+            said=announce_service.said_of(slot, announce_service.BY_HAND),
+        )
     except Exception as exc:
         # The real message, unlike /broadcast: the caller holds MANAGE_SYSTEM,
         # is standing on this screen to diagnose the sound, and the alternative

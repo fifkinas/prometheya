@@ -68,7 +68,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 - `Frontend/src/api/accesses.api.ts` — «Доступи та офбординг» («И-5b»): the registry, its holders, the offboarding lists and their steps; the edit and the two Workspace actions («И-5c»); a mailbox step's hand rotation and its one-time password («И-5f») — `accessesApi`, `AccessRegistry`, `OffboardingChecklist`, `RotationResult`, `MailboxRotation`, `ACCESS_KINDS`
 - `Frontend/src/api/admin.api.ts` — the staff roster and the admin-side reports — `adminApi`, `StaffMemberSchema`, `ArchivedWorkerSchema`
-- `Frontend/src/api/audio.api.ts` — the radio, the announcement slots and the «Звук» settings — `audioApi`, `RadioStatusSchema`, `AnnouncementSlotSchema`
+- `Frontend/src/api/audio.api.ts` — the radio, the announcement slots, their plays and the «Звук» settings — `audioApi`, `RadioStatusSchema`, `AnnouncementSlotSchema`
 - `Frontend/src/api/batteryColors.api.ts` — «Ж-8»: the colour groups and a card's colour — `batteryColorsApi`, `ColorGroupSchema`, `CardColorSchema`
 - `Frontend/src/api/authService.ts` — signing in, identifying, and one's own profile — `authApi`, `AuthResponseSchema`, `ProfileSchema`
 - `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
@@ -104,7 +104,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 - `Backend/api/routers/accesses.py` — «Доступи та офбординг» over HTTP («И-5b»): the registry and its writes behind MANAGE_ACCESSES, a step done or skipped by its assignee too, a person's list filtered to the reader; «Змінити» and the Workspace rotation («И-5c»; the suspension route left with «И-5c-fix»); a mailbox step's one-time password («И-5f») — `get_registry`, `create_access`, `update_access`, `rotate_access`, `complete_step`, `mailbox_password`, `get_worker_checklists`
 - `Backend/api/routers/admin.py` - the admin panel's writes: people, posts, roles, printers, photos - `create_worker`, `list_printers`, `get_worker_journal`, `get_people_journal`
-- `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
+- `Backend/api/routers/audio.py` — the radio, the announcement slots, the journal of plays and the plant-wide audio settings — `radio_status`, `add_slot`, `list_plays`, `get_settings`
 - `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`, `telegram_link`; «Мій день»'s arrows («КЯ-15») `my_scan_days`
 - `Backend/api/routers/battery_colors.py` — «Ж-8»: «Батареї → Кольори», the colour groups and a card's colour, behind the constructor's rights — `list_color_groups`, `create_color_group`, `update_color_group`, `delete_color_group`, `set_card_color`
 - `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card, and the big model's pending door — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`, `upload_pending_model`, `confirm_pending_model`
@@ -145,7 +145,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/admin_roles.py` - moving somebody between bundles, and their password; since «СК-54» the one road to a first password (the keeper opens the hour and gets the code; the switch «Вхід без QR-коду» and its module are retired, the column stays unread) - `update_worker_role`, `change_worker_password`, `reset_worker_password`, `reopen_first_password_window`, `open_hour_with_code`, `promotion_hour`, `is_password_keeper`
 - `Backend/services/admin_service.py` — the facade that re-exports the split admin modules
 - `Backend/services/agent_release.py` — «ПГ-6b»: the table PC's agent updates itself, never while its table works — the release read from this image, the guards S1–S9 as one answer with its reason, the canary and the waves of five, the halt, the attempt rows with their lazy closing, the PC's answers, the journal and Telegram, the panel's line per PC — `release`, `check`, `offer_for`, `press`, `ack`, `annotate`
-- `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements — `announce_due_slots`, `effective_tempo`
+- `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements, and the journal of what played — `announce_due_slots`, `play_audio`, `plays_of`, `effective_tempo`
 - `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
 - `Backend/services/auth_service.py` - identifying a person, issuing the login ticket, the first password - `process_login`, `resolve_login_worker`, `spend_login_code`, `set_first_password`, `promoted_refusal`, `issue_first_password_code`, `spend_first_password_code`, `SCREEN_GONE`
 - `Backend/services/bind_code.py` - «СК-53» (P-197.1): the bind link binds nothing; the bot sends the chat four digits beside the waiting sign-in, the site's code route checks them (five tries, constant-time, spent by GETDEL) and only then binds, or asks the chat with the say - `offer_bind_code`, `code_message`, `redeem_bind_code`

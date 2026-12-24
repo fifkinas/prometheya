@@ -471,6 +471,13 @@ CONSTRAINT_MESSAGES = {
     "ck_announcement_slots_audio_source": (
         "Запис оголошення буває або синтезований, або завантажений"
     ),
+    # «ОГ-1»: the journal of plays. The server alone writes it; a constraint
+    # without a sentence is a 500 waiting for whoever writes the second way in.
+    "ck_announcement_plays_source": "Оголошення звучить або за розкладом, або вручну",
+    "ck_announcement_plays_error_iff_failed": (
+        "Причина помилки записується лише для невдалого відтворення"
+    ),
+    "fk_announcement_plays_slot": "Оголошення не знайдено",
     # Same shape as the audio singleton: one row, upserted by the service.
     "ck_kiosk_settings_singleton": "Пароль планшетів зберігається одним записом",
     "ck_payroll_settings_singleton": "Ставки ЗП зберігаються одним записом",

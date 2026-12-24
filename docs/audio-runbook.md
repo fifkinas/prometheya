@@ -197,6 +197,65 @@ file's, and the repairs are different.
   them to `broadcast_service` as a parameter — the service that plays sound has
   no database session, and that is deliberate.
 
+## Did it play: the journal and the line under each slot («ОГ-1», 24.12.2026)
+
+The owner: the site must show that an announcement played. Until then the only
+proof was the backend container's log, which goes with the container at every
+deploy.
+
+- **One row per play** in `announcement_plays` (`docs/database.md`), written by
+  `announce_service.play_audio` and nowhere else, after the play ended, also
+  when it failed. All three ways in pass through it: the schedule
+  (`source='schedule'`), «У цех» on a slot and free text (`'manual'`, free text
+  without a slot; the bot's `/shout` and «Перевірка звуку» are free text). The
+  row has a session of its own, so a play whose request failed is recorded too.
+  A row that cannot be written logs `[ОГОЛОШЕННЯ] журнал не записано: …` at
+  ERROR and costs the shop nothing.
+- **What counts as played.** Every step came back with 0 and there was a real
+  device. `paplay` into PipeWire's stand-in exits 0 while the shop hears
+  nothing, so `broadcast_service.default_sink` asks first: no answer, an empty
+  name, `auto_null` or `@DEFAULT_SINK@` fails the play with «Немає пристрою
+  звуку - колонка не підключена.» before the radio is ducked. The device's own
+  Description («Sync Speaker») is kept with the row. **What the server cannot
+  know, and the panel does not claim:** whether the speaker is switched on and
+  loud. When the Bluetooth speaker drops, the plant's PipeWire most likely
+  falls back to the built-in sound card, a real device: the play is then ok and
+  the line ends with «інший пристрій, ніж раніше (було: Sync Speaker)». That
+  note is the sign to look for.
+- **Nothing hangs for good.** Each command has a limit: 30 s for `pactl` and
+  the decoding, the recording's own length plus 20 s for `paplay`. At the limit
+  the process is killed and the play fails with «Відтворення зависло - програвач
+  зупинено через N с.»; the radio is restored either way.
+- **The line under a slot** (`sections/audio/slotPlays.ts`, every wording in
+  its tests): played today, last played on another day, failed with the cause,
+  «не відтворено: сервер у цю хвилину не працював», never played. The last one
+  but one is `missed_today`, answered by `announce_service.missed_today`: due
+  today, the recording's length plus two minutes ago, and no row from the
+  schedule. Not a miss: a slot edited or switched on after its minute, a slot
+  with no recording (the badge says that), a minute from before the journal's
+  first row. The tab reads the list again every minute.
+- **«Журнал відтворень»**, the fold under the list: `GET /audio/plays`, fifty
+  rows at a time by `id`, a hundred at most. Kept forever («Ш»).
+- **Reading it by hand** (SELECT only): `SELECT started_at, source, ok, error,
+  sink, text FROM announcement_plays ORDER BY id DESC LIMIT 20;`
+
+## A slot for one day («ОГ-2», 24.12.2026)
+
+`announcement_slots.play_on` is the one Kyiv date a slot plays on; NULL is every
+day. A greeting recorded for one day used to need a hand to switch its row off
+afterwards, or it played again tomorrow.
+
+- The dispatcher plays a dated slot on its date alone, and an ok play switches
+  it off in the same commit as its journal row. A failed one leaves it on, so
+  the row stays red and «У цех» can still say it that day.
+- «У цех» before its moment is a trial and does not use it up.
+- The routes refuse a moment that has gone by (422 «Цей час уже минув - оберіть
+  пізніший час або іншу дату.») unless the row is saved switched off, or a
+  one-day slot that failed could never be switched off.
+- The PUT replaces the whole row, so every editor sends `play_on` back, the
+  enable switch included: without it a greeting for one day would become one
+  that sounds every day.
+
 ## Hearing a sentence before it becomes a slot
 
 `POST /audio/preview-text` reads one wording in the house voice and stores
@@ -424,6 +483,10 @@ for it, above the voice picker:
 - **The default sink is whatever the host says it is**
   (`pactl get-default-sink`). If sound comes out of the wrong device, fix the
   host default, not the containers.
+- **A slot due while a long recording still plays is skipped.** The dispatcher
+  is one job with `max_instances=1`: while it is speaking the 13:45 slot, the
+  13:46 run does not start, and a slot set for 13:46 is lost (the line then
+  says «не відтворено»). Leave a long recording its own minutes.
 - **One announcement at a time.** Two overlapping ones would each duck the
   radio, and the first to finish would restore a snapshot taken while the
   other was already playing. A lock in `announce_service` prevents it.

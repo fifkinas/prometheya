@@ -7,7 +7,7 @@ crashing the job, and that only the right people can put a voice through the
 speakers.
 """
 
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 
 import pytest
 import pytest_asyncio
@@ -26,6 +26,7 @@ from database.models import (
 from main import CONSTRAINT_MESSAGES
 
 MP3 = b"pretend-this-is-speech"
+A_DAY = date(2026, 12, 24)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -468,7 +469,7 @@ async def test_only_the_slots_for_this_minute_are_due(db, slot):
     db.add(other)
     await db.flush()
 
-    due = await ann.due_slots(db, time(10, 20, 41))
+    due = await ann.due_slots(db, time(10, 20, 41), A_DAY)
 
     assert [s.id for s in due] == [slot.id]
 
@@ -478,7 +479,7 @@ async def test_a_disabled_slot_is_never_due(db, slot):
     slot.enabled = False
     await db.flush()
 
-    assert await ann.due_slots(db, time(10, 20)) == []
+    assert await ann.due_slots(db, time(10, 20), A_DAY) == []
 
 
 @pytest.mark.asyncio
@@ -487,12 +488,12 @@ async def test_a_slot_with_no_recording_is_skipped_not_raised(db, slot, speaker,
     slot.audio = None
     await db.flush()
 
-    due = await ann.due_slots(db, time(10, 20))
+    due = await ann.due_slots(db, time(10, 20), A_DAY)
     assert due, "the slot is due; it simply has nothing to play"
 
     for row in due:
         if row.audio:
-            await ann.play_audio(db, row.audio, row.chime)
+            await ann.play_audio(db, row.audio, row.chime, said=ann.said_of(row, ann.BY_SCHEDULE))
 
     assert speaker == []
 

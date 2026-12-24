@@ -1,8 +1,8 @@
 import { CheckCircle2, Volume2, XCircle } from 'lucide-react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type AudioCheck } from '@/api/director.api';
-import { directorKeys } from '@/api/queryKeys';
+import { audioKeys, directorKeys } from '@/api/queryKeys';
 import { Button, Card, Skeleton, useToast } from '@/components/ui';
 
 /**
@@ -32,6 +32,7 @@ const CHECK_LABELS: Record<AudioCheck['name'], string> = {
 
 export default function AudioStatusPanel() {
     const toast = useToast();
+    const queryClient = useQueryClient();
 
     const {
         data: checks = [],
@@ -55,6 +56,8 @@ export default function AudioStatusPanel() {
             else toast.error(res.message, 12000);
         },
         onError: (error: Error) => toast.error(error.message || 'Перевірка не вдалася', 8000),
+        // The test phrase is a play like any other, so the journal has its row.
+        onSettled: () => queryClient.invalidateQueries({ queryKey: audioKeys.plays() }),
     });
 
     const allGood = checks.length > 0 && checks.every((c) => c.ok);

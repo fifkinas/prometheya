@@ -27,10 +27,12 @@ class FakeAudio:
 
     def __init__(self, rules: dict[str, int] | None = None):
         self.calls: list[tuple[str, ...]] = []
+        self.limits: list[float] = []
         self.rules = rules or {}
 
-    def __call__(self, *cmd: str) -> int:
+    def __call__(self, *cmd: str, limit: float = bs.COMMAND_LIMIT_S) -> int:
         self.calls.append(cmd)
+        self.limits.append(limit)
         for needle, rc in self.rules.items():
             if needle in " ".join(cmd):
                 return rc
@@ -72,6 +74,7 @@ def sinks(monkeypatch):
 def audio(monkeypatch, sinks):
     fake = FakeAudio()
     monkeypatch.setattr(bs, "_run_audio", fake)
+    monkeypatch.setattr(bs, "default_sink", lambda: "Sync Speaker")
     monkeypatch.setattr(bs, "gTTS", FakeTTS)
     return fake
 
@@ -363,6 +366,150 @@ def test_the_radio_comes_back_even_when_playback_fails(audio):
 
     assert audio.calls[-2] == ("pactl", "set-sink-input-volume", "7", "65536")
     assert audio.calls[-1] == ("pactl", "set-sink-input-volume", "9", "40000")
+
+
+# --- «ОГ-1»: a play that hangs, and a play sent to nowhere -------------------
+
+
+def test_a_play_answers_the_device_it_was_sent_to(audio):
+    assert bs.play_announcement_audio(SPEECH) == "Sync Speaker"
+
+
+def test_no_device_fails_the_play_before_anything_is_sent_out(audio, monkeypatch):
+    """`paplay` into PipeWire's stand-in exits 0: the shop hears nothing, the log says fine."""
+    monkeypatch.setattr(bs, "default_sink", lambda: None)
+
+    with pytest.raises(bs.PlaybackError, match="Немає пристрою звуку - колонка не підключена"):
+        bs.play_announcement_audio(SPEECH)
+
+    assert all(c[0] not in ("paplay", "ffmpeg") for c in audio.calls)
+    assert all("set-sink-input-volume" not in c for c in audio.calls), "the radio was not ducked"
+
+
+def test_a_failed_play_still_names_its_device(audio):
+    audio.rules = {"paplay": 1}
+
+    with pytest.raises(bs.PlaybackError) as refusal:
+        bs.play_announcement_audio(SPEECH)
+
+    assert refusal.value.sink == "Sync Speaker"
+
+
+def _pactl(monkeypatch, answers: dict[str, str | None]) -> None:
+    monkeypatch.setattr(bs, "_ask_pactl", lambda *args: answers.get(" ".join(args)))
+
+
+TWO_SINKS = (
+    "Sink #48\n"
+    "\tState: SUSPENDED\n"
+    "\tName: alsa_output.pci-0000_00_1f.3.analog-stereo\n"
+    "\tDescription: Built-in Audio Analog Stereo\n"
+    "Sink #8974\n"
+    "\tState: RUNNING\n"
+    "\tName: bluez_output.F4_4E.1\n"
+    "\tDescription: Sync Speaker\n"
+)
+
+
+def test_the_device_is_called_what_it_calls_itself(monkeypatch):
+    _pactl(monkeypatch, {"get-default-sink": "bluez_output.F4_4E.1\n", "list sinks": TWO_SINKS})
+
+    assert bs.default_sink() == "Sync Speaker"
+
+
+@pytest.mark.parametrize("name", [None, "", "\n", "auto_null\n", "@DEFAULT_SINK@\n"])
+def test_a_stand_in_sink_is_no_device(monkeypatch, name):
+    _pactl(monkeypatch, {"get-default-sink": name, "list sinks": TWO_SINKS})
+
+    assert bs.default_sink() is None
+
+
+def test_a_device_without_a_description_goes_by_its_name(monkeypatch):
+    _pactl(monkeypatch, {"get-default-sink": "usb_box\n", "list sinks": None})
+
+    assert bs.default_sink() == "usb_box"
+
+
+def test_a_hung_command_is_killed_and_says_after_how_long(monkeypatch):
+    def hang(cmd, **kwargs):
+        raise bs.subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(bs.subprocess, "run", hang)
+
+    with pytest.raises(
+        bs.PlaybackHungError, match="Відтворення зависло - програвач зупинено через 60 с"
+    ):
+        bs._run_audio("paplay", "x.wav", limit=60)
+
+
+def test_the_player_gets_the_length_of_the_recording_and_twenty_seconds(
+    audio, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(bs, "_wav_seconds", lambda path: 40.0)
+
+    bs.play_announcement_audio(SPEECH, chime=False)
+
+    limits = {c[0]: limit for c, limit in zip(audio.calls, audio.limits, strict=True)}
+    assert limits["paplay"] == 60
+    assert limits["ffmpeg"] == bs.COMMAND_LIMIT_S == 30
+
+
+def test_the_length_is_read_out_of_the_decoded_file(tmp_path):
+    path = tmp_path / "two.wav"
+    with bs.wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        out.writeframes(b"\0\0" * 16000)
+
+    assert bs._wav_seconds(path) == 2.0
+    assert bs._wav_seconds(tmp_path / "none.wav") == bs.UNKNOWN_LENGTH_S
+
+
+def test_a_hung_player_fails_the_play_and_the_radio_comes_back(audio, monkeypatch):
+    plain = audio.__call__
+
+    def hang(*cmd, limit=bs.COMMAND_LIMIT_S):
+        plain(*cmd, limit=limit)
+        if cmd[0] == "paplay":
+            raise bs.PlaybackHungError(limit)
+        return 0
+
+    monkeypatch.setattr(bs, "_run_audio", hang)
+
+    with pytest.raises(bs.PlaybackError, match="Відтворення зависло"):
+        bs.play_announcement_audio(SPEECH)
+
+    assert audio.calls[-2] == ("pactl", "set-sink-input-volume", "7", "65536")
+    assert audio.calls[-1] == ("pactl", "set-sink-input-volume", "9", "40000")
+
+
+def test_a_hang_while_the_radio_is_restored_costs_neither_the_play_nor_the_next_stream(
+    audio, monkeypatch
+):
+    plain = audio.__call__
+
+    def hang(*cmd, limit=bs.COMMAND_LIMIT_S):
+        plain(*cmd, limit=limit)
+        if cmd[1:] == ("set-sink-input-volume", "7", "65536"):
+            raise bs.PlaybackHungError(limit)
+        return 0
+
+    monkeypatch.setattr(bs, "_run_audio", hang)
+
+    assert bs.play_announcement_audio(SPEECH) == "Sync Speaker"
+    assert audio.calls[-1] == ("pactl", "set-sink-input-volume", "9", "40000")
+
+
+def test_a_hung_sound_server_is_a_red_row_and_not_a_crash(audio, monkeypatch):
+    def hang(*cmd, limit=bs.COMMAND_LIMIT_S):
+        raise bs.PlaybackHungError(limit)
+
+    monkeypatch.setattr(bs, "_run_audio", hang)
+
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_SINK]["ok"] is False
 
 
 # --- the self-check, which is the panel's only diagnosis --------------------

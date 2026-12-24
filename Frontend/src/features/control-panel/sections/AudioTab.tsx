@@ -29,6 +29,8 @@ import {
     Button,
     Card,
     CardHeader,
+    Collapsible,
+    DateField,
     Input,
     Modal,
     Skeleton,
@@ -38,6 +40,17 @@ import {
 } from '@/components/ui';
 import VoicePicker from '@/features/control-panel/sections/audio/VoicePicker';
 import QuotaMeter from '@/features/control-panel/sections/audio/QuotaMeter';
+import PlaysJournal from '@/features/control-panel/sections/audio/PlaysJournal';
+import {
+    defaultDay,
+    isAhead,
+    kyivNow,
+    PAST_MOMENT,
+    playLine,
+    secondsText,
+} from '@/features/control-panel/sections/audio/slotPlays';
+import { Segmented } from '@/features/control-panel/sections/orders/Segmented';
+import { formatStartDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioStatusPanel';
 import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
@@ -57,7 +70,9 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
  *    «Огляд» until the owner moved it here, which is where anybody looking for
  *    it would have looked: it is an announcement, and this is the screen about
  *    announcements.
- * 2. «Розклад оголошень» — the day, in the order it happens.
+ * 2. «Розклад оголошень» - the day, in the order it happens. Each row says when
+ *    it last played and on which device, or why it did not, and the fold under
+ *    the list is the journal of all of them («ОГ-1», 24.12.2026).
  * 3. «Налаштування звуку» — the voice and how fast it reads, how loud an
  *    announcement is, how far the radio ducks under it, and which gong goes in
  *    front. Directly under the two cards whose output it governs.
@@ -423,7 +438,17 @@ const emptySlot = (): SlotPayload => ({
     chime: false,
     gain: null,
     tempo: null,
+    play_on: null,
 });
+
+/** How often the schedule is one, or one day only («ОГ-2»). */
+const REPEAT = [
+    { id: 'daily', label: 'Щодня' },
+    { id: 'once', label: 'Один раз' },
+] as const;
+
+/** The announcements play on the minute, and the line under each says so. */
+const SLOTS_REFRESH_MS = 60_000;
 
 /** The bounds of ck_announcement_slots_gain, refused here before the wire. */
 const gainOutOfRange = (gain: number | null) => gain !== null && (gain < 100 || gain > 300);
@@ -472,7 +497,14 @@ function slotBadge(slot: AnnouncementSlot) {
     // Before «застарів», because an uploaded recording is never stale and the
     // server says so — this is the badge that explains why the row has no
     // «Запис застарів» to worry about.
-    if (slot.audio_source === 'upload') return <Badge tone="success">Свій запис</Badge>;
+    // The length is what shows that the right file went up («ОГ-1»).
+    if (slot.audio_source === 'upload') {
+        return (
+            <Badge tone="success">
+                Свій запис{slot.audio_seconds !== null && ` · ${secondsText(slot.audio_seconds)}`}
+            </Badge>
+        );
+    }
     if (slot.stale) return <Badge tone="warning">Запис застарів</Badge>;
     return <Badge tone="success">Озвучено</Badge>;
 }
@@ -497,13 +529,20 @@ function ScheduleCard() {
      * trusting a checkbox the panel guessed at.
      */
     const [synthesizeOverride, setSynthesizeOverride] = useState<boolean | null>(null);
+    /** «Один раз», kept apart from the date: an emptied date field is not «Щодня». */
+    const [once, setOnce] = useState(false);
+    /** Whether the date is somebody's choice; until then it follows the time. */
+    const [dayChosen, setDayChosen] = useState(false);
+    const [dayReadable, setDayReadable] = useState(true);
     /** Which row has a button spinning, so one slot's wait does not disable the rest. */
     const [busyId, setBusyId] = useState<number | null>(null);
 
     const { data: slots = [], isLoading } = useQuery({
         queryKey: audioKeys.slots(),
         queryFn: audioApi.getSlots,
+        refetchInterval: SLOTS_REFRESH_MS,
     });
+    const now = kyivNow();
 
     // Shared with SettingsCard below (same key, one request): the editor's
     // loudness slider parks at the plant-wide number while the slot has none
@@ -516,6 +555,32 @@ function ScheduleCard() {
     const globalTempo = settings?.speech_tempo ?? 100;
 
     const refresh = () => queryClient.invalidateQueries({ queryKey: audioKeys.slots() });
+
+    const dayError =
+        once &&
+        draft.enabled &&
+        draft.play_on !== null &&
+        draft.time !== '' &&
+        !isAhead(draft.play_on, draft.time, now)
+            ? PAST_MOMENT
+            : undefined;
+
+    const setTime = (time: string) =>
+        setDraft({
+            ...draft,
+            time,
+            play_on: once && !dayChosen && time ? defaultDay(time, kyivNow()) : draft.play_on,
+        });
+
+    const setRepeat = (next: 'daily' | 'once') => {
+        setOnce(next === 'once');
+        setDayChosen(false);
+        setDayReadable(true);
+        setDraft({
+            ...draft,
+            play_on: next === 'once' ? defaultDay(draft.time, kyivNow()) : null,
+        });
+    };
 
     /**
      * Whether saving will record, when nobody has said otherwise.
@@ -542,6 +607,9 @@ function ScheduleCard() {
         setDraft(emptySlot());
         setSavedText('');
         setSynthesizeOverride(null);
+        setOnce(false);
+        setDayChosen(false);
+        setDayReadable(true);
     };
 
     const saveMutation = useMutation({
@@ -572,6 +640,7 @@ function ScheduleCard() {
                 chime: slot.chime,
                 gain: slot.gain,
                 tempo: slot.tempo,
+                play_on: slot.play_on,
                 // No opinion about the recording: the words did not change, so
                 // the server's own rule leaves the mp3 alone. Stated rather
                 // than omitted, like `gain` above.
@@ -597,7 +666,12 @@ function ScheduleCard() {
 
     const playMutation = useMutation({
         mutationFn: (slotId: number) => audioApi.playSlot(slotId),
-        onSettled: () => setBusyId(null),
+        onSettled: () => {
+            setBusyId(null);
+            // Played or failed, the row's line and the journal both have news.
+            void refresh();
+            void queryClient.invalidateQueries({ queryKey: audioKeys.plays() });
+        },
         onSuccess: (res) => toast.success(res.message),
         onError: (error: Error) => toast.error(error.message || 'Не вдалося відтворити', 10000),
     });
@@ -614,12 +688,13 @@ function ScheduleCard() {
     const uploadMutation = useMutation({
         mutationFn: ({ slotId, file }: { slotId: number; file: File }) =>
             audioApi.uploadSlotAudio(slotId, file),
-        onSuccess: (res) => {
-            toast.success(res.message);
-            // The editor stays open — somebody who has just attached a
-            // recording usually wants to hear it — but it must now describe
-            // an uploaded slot rather than the synthesised one it opened on.
-            setEditingSlot((slot) => (slot ? { ...slot, audio_source: 'upload' } : slot));
+        onSuccess: (saved) => {
+            // No toast: the route has no sentence to say, so the panel raised
+            // an empty green one until 24.12.2026. The badge with the length is
+            // the answer. The editor stays open: somebody who has just
+            // attached a recording usually wants to hear it, but it must now
+            // describe an uploaded slot rather than the one it opened on.
+            setEditingSlot((slot) => (slot ? saved : slot));
             void refresh();
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося завантажити запис'),
@@ -649,9 +724,14 @@ function ScheduleCard() {
             chime: slot.chime,
             gain: slot.gain,
             tempo: slot.tempo,
+            play_on: slot.play_on,
         });
         setSavedText(slot.text);
         setSynthesizeOverride(null);
+        setOnce(slot.play_on !== null);
+        // A saved date is a choice: moving the time must not move it.
+        setDayChosen(slot.play_on !== null);
+        setDayReadable(true);
         setModalOpen(true);
     };
 
@@ -727,120 +807,143 @@ function ScheduleCard() {
                 `sm` the last two wrap underneath, where a phone has no room for
                 them beside the text. */}
             <ul className="flex list-none flex-col gap-2 p-0">
-                {slots.map((slot) => (
-                    <li
-                        key={slot.id}
-                        className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-surface-raised px-4 py-3 sm:grid-cols-[3.5rem_minmax(0,1fr)_auto_auto]"
-                    >
-                        <span className="font-mono text-lg font-semibold text-ink tabular-nums">
-                            {slot.time}
-                        </span>
+                {slots.map((slot) => {
+                    const line = playLine(slot, now);
+                    return (
+                        <li
+                            key={slot.id}
+                            className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-surface-raised px-4 py-3 sm:grid-cols-[3.5rem_minmax(0,1fr)_auto_auto]"
+                        >
+                            <span className="font-mono text-lg font-semibold text-ink tabular-nums">
+                                {slot.time}
+                            </span>
 
-                        <div className="min-w-0">
-                            <div className="truncate text-sm text-ink">{slot.text}</div>
-                            <div className="mt-1 flex flex-wrap items-center gap-2">
-                                {slotBadge(slot)}
-                                {/* Only on a synthesised slot: an uploaded
+                            <div className="min-w-0">
+                                <div className="truncate text-sm text-ink">{slot.text}</div>
+                                <p
+                                    className={`m-0 mt-1 text-sm ${
+                                        line.tone === 'danger' ? 'text-danger' : 'text-ink-muted'
+                                    }`}
+                                >
+                                    {line.text}
+                                </p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                    {slotBadge(slot)}
+                                    {slot.play_on !== null && (
+                                        <Badge tone="neutral">
+                                            Один раз · {formatStartDate(slot.play_on)}
+                                        </Badge>
+                                    )}
+                                    {/* Only on a synthesised slot: an uploaded
                                     recording spent no characters and never
                                     will. */}
-                                {slot.audio_source === 'tts' && (
-                                    <span className="text-xs text-ink-muted tnum">
-                                        {characterCost(slot.text)}
-                                    </span>
-                                )}
-                                {slot.chime && <Badge tone="neutral">З гонгом</Badge>}
-                                {/* Only when the slot overrides the plant-wide
+                                    {slot.audio_source === 'tts' && (
+                                        <span className="text-xs text-ink-muted tnum">
+                                            {characterCost(slot.text)}
+                                        </span>
+                                    )}
+                                    {slot.chime && <Badge tone="neutral">З гонгом</Badge>}
+                                    {/* Only when the slot overrides the plant-wide
                                     loudness — a badge on all seventeen rows
                                     would say nothing. */}
-                                {slot.gain !== null && (
-                                    <Badge tone="neutral">Гучність {slot.gain}%</Badge>
-                                )}
-                                {/* Same rule as the loudness badge beside it:
+                                    {slot.gain !== null && (
+                                        <Badge tone="neutral">Гучність {slot.gain}%</Badge>
+                                    )}
+                                    {/* Same rule as the loudness badge beside it:
                                     only the rows that asked for something of
                                     their own. */}
-                                {slot.tempo !== null && (
-                                    <Badge tone="neutral">Темп {slot.tempo}%</Badge>
-                                )}
+                                    {slot.tempo !== null && (
+                                        <Badge tone="neutral">Темп {slot.tempo}%</Badge>
+                                    )}
+                                </div>
                             </div>
-                        </div>
 
-                        <div className="col-span-2 sm:col-span-1">
-                            <Switch
-                                checked={slot.enabled}
-                                disabled={busyId === slot.id}
-                                label="Увімкнено"
-                                onChange={(enabled) => {
-                                    setBusyId(slot.id);
-                                    toggleMutation.mutate({ slot, enabled });
-                                }}
-                            />
-                        </div>
+                            <div className="col-span-2 sm:col-span-1">
+                                <Switch
+                                    checked={slot.enabled}
+                                    disabled={busyId === slot.id}
+                                    label="Увімкнено"
+                                    onChange={(enabled) => {
+                                        setBusyId(slot.id);
+                                        toggleMutation.mutate({ slot, enabled });
+                                    }}
+                                />
+                            </div>
 
-                        <div className="col-span-2 flex flex-wrap gap-2 sm:col-span-1">
-                            {/* Always here, greyed out when there is nothing to
+                            <div className="col-span-2 flex flex-wrap gap-2 sm:col-span-1">
+                                {/* Always here, greyed out when there is nothing to
                                 do — the button used to appear and disappear,
                                 which is what moved everything beside it. An
                                 uploaded recording keeps it enabled: that is the
                                 way back to the machine voice. */}
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={
-                                    slot.has_audio && !slot.stale && slot.audio_source !== 'upload'
-                                }
-                                isLoading={busyId === slot.id && voiceMutation.isPending}
-                                onClick={() => void voiceSlot(slot)}
-                            >
-                                Озвучити
-                            </Button>
-                            {/* Also greyed while THIS row is being re-voiced:
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={
+                                        slot.has_audio &&
+                                        !slot.stale &&
+                                        slot.audio_source !== 'upload'
+                                    }
+                                    isLoading={busyId === slot.id && voiceMutation.isPending}
+                                    onClick={() => void voiceSlot(slot)}
+                                >
+                                    Озвучити
+                                </Button>
+                                {/* Also greyed while THIS row is being re-voiced:
                                 the bytes are changing on the server, and a ▶
                                 mid-flight is how the old recording got heard
                                 and reported as «плеє старе». */}
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Прослухати оголошення о ${slot.time}`}
-                                disabled={
-                                    !slot.has_audio ||
-                                    (busyId === slot.id && voiceMutation.isPending)
-                                }
-                                onClick={() => preview(slot)}
-                            >
-                                <Play size={16} aria-hidden="true" />
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={!slot.has_audio}
-                                isLoading={busyId === slot.id && playMutation.isPending}
-                                onClick={() => {
-                                    setBusyId(slot.id);
-                                    playMutation.mutate(slot.id);
-                                }}
-                            >
-                                <Volume2 size={16} aria-hidden="true" />У цех
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Змінити оголошення о ${slot.time}`}
-                                onClick={() => openEdit(slot)}
-                            >
-                                <Pencil size={16} aria-hidden="true" />
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Видалити оголошення о ${slot.time}`}
-                                onClick={() => void removeSlot(slot)}
-                            >
-                                <Trash2 size={16} aria-hidden="true" />
-                            </Button>
-                        </div>
-                    </li>
-                ))}
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Прослухати оголошення о ${slot.time}`}
+                                    disabled={
+                                        !slot.has_audio ||
+                                        (busyId === slot.id && voiceMutation.isPending)
+                                    }
+                                    onClick={() => preview(slot)}
+                                >
+                                    <Play size={16} aria-hidden="true" />
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={!slot.has_audio}
+                                    isLoading={busyId === slot.id && playMutation.isPending}
+                                    onClick={() => {
+                                        setBusyId(slot.id);
+                                        playMutation.mutate(slot.id);
+                                    }}
+                                >
+                                    <Volume2 size={16} aria-hidden="true" />У цех
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Змінити оголошення о ${slot.time}`}
+                                    onClick={() => openEdit(slot)}
+                                >
+                                    <Pencil size={16} aria-hidden="true" />
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Видалити оголошення о ${slot.time}`}
+                                    onClick={() => void removeSlot(slot)}
+                                >
+                                    <Trash2 size={16} aria-hidden="true" />
+                                </Button>
+                            </div>
+                        </li>
+                    );
+                })}
             </ul>
+
+            <div className="mt-4">
+                <Collapsible title="Журнал відтворень" storageKey="audio_plays_journal">
+                    <PlaysJournal />
+                </Collapsible>
+            </div>
 
             <Modal
                 isOpen={modalOpen}
@@ -853,8 +956,37 @@ function ScheduleCard() {
                         label="Час"
                         type="time"
                         value={draft.time}
-                        onChange={(e) => setDraft({ ...draft, time: e.target.value })}
+                        onChange={(e) => setTime(e.target.value)}
                     />
+                    <div className="flex flex-wrap items-start gap-3">
+                        <Segmented
+                            label="Коли звучить"
+                            options={REPEAT}
+                            value={once ? 'once' : 'daily'}
+                            onChange={setRepeat}
+                        />
+                        {once && (
+                            <div className="w-full sm:w-56">
+                                <DateField
+                                    aria-label="Дата оголошення"
+                                    inputSize="sm"
+                                    value={draft.play_on}
+                                    min={now.slice(0, 10)}
+                                    error={dayError}
+                                    onValidityChange={setDayReadable}
+                                    onChange={(day) => {
+                                        setDayChosen(true);
+                                        setDraft({ ...draft, play_on: day });
+                                    }}
+                                />
+                            </div>
+                        )}
+                        {once && (
+                            <p className="m-0 w-full text-sm text-ink-subtle">
+                                Прозвучить один раз і вимкнеться само.
+                            </p>
+                        )}
+                    </div>
                     <div>
                         <label
                             htmlFor="slot-text"
@@ -1131,6 +1263,8 @@ function ScheduleCard() {
                             disabled={
                                 !draft.text.trim() ||
                                 !draft.time ||
+                                (once && (draft.play_on === null || !dayReadable)) ||
+                                dayError !== undefined ||
                                 gainOutOfRange(draft.gain) ||
                                 slotTempoOutOfRange(draft.tempo)
                             }

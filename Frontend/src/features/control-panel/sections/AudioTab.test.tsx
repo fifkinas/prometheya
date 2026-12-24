@@ -2,12 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import AudioTab from './AudioTab';
 import {
     audioApi,
+    type AnnouncementPlay,
     type AnnouncementSlot,
     type AudioSettings,
     type RadioStatus,
@@ -37,6 +38,7 @@ vi.mock('@/api/audio.api', async (importOriginal) => {
             getSettings: vi.fn(),
             updateSettings: vi.fn(),
             uploadSlotAudio: vi.fn(),
+            getPlays: vi.fn(),
             previewText: vi.fn(),
             uploadGong: vi.fn(),
             deleteGong: vi.fn(),
@@ -90,6 +92,10 @@ const SLOTS: AnnouncementSlot[] = [
         // sends. Different per row on purpose: a URL built from the wrong
         // slot's version would pass an assertion on a single shared number.
         audio_version: 1787961600,
+        audio_seconds: 6,
+        play_on: null,
+        last_play: null,
+        missed_today: false,
     },
     {
         id: 11,
@@ -104,6 +110,10 @@ const SLOTS: AnnouncementSlot[] = [
         voice_id: null,
         audio_source: 'tts',
         audio_version: 1787961900,
+        audio_seconds: null,
+        play_on: null,
+        last_play: null,
+        missed_today: false,
     },
 ];
 
@@ -121,6 +131,10 @@ const UPLOADED: AnnouncementSlot = {
     voice_id: null,
     audio_source: 'upload',
     audio_version: 1787965200,
+    audio_seconds: 40,
+    play_on: null,
+    last_play: null,
+    missed_today: false,
 };
 
 const SETTINGS: AudioSettings = {
@@ -183,9 +197,11 @@ beforeEach(() => {
     vi.mocked(audioApi.addSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
     vi.mocked(audioApi.updateSettings).mockResolvedValue({ status: 'success' });
     vi.mocked(audioApi.uploadSlotAudio).mockResolvedValue({
-        status: 'success',
-        message: 'Свій запис завантажено',
+        ...SLOTS[0]!,
+        audio_source: 'upload',
+        audio_seconds: 40,
     });
+    vi.mocked(audioApi.getPlays).mockResolvedValue({ rows: [], has_more: false });
     vi.mocked(audioApi.previewText).mockResolvedValue(new Blob(['mp3'], { type: 'audio/mpeg' }));
     vi.mocked(audioApi.uploadGong).mockResolvedValue({
         status: 'success',
@@ -337,7 +353,7 @@ describe('the schedule card', () => {
         renderTab();
 
         const uploaded = await row('Кінець зміни.');
-        expect(within(uploaded).getByText('Свій запис')).toBeInTheDocument();
+        expect(within(uploaded).getByText('Свій запис · 40 с')).toBeInTheDocument();
         expect(within(uploaded).queryByText('Озвучено')).not.toBeInTheDocument();
         expect(within(uploaded).getByRole('button', { name: 'Озвучити' })).toBeEnabled();
     });
@@ -456,6 +472,7 @@ describe('the schedule card', () => {
                 chime: false,
                 gain: null,
                 tempo: null,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -475,6 +492,7 @@ describe('the schedule card', () => {
                 chime: true,
                 gain: 140,
                 tempo: 85,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -513,6 +531,7 @@ describe('the schedule card', () => {
                 chime: false,
                 gain: 140,
                 tempo: null,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -553,6 +572,7 @@ describe('the schedule card', () => {
                 chime: true,
                 gain: null,
                 tempo: 85,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -589,6 +609,7 @@ describe('the schedule card', () => {
                 chime: false,
                 gain: null,
                 tempo: 70,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -611,6 +632,7 @@ describe('the schedule card', () => {
                 chime: true,
                 gain: 140,
                 tempo: null,
+                play_on: null,
                 synthesize: null,
             }),
         );
@@ -792,6 +814,10 @@ describe('the schedule card', () => {
         await waitFor(() =>
             expect(audioApi.uploadSlotAudio).toHaveBeenCalledWith(10, expect.any(File)),
         );
+        // The route has no sentence to say, and the panel raised an empty
+        // green toast for it until 24.12.2026. The form shows the result.
+        expect(await screen.findByText('Зараз звучить ваш запис')).toBeInTheDocument();
+        expect(screen.queryAllByRole('status')).toHaveLength(0);
     });
 
     it('a slot that does not exist yet says why it cannot take a file', async () => {
@@ -842,6 +868,211 @@ describe('the schedule card', () => {
         );
 
         expect(await screen.findByText(/не озвучено/)).toBeInTheDocument();
+    });
+});
+
+describe('what each announcement did («ОГ-1»)', () => {
+    const at = new Date('2026-12-24T13:05:00Z');
+
+    beforeEach(() => {
+        vi.useFakeTimers({ now: at, shouldAdvanceTime: true });
+        window.localStorage.clear();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const played = (over: Partial<NonNullable<AnnouncementSlot['last_play']>> = {}) => ({
+        at: '2026-12-24T10:20:00+02:00',
+        ok: true,
+        error: null,
+        sink: 'Sync Speaker',
+        seconds: 9,
+        source: 'schedule' as const,
+        previous_sink: 'Sync Speaker',
+        ...over,
+    });
+
+    it('is a line under the words of its row, red only when it did not sound', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([
+            { ...SLOTS[0]!, last_play: played() },
+            { ...SLOTS[1]!, enabled: true, has_audio: true, missed_today: true },
+        ]);
+        renderTab();
+
+        const ok = await screen.findByText('Сьогодні о 10:20 відтворено · 9 с · Sync Speaker');
+        expect(ok).toHaveClass('text-ink-muted');
+        expect(
+            screen.getByText('Сьогодні о 12:30 не відтворено: сервер у цю хвилину не працював.'),
+        ).toHaveClass('text-danger');
+    });
+
+    it('shows how long a recording of one’s own is', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([UPLOADED]);
+        renderTab();
+
+        expect(await row('16:00')).toHaveTextContent('Свій запис · 40 с');
+    });
+
+    it('is read again after «У цех», whichever way that ended', async () => {
+        vi.mocked(audioApi.playSlot).mockRejectedValue(new Error('Немає пристрою звуку'));
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+        await user.click(within(await row('10:20')).getByRole('button', { name: /У цех/ }));
+
+        await waitFor(() => expect(audioApi.getSlots).toHaveBeenCalledTimes(2));
+        expect(await screen.findByText('Немає пристрою звуку')).toBeInTheDocument();
+    });
+
+    it('is read again every minute while the tab is open', async () => {
+        renderTab();
+        await row('10:20');
+        expect(audioApi.getSlots).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(audioApi.getSlots).toHaveBeenCalledTimes(2);
+    });
+
+    const line = (id: number): AnnouncementPlay => ({
+        id,
+        slot_time: '10:20',
+        text: `Запис ${id}`,
+        at: '2026-12-24T10:20:00+02:00',
+        ok: id !== 60,
+        error: id === 60 ? 'Відтворення зависло.' : null,
+        sink: 'Sync Speaker',
+        seconds: 9,
+        source: id === 60 ? 'manual' : 'schedule',
+    });
+
+    it('is kept in a folded journal that reads fifty rows at a time', async () => {
+        vi.mocked(audioApi.getPlays).mockImplementation((before) =>
+            Promise.resolve(
+                before === null
+                    ? { rows: [line(60), line(59)], has_more: true }
+                    : { rows: [line(3)], has_more: false },
+            ),
+        );
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await row('10:20');
+        expect(audioApi.getPlays).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole('button', { name: 'Журнал відтворень' }));
+        const failed = (await screen.findByText('Запис 60')).closest('tr');
+        expect(failed).toHaveTextContent('24.1210:20Запис 60вручнупомилка: Відтворення зависло');
+
+        await user.click(screen.getByRole('button', { name: 'Показати ще 50' }));
+        expect(await screen.findByText('Запис 3')).toBeInTheDocument();
+        expect(audioApi.getPlays).toHaveBeenLastCalledWith(59);
+        expect(screen.queryByRole('button', { name: 'Показати ще 50' })).not.toBeInTheDocument();
+    });
+});
+
+describe('an announcement for one day («ОГ-2»)', () => {
+    beforeEach(() => {
+        // 15:05 in Kyiv.
+        vi.useFakeTimers({
+            now: new Date('2026-12-24T13:05:00Z'),
+            shouldAdvanceTime: true,
+        });
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    async function newSlot() {
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText('Текст'), { target: { value: 'Вітання' } });
+        return { user, dialog };
+    }
+
+    it('sounds every day unless somebody says otherwise', async () => {
+        const { user, dialog } = await newSlot();
+
+        expect(within(dialog).getByRole('button', { name: 'Щодня' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        expect(audioApi.addSlot).toHaveBeenCalledWith(expect.objectContaining({ play_on: null }));
+    });
+
+    it('opens on tomorrow when the time has gone by, and follows the time until chosen', async () => {
+        const { user, dialog } = await newSlot();
+        // The form opens on 10:20, and it is 15:05.
+        await user.click(within(dialog).getByRole('button', { name: 'Один раз' }));
+        const day = within(dialog).getByLabelText('Дата оголошення');
+        expect(day).toHaveValue('25.12.2026');
+
+        fireEvent.change(within(dialog).getByLabelText('Час'), { target: { value: '16:30' } });
+        expect(day).toHaveValue('24.12.2026');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+        expect(audioApi.addSlot).toHaveBeenCalledWith(
+            expect.objectContaining({ time: '16:30', play_on: '2026-12-24' }),
+        );
+    });
+
+    it('names a moment that has gone by at the field, and does not save an empty date', async () => {
+        const { user, dialog } = await newSlot();
+        await user.click(within(dialog).getByRole('switch', { name: /Увімкнено/ }));
+        await user.click(within(dialog).getByRole('button', { name: 'Один раз' }));
+        const day = within(dialog).getByLabelText('Дата оголошення');
+
+        await user.clear(day);
+        await user.type(day, '24.12.2026');
+        expect(within(dialog).getByRole('alert')).toHaveTextContent(
+            'Цей час уже минув - оберіть пізніший час або іншу дату.',
+        );
+        expect(within(dialog).getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+
+        await user.clear(day);
+        await user.tab();
+        expect(within(dialog).getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        expect(audioApi.addSlot).not.toHaveBeenCalled();
+    });
+
+    it('carries its date on the row, and the enable switch sends it back', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([{ ...SLOTS[0]!, play_on: '2026-12-31' }]);
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        const found = await row('10:20');
+        expect(found).toHaveTextContent('Один раз · 31.12');
+
+        await user.click(within(found).getByRole('switch', { name: 'Увімкнено' }));
+
+        // Without it the server would read «every day».
+        expect(audioApi.editSlot).toHaveBeenCalledWith(
+            10,
+            expect.objectContaining({ play_on: '2026-12-31', enabled: false }),
+        );
+    });
+
+    it('opens in the form on the date it has, and goes back to every day', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([{ ...SLOTS[0]!, play_on: '2026-12-31' }]);
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const dialog = screen.getByRole('dialog');
+        const day = within(dialog).getByLabelText('Дата оголошення');
+        expect(day).toHaveValue('31.12.2026');
+        fireEvent.change(within(dialog).getByLabelText('Час'), { target: { value: '16:30' } });
+        expect(day).toHaveValue('31.12.2026');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Щодня' }));
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        expect(audioApi.editSlot).toHaveBeenCalledWith(
+            10,
+            expect.objectContaining({ time: '16:30', play_on: null }),
+        );
     });
 });
 

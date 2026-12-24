@@ -298,6 +298,16 @@ The owner 09.12.2026 15:19, after an HR account stood locked out for about two h
 | СК-52b | The card's standing, card part (plan P-187.2): the «Права» card draws `sign_in` (the first line, the locks, the facts, the next step and whose it is), «Зняти блокування» with its refusal, the reset confirm that names a young password. The pictures approved by the owner 11.12.2026 («тут все подтверждаю»); built after «СК-54», so the card is drawn for one road | planned | 11.12.2026 |
 | СК-38b | A tablet is moved while somebody sits at its table: the person goes with it - owner 14.12.2026: «выбираем рекомендованное только на планшет должно отобразиться что стол переместили и не закрывать со временем а ждать пока человек закроет». The panel names who sits there and since when before the move; the tablet then names its new table and the message stays until the person closes it (plan P-204; the data part and a picture first, then code). | planned | 14.12.2026 |
 
+## Batch ОГ - what the shop's announcements did (24.12.2026, plan P-244a)
+
+The owner 24.12.2026, after an announcement whose only proof was the backend's log: the «Звук» tab has to show that it played. A row for every play, a line under every announcement, and an announcement for one day that goes off by itself.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| ОГ-1 | Every announcement sent to the speakers leaves a row (`announcement_plays`): when, by the schedule or by hand, how long, on which device, or why it failed. Under each slot on «Звук» a line says it, red when its minute went by unplayed; «Журнал відтворень» is the fold below. No device and a player that hangs are failures now, not a silent «відтворено»; the empty green toast after «Завантажити свій запис» is gone and the row shows the recording's length | on dev | 24.12.2026 |
+| ОГ-2 | An announcement for one day: «Щодня» or «Один раз» with a date in the form, a badge on the row, off by itself after it played; a moment that has gone by is refused in words | on dev | 24.12.2026 |
+| ОГ-3 | The server reconnects the shop's Bluetooth speaker by itself when it drops (a watchdog on the host, beside the radio's). Until then a dropped speaker shows on «Звук» as another device or «Немає пристрою звуку». Needs the owner's yes: it changes the host, not the program | planned | 24.12.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |

@@ -1,7 +1,7 @@
 """A right for the photograph on anybody's card («Ж-16b»)
 
 Revision ID: b9d5f3a1c7e2
-Revises: a7c4e2f9d318
+Revises: d4f8a1c6e372
 Create Date: 2026-12-24
 
 The owner (19.12.2026): the HR officer reaches everybody, the director and the
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b9d5f3a1c7e2"
-down_revision: str | Sequence[str] | None = "a7c4e2f9d318"
+down_revision: str | Sequence[str] | None = "d4f8a1c6e372"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

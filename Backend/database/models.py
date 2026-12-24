@@ -5793,6 +5793,11 @@ class AnnouncementSlot(Base):
     audio_source: Mapped[str] = mapped_column(
         String(10), nullable=False, default="tts", server_default=sa_text("'tts'")
     )
+    # «ОГ-2» (24.12.2026): the one Kyiv date this slot plays on; NULL is every
+    # day. A recording for one day used to need a hand to switch the row off
+    # afterwards, or it played again tomorrow. That the moment is still ahead
+    # when it is saved is a rule of the route: a CHECK cannot know the clock.
+    play_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -5818,6 +5823,51 @@ class AnnouncementSlot(Base):
             "audio_source IN ('tts', 'upload')",
             name="ck_announcement_slots_audio_source",
         ),
+    )
+
+
+class AnnouncementPlay(Base):
+    """One announcement that was sent to the speakers, and how it ended («ОГ-1»).
+
+    The owner, 24.12.2026: the site must show that an announcement played. Until
+    then the only proof was the backend container's log, which dies with the
+    container at every deploy. A table and not columns on the slot: «missed» is
+    a question about a day, and the history outlives an edited or deleted slot.
+    Kept forever («Ш»); eighteen slots a day are ≈ 6 600 rows a year.
+
+    Written by `announce_service.play_audio` alone, one row after a play ended,
+    also when it failed. `slot_id` is NULL for free text said from the panel
+    and for a slot deleted since; the text is a copy of the moment. `sink` is
+    what the device calls itself, NULL when there was none. The length is not
+    stored: it is `finished_at - started_at`.
+    """
+
+    __tablename__ = "announcement_plays"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    slot_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("announcement_slots.id", name="fk_announcement_plays_slot", ondelete="SET NULL"),
+        nullable=True,
+    )
+    slot_time: Mapped[time] = mapped_column(Time, nullable=False)
+    text: Mapped[str] = mapped_column(String(200), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    sink: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("source IN ('schedule', 'manual')", name="ck_announcement_plays_source"),
+        CheckConstraint(
+            "(ok AND error IS NULL) OR (NOT ok AND error IS NOT NULL)",
+            name="ck_announcement_plays_error_iff_failed",
+        ),
+        Index("ix_announcement_plays_started_at", sa_text("started_at DESC")),
+        # The panel's question per slot: its latest row, and the ok one before it.
+        Index("ix_announcement_plays_slot_started", "slot_id", sa_text("started_at DESC")),
     )
 
 

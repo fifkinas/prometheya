@@ -556,7 +556,7 @@ async def client(db: AsyncSession) -> AsyncClient:
         finally:
             await session.close()
 
-    from services import assistant, label_run, scan_refusals
+    from services import announce_service, assistant, label_run, scan_refusals
 
     app.dependency_overrides[get_db] = override_get_db
     kept_session = scan_refusals.open_session
@@ -569,6 +569,9 @@ async def client(db: AsyncSession) -> AsyncClient:
     # `assistant.wait(answer_id)` before it reads the answer.
     kept_answer_session = assistant.open_session
     assistant.open_session = refusal_session  # type: ignore[assignment]
+    # «ОГ-1»: the journal row of a play, the same way.
+    kept_play_session = announce_service.open_session
+    announce_service.open_session = refusal_session  # type: ignore[assignment]
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -580,6 +583,7 @@ async def client(db: AsyncSession) -> AsyncClient:
         scan_refusals.open_session = kept_session
         label_run.open_session = kept_run_session  # type: ignore[assignment]
         assistant.open_session = kept_answer_session  # type: ignore[assignment]
+        announce_service.open_session = kept_play_session
         app.dependency_overrides.pop(get_db, None)
 
 
