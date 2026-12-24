@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 import { useMotionAllowed } from '@/hooks/useMotionAllowed';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 
 import { dialogStack } from './dialogStack';
 import { LAYER_EXIT_MS } from './layerMotion';
@@ -59,6 +60,13 @@ export interface ModalProps {
      * keeps the dialog mounted only to let it leave (the person drawer).
      */
     onExited?: () => void;
+    /**
+     * «Р-27z-5» (the owner, 19.12.2026): the entry and the exit play on a
+     * station's screen too — the windows that change who holds the table
+     * opened there with a jump. The one exception to m8; reduced motion still
+     * means no motion.
+     */
+    stationMotion?: boolean;
 }
 
 const sizes = {
@@ -122,9 +130,13 @@ export const Modal: React.FC<ModalProps> = ({
     ariaLabel,
     className = '',
     onExited,
+    stationMotion = false,
 }) => {
-    // m8: a station keeps no layer motion either (`useMotionAllowed`).
-    const reduceMotion = !useMotionAllowed();
+    // m8: a station keeps no layer motion either (`useMotionAllowed`), except
+    // where the dialog asks for it (`stationMotion`).
+    const motionAllowed = useMotionAllowed();
+    const prefersReduced = usePrefersReducedMotion();
+    const reduceMotion = stationMotion ? prefersReduced : !motionAllowed;
     const exitMs = placement === 'side' ? LAYER_EXIT_MS.drawer : LAYER_EXIT_MS.dialog;
 
     // «Р-27i» i-2: the closing state. When `isOpen` turns false the dialog
@@ -314,6 +326,8 @@ export const Modal: React.FC<ModalProps> = ({
             inert={closing || undefined}
             aria-hidden={closing || undefined}
             data-closing={closing || undefined}
+            // Lifts the kiosk's net off these two layers (index.css, m8).
+            data-station-motion={stationMotion || undefined}
             // The backdrop is described here rather than by a .modal-overlay class in
             // index.css. That class was declared twice -- cleanly in index.css and
             // again in DirectorDashboard.scss with eleven !important declarations --
@@ -360,6 +374,7 @@ export const Modal: React.FC<ModalProps> = ({
         >
             <div
                 ref={panelRef}
+                data-station-motion={stationMotion || undefined}
                 role="dialog"
                 aria-modal="true"
                 aria-label={ariaLabel}

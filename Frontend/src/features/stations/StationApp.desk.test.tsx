@@ -198,6 +198,20 @@ describe('the assembly desk («Р-27w-1»)', () => {
         expect(vi.mocked(productionApi.pcBeat).mock.calls.length).toBe(beats);
     });
 
+    it('«Р-27z-5»: «Змінити людину» and the two windows it opens enter with motion', async () => {
+        current = view(A);
+        renderStation();
+        fireEvent.click(await screen.findByRole('button', { name: 'Змінити людину' }));
+        const pane = screen.getByTestId('desk-person-pane');
+        expect(pane).toHaveClass('panel-enter-right');
+        expect(pane).toHaveAttribute('data-station-motion');
+
+        fireEvent.click(within(pane).getByRole('button', { name: /^Увійти паролем/ }));
+        const login = await screen.findByRole('dialog');
+        expect(login).toHaveClass('dialog-in');
+        expect(login).toHaveAttribute('data-station-motion');
+    });
+
     it('W9: a scan closes «Мій день»', async () => {
         vi.spyOn(productionApi, 'scan').mockResolvedValue(
             makeScanResult('0000014430', 'assembled'),

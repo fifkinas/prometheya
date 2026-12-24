@@ -67,6 +67,52 @@ describe('motion on a station', () => {
         expect(screen.queryByText('Брак')).not.toBeInTheDocument();
     });
 
+    it('a dialog that asks for it enters and leaves with motion there too («Р-27z-5»)', async () => {
+        const user = userEvent.setup();
+        function Harness() {
+            const [open, setOpen] = useState(false);
+            return (
+                <>
+                    <button onClick={() => setOpen(true)}>Відкрити</button>
+                    <Modal
+                        isOpen={open}
+                        onClose={() => setOpen(false)}
+                        title="Вхід за стіл"
+                        stationMotion
+                    >
+                        <input aria-label="Пароль" />
+                    </Modal>
+                </>
+            );
+        }
+        const { unmount } = render(<Harness />);
+        await user.click(screen.getByText('Відкрити'));
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toHaveClass('dialog-in');
+        // The mark the stylesheet's net lets through, on both layers.
+        expect(dialog).toHaveAttribute('data-station-motion');
+        expect(dialog.parentElement).toHaveClass('backdrop-in');
+        expect(dialog.parentElement).toHaveAttribute('data-station-motion');
+        await user.keyboard('{Escape}');
+        expect(document.querySelector('[data-closing]')).not.toBeNull();
+        unmount();
+
+        const matchMedia = window.matchMedia;
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('prefers-reduced-motion'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia;
+        try {
+            render(<Harness />);
+            await user.click(screen.getByText('Відкрити'));
+            expect(screen.getByRole('dialog').className).not.toMatch(MOTION);
+        } finally {
+            window.matchMedia = matchMedia;
+        }
+    });
+
     it('a notification neither enters nor leaves', () => {
         function Harness() {
             const toast = useToast();
@@ -116,7 +162,11 @@ describe('motion on a station', () => {
 
     it('the stylesheet stops every shared entry under html.kiosk, and keeps the press', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf-8');
-        const net = /html\.kiosk\s*:is\(([^)]*)\)\s*\{\s*animation: none;/.exec(css)?.[1] ?? '';
+        // «Р-27z-5»: the net lets through the panels that carry the mark, only them.
+        const net =
+            /html\.kiosk\s*:is\(([^)]*)\):not\(\[data-station-motion\]\)\s*\{\s*animation: none;/.exec(
+                css,
+            )?.[1] ?? '';
         for (const entry of [
             '.animate-fade-in',
             '.animate-rise',

@@ -1,4 +1,5 @@
 import type { StationView } from '@/api/production.api';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 
 import type { StationChrome } from '../stationChrome';
 import { DeskButton } from './DeskButton';
@@ -15,15 +16,25 @@ interface DeskPersonPaneProps {
  * «Звільнити стіл» opens the badge's window as before («КЯ-7»: the holder's
  * badge is the second step, so a passer-by's tap frees nothing); «QR входу»
  * and «Увійти паролем» open today's windows.
+ *
+ * «Р-27z-5»: it enters from the column it was pressed in, as the two windows
+ * it opens do (`Modal`'s `stationMotion`).
  */
 export default function DeskPersonPane({ view, chrome, onClose }: DeskPersonPaneProps) {
     const name = view.binding?.full_name ?? '';
+    const reduced = usePrefersReducedMotion();
     const close = (then: () => void) => () => {
         onClose();
         then();
     };
     return (
-        <div className="flex min-h-0 flex-1 flex-col gap-[1.66vmin]">
+        <div
+            data-testid="desk-person-pane"
+            data-station-motion=""
+            className={`flex min-h-0 flex-1 flex-col gap-[1.66vmin] ${
+                reduced ? '' : 'panel-enter-right'
+            }`}
+        >
             <div className="flex h-dk-target shrink-0 items-center justify-between">
                 <h2 className="text-dk-title font-bold text-ink">Змінити людину</h2>
                 <DeskButton size="small" onClick={onClose}>

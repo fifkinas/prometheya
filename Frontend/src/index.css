@@ -1272,7 +1272,9 @@ html {
    (`useMotionAllowed`); this is the net under the entries they share with
    the office, so none of them can start a station screen elsewhere than its
    place. Exits are not here: a closing layer must be removed by its
-   component, never left standing for its exit's length. */
+   component, never left standing for its exit's length.
+   «Р-27z-5» (the owner, 19.12.2026): `data-station-motion` marks the few
+   panels that do move here — «Змінити людину» and the two windows it opens. */
 html.kiosk
   :is(
     .animate-fade-in,
@@ -1294,7 +1296,7 @@ html.kiosk
     .collapsible-opening,
     .roll-in-up,
     .roll-in-down
-  ) {
+  ):not([data-station-motion]) {
   animation: none;
 }
 html.kiosk :is(.mark-travel, .meter-fill, .is-stale) {

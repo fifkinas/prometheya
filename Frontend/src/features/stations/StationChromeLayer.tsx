@@ -47,6 +47,7 @@ export function StationChromeLayer({
             <Modal
                 isOpen={state.qrOpen}
                 onClose={() => state.setQrOpen(false)}
+                stationMotion
                 title={`Вхід за стіл «${view.workplace.label_uk}»`}
                 size="md"
                 footer={

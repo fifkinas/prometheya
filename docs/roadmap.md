@@ -116,7 +116,7 @@ the server first. Р-M1, Р-M2, Р-M3 and О-5 went out 26.09.2026 16:59; Р-25 
 | Р-27z-2 | The table header's «NN %, не заряджається» stays on one line beside the clock (owner 19.12.2026): the clock and the percent are never cut, only the words after the comma end with «…». The header belongs to the assembly desk, off on the plant since run 475 («Р-27z-8»), so the floor sees it when the desk returns | on dev | 24.12.2026 |
 | Р-27z-3 | The 3D model beside an order card turns under a finger in place; a tap still opens the whole screen (owner 19.12.2026: «пальцем покрутить нельзя») | planned | 19.12.2026 |
 | Р-27z-4 | «Звільнити стіл» → «Відскануйте свій бейдж»: the card is crooked, its button drawn badly, and it appears abruptly; redrawn, with motion (owner 19.12.2026) | planned | 19.12.2026 |
-| Р-27z-5 | The person card's editing panels («QR-код входу», «Пароль») open with no motion; the «Р-27i» motion for them (owner 19.12.2026) | planned | 19.12.2026 |
+| Р-27z-5 | The windows that change who holds the table open with the «Р-27i» motion (owner 19.12.2026): «QR входу», «Увійти паролем» and the desk's pane «Змінити людину». They are the station's, where m8 had switched every entry off, so this is its one named exception (`Modal` `stationMotion`, `data-station-motion` in the kiosk's net); reduced motion still means no motion | on dev | 24.12.2026 |
 
 ## Batch Т — the table is a tablet (27.09.2026)
 

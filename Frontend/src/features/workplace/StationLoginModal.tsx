@@ -158,6 +158,7 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
         <Modal
             isOpen={isOpen}
             onClose={cancel}
+            stationMotion
             dismissible={!login.isPending}
             title="Увійти паролем"
             description={`Стіл «${tableLabel}»`}
