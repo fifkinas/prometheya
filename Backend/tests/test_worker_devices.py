@@ -1229,7 +1229,7 @@ async def test_the_chief_forgets_a_phone_within_both_gates(
 
     assert resp.status_code == 200, resp.text
     [row] = await _rows(db, welder.id)
-    assert row.revoked_reason == "Забуто: Директор Іваненко"
+    assert row.revoked_reason == worker_devices.REASON_FORGOTTEN_BY_CHIEF
     assert (await client.get(DEVICES, headers=phone.headers())).status_code == 401
     assert (
         await client.delete(f"{PHONES}/999999999", headers=auth_cookie(boss))

@@ -196,7 +196,7 @@ async def forget_phone(
         db,
         row,
         owner,
-        reason=f"Забуто: {current_user.full_name}"[:120],
+        reason=worker_devices.REASON_FORGOTTEN_BY_CHIEF,
         actor_name=current_user.full_name,
         acting_device_id=None,
         actor_id=current_user.id,
