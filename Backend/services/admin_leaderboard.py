@@ -14,6 +14,7 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.role_registry import is_external_role, role_rank
+from core.stealth import stealth_mask
 from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import (
     PrintLog,
@@ -58,11 +59,12 @@ async def get_leaderboard_data(
     The four **pay rates** used to travel beside them and no longer travel at
     all: no calculation read them and no screen edits them any more (M-6).
 
-    The four stealth **flags** stay for everybody, and the split is deliberate:
-    `is_hidden` is what the HR calendar filters on (`HRTab.tsx`), so removing
-    it would put a deliberately hidden person back on her screen. A boolean
-    saying somebody is hidden is not the same disclosure as the paperwork
-    saying why, by whom and until when.
+    A hidden person's **row** travels to a reader at the stealth gate alone
+    («Ж-15c», 24.12.2026). Until then every holder of VIEW_ALL_LOGS received it
+    and the browser left it out, which kept the number, the post and the day's
+    output one tab away. The reader's own row stays, whatever the flag. The
+    four stealth flags stay on the rows that do travel: the office's calendar
+    and the lists filter on them.
 
     `office` is the second such gate, added 27.08.2026 for the employment kind
     («офіційно» or «неофіційно»). It is not a stealth paper and not a rate, so it needed
@@ -80,9 +82,11 @@ async def get_leaderboard_data(
     Both are defaulted to `False` — the safe side. A caller that forgets the
     argument then ships less than it could, rather than more than it should.
 
-    `viewer` («Ж-11b») is who reads the roster: the office's block names that
-    reader's floor for a date of «Оформлення» and locks the reader's own row
-    (`admin_authority.employment_guard`). Without it both keys are null.
+    `viewer` is who reads the roster. The stealth mask is theirs («Ж-15c»):
+    without a viewer no hidden row leaves, as on a screen with nobody at it.
+    The office's block («Ж-11b») names that reader's floor for a date of
+    «Оформлення» and locks the reader's own row
+    (`admin_authority.employment_guard`); without a viewer both keys are null.
     """
     try:
         # Archived people are gone from every roster this feeds: the director's
@@ -96,7 +100,8 @@ async def get_leaderboard_data(
         # screens that must not show them yet — the foremen's rosters, the HR
         # calendar — already filter by `starts_on` and did so before this.
         w_res = await db.execute(select(Worker).where(on_the_books()))
-        workers = w_res.scalars().all()
+        mask = await stealth_mask(db, viewer)
+        workers = [w for w in w_res.scalars() if not mask.hides(w.id)]
         # Aware midnight in Kyiv: a naive value was compared against timestamptz as if it
         # were UTC, which shifted the leaderboard window by 2-3 hours.
         today_start = start_of_day_kyiv()

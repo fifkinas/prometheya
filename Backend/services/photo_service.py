@@ -589,6 +589,7 @@ async def save_worker_photo(
             action_type="Фото",
             description=f"Оновлено фото працівника '{worker.full_name}'"
             + ("" if processed.bg_removed else " (фон не прибрано - збережено як є)"),
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -645,6 +646,7 @@ async def set_photo_crop(
             admin_name=current_user.full_name,
             action_type="Фото",
             description=f"Змінено кадрування фото працівника '{worker.full_name}'",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -703,6 +705,7 @@ async def delete_worker_photo(db: AsyncSession, worker_id: int, current_user: Wo
             admin_name=current_user.full_name,
             action_type="Фото",
             description=f"Видалено фото працівника '{worker.full_name}'",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()

@@ -954,6 +954,7 @@ async def close_settled_doors(db: AsyncSession, moment: datetime) -> int:
                 description=(
                     f"{journal_name(person)}: прохід у Hik-Connect закрито (звірка {_short(since)})"
                 ),
+                subject_worker_id=offboarding.worker_id,
             )
         )
         closed_lists.append(offboarding.id)

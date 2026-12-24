@@ -139,6 +139,10 @@ UNMASKED_READS = frozenset(
 )
 
 
+# What a route masks such an answer with; `authors_for` asks `stealth_mask` itself.
+MASKS = frozenset({"stealth_mask", "authors_for"})
+
+
 def _names(node: ast.AST) -> set[str]:
     found = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
     found |= {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
@@ -246,7 +250,7 @@ def test_a_route_masks_what_an_unmasked_read_answers():
             }
             if called & UNMASKED_READS:
                 calls += 1
-                if "stealth_mask" not in called:
+                if not called & MASKS:
                     bare.append(f"{path.name}: {node.name}")
     assert calls >= 4, "the scan went blind: the routes that hand these reads out are gone"
     assert bare == []

@@ -232,8 +232,17 @@ def hours_text(hours: Decimal) -> str:
     return f"{hours.quantize(Decimal('0.01')).normalize():f}".replace(".", ",")
 
 
-def _journal(db: AsyncSession, actor: Worker, text: str) -> None:
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=text))
+def _journal(
+    db: AsyncSession, actor: Worker, text: str, *, subject_worker_id: int | None = None
+) -> None:
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=text,
+            subject_worker_id=subject_worker_id,
+        )
+    )
 
 
 def _clean_label(label: str) -> str:
@@ -670,7 +679,7 @@ async def _personal_entries(db: AsyncSession, worker_id: int) -> list[WorkerPayR
 
 
 def _record_personal(db: AsyncSession, worker: Worker, actor: Worker, text: str) -> None:
-    _journal(db, actor, text)
+    _journal(db, actor, text, subject_worker_id=worker.id)
     # «payout»: the line names money, and that code is the one the journal's
     # reader withholds from a caller without EXPORT_SALARY.
     worker_journal.record(

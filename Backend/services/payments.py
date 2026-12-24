@@ -38,6 +38,7 @@ from core.days_phrase import days_phrase
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia, per_hour
 from core.post_groups import POST_GROUP_LABELS
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -159,11 +160,11 @@ async def _voided_by_date(db: AsyncSession, worker_id: int) -> dict[date, list[d
     return found
 
 
-# «Ж-15b»: the field that names who marked a day, wherever a pay read carries
-# it. The routes read it through `core.stealth.mask_authors`: below the stealth
-# gate a hidden marker reads «приховано». Whose days are paid is not narrowed --
-# pay keeps its own gate, `export_salary`, or nobody could settle those people.
-MARKER_KEYS = frozenset({"marked_by"})
+# «Ж-15b», «Ж-15c»: the fields that name whoever acted -- marked a day, paid,
+# voided, set a rate, built a workbook -- are masked by the routes
+# (`core.stealth.authors_for`): below the stealth gate a hidden author reads
+# «приховано». Whose days are paid is not narrowed -- pay keeps its own gate,
+# `export_salary`, or nobody could settle those people.
 
 
 async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int, str]:
@@ -637,6 +638,7 @@ async def pay_days(
             admin_name=actor.full_name,
             action_type="Оплати",
             description=settled,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -695,8 +697,9 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
         raise NotFoundError("Виплату не знайдено")
     refuse_own_hours(actor, payout.worker_id)
     if payout.voided_at is not None:
+        voided_by = (await stealth_mask(db, actor)).name(payout.voided_by_id, payout.voided_by_name)
         raise ConflictError(
-            f"Виплату вже скасовано: {payout.voided_by_name or 'невідомо хто'}, "
+            f"Виплату вже скасовано: {voided_by or 'невідомо хто'}, "
             f"{to_kyiv(payout.voided_at):%d.%m.%Y}"
         )
 
@@ -727,6 +730,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
             admin_name=actor.full_name,
             action_type="Оплати",
             description=voided,
+            subject_worker_id=worker_id,
         )
     )
     worker_journal.record(

@@ -377,6 +377,7 @@ async def _apply_promotion(
             admin_name=actor_name,
             action_type="Посади",
             description=promoted,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -663,6 +664,7 @@ async def _fail_promotion(
             admin_name=actor.full_name,
             action_type="Посади",
             description=failed,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -769,7 +771,14 @@ async def _extend_promotion(
     promotion.extension_reason = reason
 
     line = f"Стажування {worker.full_name} продовжено на {days} {_days_word(days)}: {reason}"
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Посади", description=line))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Посади",
+            description=line,
+            subject_worker_id=worker.id,
+        )
+    )
     worker_journal.record(
         db,
         worker_id=worker.id,
@@ -858,7 +867,14 @@ async def end_stage_now(
         )
 
     line = f"Стажування {worker.full_name} завершено достроково ({actor.full_name}): {clean}"
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Посади", description=line))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Посади",
+            description=line,
+            subject_worker_id=worker.id,
+        )
+    )
     worker_journal.record(
         db,
         worker_id=worker.id,

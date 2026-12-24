@@ -468,6 +468,7 @@ async def lift_locks(db: AsyncSession, worker_id: int, current_user: Worker) -> 
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=act[0].upper() + act[1:],
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

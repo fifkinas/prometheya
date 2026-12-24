@@ -940,6 +940,7 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
             admin_name=worker.full_name,
             action_type="Паролі",
             description="Відхилив у Telegram пароль, придуманий на екрані підвищення",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -1488,6 +1489,8 @@ async def close_shift_and_notify(
                     f"Здано зміну #{shift.id} за бригадира {on_behalf_of} "
                     f"({shift.date.strftime('%d.%m.%Y')})"
                 ),
+                # The foreman whose shift it is, not the hand that pressed.
+                subject_worker_id=shift.foreman_id,
             )
         )
 
@@ -1632,6 +1635,8 @@ async def reopen_shift(
             admin_name=current_user.full_name,
             action_type="Зміна",
             description=description,
+            # The shift's holder: himself on his own recall, or whose report it was.
+            subject_worker_id=shift.foreman_id,
         )
     )
     # «ДФ-3», D2 (4): a supervisor's own manual row leaves the shift that has
@@ -2560,6 +2565,7 @@ async def change_own_pin(
                 f"Змінив власний пароль (№{current_user.unique_code}); "
                 f"інших пристроїв завершено: {ended}"
             ),
+            subject_worker_id=current_user.id,
         )
     )
     worker_journal.record(
@@ -2794,6 +2800,7 @@ async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, acto
                 f"Знято відмітку: {name or worker_id} за {day} (було: {was}). "
                 "Людина знову «Не відмічена»"
             ),
+            subject_worker_id=worker_id,
         )
     )
     await _touch_shift_activity(db, shift_id)

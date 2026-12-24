@@ -462,6 +462,7 @@ async def override_day_attendance(
                 f"Перезаписав явку: {worker.full_name} за "
                 f"{work_date.strftime('%d.%m.%Y')} - {desc} ({where}; змін: {len(shift_ids)})"
             ),
+            subject_worker_id=worker_id,
         )
     )
     try:
@@ -578,6 +579,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
             admin_name=director.full_name,
             action_type="Редагування",
             description=f"Перезаписав табель (відмітка #{att.id}): присутній={data.is_present}, {new_hours} год {new_minutes} хв",
+            subject_worker_id=att.worker_id,
         )
     )
 
@@ -673,6 +675,7 @@ async def reset_worker_attendance(
                 f"Скинув явку: {worker.full_name} за {work_date.strftime('%d.%m.%Y')} "
                 f"(видалено відміток: {removed})"
             ),
+            subject_worker_id=worker_id,
         )
     )
     try:

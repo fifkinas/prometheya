@@ -403,6 +403,7 @@ async def update_worker_role(
             admin_name=current_user.full_name,
             action_type="Ролі",
             description=moved,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -523,6 +524,7 @@ async def change_worker_password(
                     f"Невдала спроба змінити пароль '{worker.full_name}' "
                     f"(№{worker.unique_code}) - поточний пароль невірний."
                 ),
+                subject_worker_id=worker.id,
             )
         )
         await db.commit()
@@ -559,6 +561,7 @@ async def change_worker_password(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=f"Змінив пароль '{worker.full_name}' (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -672,6 +675,7 @@ async def reset_worker_password(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=f"Скинув пароль '{worker.full_name}' (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -787,6 +791,7 @@ async def reopen_first_password_window(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=opened,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -873,6 +878,7 @@ async def clear_telegram_binding(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=cleared,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

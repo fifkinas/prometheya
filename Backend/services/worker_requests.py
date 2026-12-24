@@ -439,6 +439,7 @@ async def mark_seen(
                     f"Прочитано звернення ({KIND_LABELS.get(req.kind, req.kind)}) "
                     f"від {req.worker_name}"
                 ),
+                subject_worker_id=req.worker_id,
             )
         )
         await db.commit()
@@ -483,6 +484,7 @@ async def hand_over(
                 f"Звернення від {req.worker_name} передано {HAND_LABELS[to]}: "
                 f"«{KIND_LABELS[was]}» → «{KIND_LABELS[to]}»"
             ),
+            subject_worker_id=req.worker_id,
         )
     )
     await db.commit()
@@ -555,6 +557,7 @@ async def resolve_request(
             admin_name=actor.full_name,
             action_type="Звернення" if req.kind in WRITTEN_KINDS else "Оплати",
             description=f"{line}. Подав(ла): {req.worker_name}",
+            subject_worker_id=req.worker_id,
         )
     )
     # 'payout' for the money kinds so the journal tab files them under

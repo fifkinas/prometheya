@@ -2031,6 +2031,8 @@ never deleted»). `tests/test_worker_archive.py` (the «Ш-3» section).
 
 Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.
 
+**The rows, since «Ж-15c» (24.12.2026).** A hidden person's row does not leave the server for a reader below the stealth gate (`get_leaderboard_data` asks `core.stealth.stealth_mask`; no `viewer` = nobody hidden is answered). Until then every row travelled and the browser hid the hidden ones, so the names were in the JSON of every `VIEW_ALL_LOGS` holder. A hidden reader keeps their own row. The flags below stay on the rows that do travel: the screens of a reader at the gate filter on them.
+
 The split is narrower than «gate the stealth fields», and deliberately so. The three **flags** (`is_hidden`, `is_hidden_from_status`, `show_in_status_when_hidden`; the fourth, «поза рейтингом» `is_hidden_from_rating`, left the payload with «M2-31» — its one reader was the TV board) stay ungated because `HRTab.tsx` filters the calendar on `is_hidden`: taking it away would silently put hidden people back onto HR's screen. Only the **paperwork** — why, by whom, when, until when — moves behind `full_authority`. All seven fields are already `.optional()` in `admin.api.ts`, so absence is a shape the client already handles. `get_leaderboard_data(db, full_authority=False)` defaults to the safe side, so a future caller that forgets the argument leaks nothing. `tests/test_leaderboard_rates.py`.
 
 ### Whose card a viewer may open («Р-27», pass 3, 08.11.2026)
@@ -2683,7 +2685,7 @@ replacement inside a longer name) or `mask_authors`:
 | `POST /foreman/shift/{id}/conflict-notice` | 404 «Працівника не знайдено» for a hidden person, as for an unknown id; a hidden foreman is «приховано» in the answer |
 | `GET /stats/{code}` | 404 as for an unknown number: the shape is counters and cannot be emptied |
 | `GET /people/{id}/profile`, `/people/me/profile` | «приховано» for a hidden foreman of the day |
-| `GET /director/payments`, `/payments/worker/{id}`, `/auth/profile/pay` | «приховано» for a hidden marker (`marked_by`); the people are not narrowed |
+| `GET /director/payments`, `/payments/worker/{id}`, `/auth/profile/pay` | «приховано» for a hidden marker (`marked_by`) and, since «Ж-15c», for whoever voided a receipt or set a rate; the people are not narrowed |
 
 **Pay is not narrowed by person, on purpose:** `export_salary` is its own gate,
 and an officer who pays the plant must be able to pay a hidden person. The
@@ -2719,9 +2721,8 @@ The downgrade takes it off every bundle and out of both personal arrays.
   the books; an archived one stays behind it. The upload, the source frame, the
   crop and the removal all come through it, and each change is a «Фото» line of
   the general journal as before. «Люди › Журнал» holds no photograph lines, for
-  anybody. The general journal (`view_action_logs`) masks no names, so a group
-  leader, below the stealth gate, reads there whose photograph was changed, a
-  hidden person's too, as he reads every other line of it.
+  anybody. The general journal (`view_action_logs`) answers a reader below the
+  stealth gate without a hidden person's lines, these included («Ж-15c» below).
 - `GET /admin/people/photo-only` (`services/photo_only.py`) answers a holder with
   the people her roster hides: `id`, `full_name`, `post_label`, `photo_version`,
   in the one order of people, and no fifth key. Who is hidden comes from
@@ -2761,6 +2762,58 @@ holds the key and stays refused: the ladder keeps the director's card from him.
 terminals («ХК-4»), one changed under this right must not reach the door without
 the approval that item defines: a face at the door is a key to the building.
 Nothing marks such a photograph yet: `worker_photos` keeps no author.
+
+### The action journal, the roster and the pay answers («Ж-15c», 24.12.2026)
+
+Three doors of the same kind stood open beside the ones above. **The safe part of
+the design is built; what is held is named at the end.**
+
+**The journal.** `services/director_journal.visible_to(db, reader)` is the one WHERE
+of every read of `admin_action_logs`: the page, the count, `first_at` and the
+workbook by period. For a reader below the gate (`sees_hidden` false) it adds
+`core.stealth.journal_clauses`, so nothing is masked and nothing leaves a hole in a
+page: a line is absent when
+
+- its **`subject_worker_id`** is a hidden person (the column of `c3e8a5d1f794`,
+  below), or
+- its author (`admin_name`) or its words hold a hidden person's **full name**, in any
+  case. This net is permanent: the lines from before the column have nothing else,
+  and a line about two people names the second one in words alone. A name of one word
+  («Іван») is matched as a whole word, or it would take «Іванов» out as well.
+
+A reader at the gate reads everything, as before. The reader is never on their own
+hidden list, so a hidden reader keeps their own acts and the lines about them.
+
+- **`subject_worker_id` is written by whoever writes the line.** Nullable, no
+  backfill, `ON DELETE SET NULL`; a merge of two cards moves it to the kept one.
+  `tests/test_journal_line_subjects.py` reads the source: a line written where a
+  person is at hand passes it, or stands on the test's list with a reason. Two people
+  in one line: view-as = the one viewed as; a shift's line = whose shift it is; a
+  merge = the card that stays; a pack credited to somebody else = who gets it.
+- **Every new read asks.** `tests/test_hidden_people_journal.py` reads `services/`,
+  `api/` and `core/`: a `select` over the journal that does not apply the WHERE fails
+  the build unless it is on the list. On it: the badge sheet's number (a COUNT that
+  must not shrink), the last release line, the power watch's Telegram message.
+
+**The roster** leaves the rows out on the server («What the roster answers with»).
+
+**The pay answers.** `core.stealth.authors_for(db, reader, answer)` replaces a hidden
+author by «приховано» under every `*_by_name` key and the keys of `AUTHOR_KEYS`
+(`marked_by`, `paid_by`, `voided_by`, `generated_by` …) in the month, the period, one
+person's payments, one's own pay tab, the pay rates, the premiums and their receipts
+and the built workbooks; the premium sheet of the salary workbook and the refusals
+that say who was first («вже скасовано … - …») go through the same mask. **The people
+who are paid are not narrowed**, as above.
+
+**Accepted.** A line's `id` is a sequence, so a reader below the gate can count what
+is missing, not what it says. A namesake of a hidden person is left out too.
+Whoever is shown again is back in the journal, the old lines included.
+
+**Not closed, waiting for a decision** (plan `p237-hr-wishes-and-scans.md` 8.13): the
+reader's OWN line about a person hidden since is absent like the others; an old line
+that names a hidden person only by an earlier name or by the payroll number still
+shows; the ids beside a «приховано» stay (the table's seat protocol keys on them);
+the remaining reads of the floor and the office that name people.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

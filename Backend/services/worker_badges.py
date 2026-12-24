@@ -87,7 +87,12 @@ def badge_state(badge: WorkerBadge | None) -> dict[str, Any]:
 
 def _journal(db: AsyncSession, actor: Worker, target: Worker, sentence: str) -> None:
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=sentence)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=sentence,
+            subject_worker_id=target.id,
+        )
     )
     worker_journal.record(
         db, worker_id=target.id, actor_name=actor.full_name, action_type="other", details=sentence

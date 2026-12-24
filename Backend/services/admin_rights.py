@@ -676,6 +676,7 @@ async def set_worker_permission(
             admin_name=current_user.full_name,
             action_type="Доступ",
             description=decided,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -894,6 +895,7 @@ async def apply_post_rights(
             admin_name=actor_name,
             action_type="Ролі",
             description=plant_line,
+            subject_worker_id=worker.id,
         )
     )
     # A second line beside the caller's own «Профіль»/«Посади» one, and not a
@@ -990,7 +992,10 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             quiet_line = f"Повернуто права посади '{worker.full_name}': {quiet_note}"
             db.add(
                 AdminActionLog(
-                    admin_name=actor.full_name, action_type="Доступ", description=quiet_line
+                    admin_name=actor.full_name,
+                    action_type="Доступ",
+                    description=quiet_line,
+                    subject_worker_id=worker.id,
                 )
             )
             worker_journal.record(
@@ -1046,6 +1051,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             admin_name=actor.full_name,
             action_type="Ролі" if plan.moves_bundle else "Доступ",
             description=line,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

@@ -551,6 +551,7 @@ async def reset_balance(
                 f"Скинуто баланс норми: {person.full_name}, з {reset_from:%d.%m.%Y}, "
                 f"причина: {text}"
             ),
+            subject_worker_id=person.id,
         )
     )
     await db.flush()

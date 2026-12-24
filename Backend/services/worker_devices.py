@@ -229,6 +229,7 @@ def _journal(db: AsyncSession, worker: Worker, actor_name: str, sentence: str) -
             admin_name=actor_name,
             action_type="Пристрої",
             description=f"{worker.full_name}: {sentence}",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -646,6 +647,7 @@ async def _settle_chat(
                 admin_name=actor_name,
                 action_type=power_watch.JOURNAL_ACTION,
                 description=f"{actor_name} {_chat_gone_act(worker, where)}",
+                subject_worker_id=worker.id,
             )
         )
     return DroppedChat(chat, where, by_itself=just_revoked and acting_device_id == bound_id)

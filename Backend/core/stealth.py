@@ -22,18 +22,27 @@ kept sentences too. The reader is never masked from himself.
 marked, corrected or locked a day, read whole and never replaced inside a
 longer name. Every route that returns a person's marks or their authors asks
 the mask, and `tests/test_attendance_doors.py` keeps the list of the readers.
+
+`journal_clauses` is the half for the plant-wide action journal («Ж-15c»): a
+line a hidden person wrote, or that is about one, or that says one's name, is
+absent for a reader below the gate -- a condition of the query, so a page, its
+count and the workbook agree. The people journal keeps the line of a hidden
+author about a visible person and masks the author; here the line goes, because
+a person's own acts are lines about that person too.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from core.schemas import post_label
-from database.models import Worker
+from database.models import AdminActionLog, Worker
 from services.admin_authority import has_supervisor_authority
 
 # The word that stands in for a hidden person's name below the stealth gate.
@@ -140,18 +149,47 @@ class StealthMask:
 NO_MASK = StealthMask()
 
 
-def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str]) -> Any:
-    """`data` with the name under every one of `keys` read through `mask.author`, at any depth.
+# The author fields whose key does not end in «_by_name»: whoever marked a day,
+# paid, voided, built a file, sent a command, saved a setting last.
+AUTHOR_KEYS = frozenset(
+    {
+        "archived_by",
+        "changed_by",
+        "confirmed_by",
+        "generated_by",
+        "marked_by",
+        "paid_by",
+        "registered_by",
+        "removed_by",
+        "reset_by",
+        "sent_by",
+        "updated_by",
+        "voided_by",
+    }
+)
+
+
+def _names_an_author(key: Any, keys: frozenset[str] | None) -> bool:
+    if keys is not None:
+        return key in keys
+    return isinstance(key, str) and (key.endswith("_by_name") or key in AUTHOR_KEYS)
+
+
+def mask_authors(data: Any, mask: StealthMask, keys: frozenset[str] | None = None) -> Any:
+    """`data` with the name under every author key read through `mask.author`, at any depth.
 
     For an answer that is already built with the names in it (a month of pay
     days, the attendance board): the reader above the gate gets it untouched.
+    The author keys are every `*_by_name` and `AUTHOR_KEYS` («Ж-15c»), so a new
+    field of an answer that already goes through here is masked without being
+    listed; `keys` narrows it to the ones named.
     """
     if not mask.names:
         return data
     if isinstance(data, dict):
         return {
             key: mask.author(value)
-            if key in keys and isinstance(value, str)
+            if _names_an_author(key, keys) and isinstance(value, str)
             else mask_authors(value, mask, keys)
             for key, value in data.items()
         }
@@ -177,3 +215,54 @@ async def stealth_mask(db: AsyncSession, viewer: Worker | None) -> StealthMask:
         ids=frozenset(worker_id for worker_id, _ in people),
         names=tuple(sorted({name for _, name in people if name}, key=len, reverse=True)),
     )
+
+
+async def authors_for(db: AsyncSession, reader: Worker | None, data: Any) -> Any:
+    """`mask_authors` for this reader: what a route returns when its answer names who acted."""
+    return mask_authors(data, await stealth_mask(db, reader))
+
+
+async def journal_clauses(db: AsyncSession, reader: Worker | None) -> list[ColumnElement[bool]]:
+    """«Ж-15c»: the WHERE that leaves hidden people out of `admin_action_logs` for this reader.
+
+    Empty at the gate. Below it a line is absent when its actor is a hidden
+    person, when it is about one (`subject_worker_id`), or when its words hold
+    one's full name, whatever the case. The words are looked through on every
+    line, not only on those from before the column: a line about one person can
+    name another. Like D6 of «Ж-15» it errs on the safe side: a namesake's
+    line, or a longer name around a hidden one, is absent as well. The names
+    are read once, here, so one call serves a whole request.
+
+    A hidden reader keeps their own lines: `stealth_mask` never lists the
+    reader. The actor is text with no id, so it is held against the names too.
+    """
+    mask = await stealth_mask(db, reader)
+    if not mask.ids:
+        return []
+    subject = AdminActionLog.subject_worker_id
+    clauses: list[ColumnElement[bool]] = [or_(subject.is_(None), subject.not_in(mask.ids))]
+    for name in mask.names:
+        if not name.strip():
+            continue
+        for words in (AdminActionLog.admin_name, AdminActionLog.description):
+            clauses.append(not_(_says(words, name)))
+    return clauses
+
+
+# What a word is made of in a journal line, spelled out: Postgres's own word
+# boundary asks the database's locale what a letter is. No apostrophe: the
+# lines quote names in them, and «'Іван'» must be found.
+_LETTERS = "0-9A-Za-zА-Яа-яЁёЄєІіЇїҐґ"
+
+
+def _says(words: ColumnElement[str], name: str) -> ColumnElement[bool]:
+    """Whether a line's words hold this name, whatever the case.
+
+    A full name is looked for anywhere. A card kept under one word («Іван») is
+    looked for as a whole word, or it would take every «Іванов» with it.
+    """
+    name = name.strip()
+    if len(name.split()) > 1:
+        return func.strpos(func.lower(words), func.lower(name)) > 0
+    whole = f"(^|[^{_LETTERS}]){re.escape(name)}($|[^{_LETTERS}])"
+    return func.lower(words).op("~")(func.lower(whole))

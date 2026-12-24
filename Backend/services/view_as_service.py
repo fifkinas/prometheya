@@ -114,6 +114,8 @@ async def enter(
             description=(
                 f"Увійшов у режим перегляду очима {target.full_name} ({target.unique_code})"
             ),
+            # The person looked at; a hidden actor is recognised by `admin_name`.
+            subject_worker_id=target.id,
         )
     )
     await db.commit()
@@ -139,6 +141,7 @@ async def leave(db: AsyncSession, actor: Worker, target: Worker) -> None:
             description=(
                 f"Вийшов з режиму перегляду очима {target.full_name} ({target.unique_code})"
             ),
+            subject_worker_id=target.id,
         )
     )
     await db.commit()

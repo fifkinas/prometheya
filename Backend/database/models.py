@@ -3865,6 +3865,16 @@ class AdminActionLog(Base):
         Computed(KEEP_FOREVER_SQL, persisted=True),
         nullable=False,
     )
+    # «Ж-15c»: the one person the line is about, where it is about one. A
+    # person's own act (a sign-in, their own profile) is about that person. It
+    # is what keeps a hidden person's lines from a reader below the stealth
+    # gate; NULL on every line written before the column, which that rule finds
+    # by the full name in the words. SET NULL: the line outlives the card.
+    subject_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_admin_action_logs_subject", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     __table_args__ = (
         # The log is always read as ORDER BY timestamp DESC LIMIT n.

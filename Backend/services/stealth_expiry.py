@@ -50,7 +50,7 @@ async def expire_stealth() -> None:
                 return
 
             names = [full_name for _, full_name, _ in expired]
-            for _, full_name, until in expired:
+            for worker_id, full_name, until in expired:
                 db.add(
                     AdminActionLog(
                         admin_name="Система",
@@ -59,6 +59,7 @@ async def expire_stealth() -> None:
                             f"Автоматично знято стелс-режим з '{full_name}': "
                             f"термін дії закінчився {until.isoformat()}"
                         ),
+                        subject_worker_id=worker_id,
                     )
                 )
             # One UPDATE for the whole set rather than a write per instance: the

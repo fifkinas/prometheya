@@ -103,7 +103,12 @@ def _journal(db: AsyncSession, actor: Worker, target: Worker, verb: str) -> None
             "cleared": f"Прибрав пароль для входу за столом: {subject}",
         }[verb]
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=sentence)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=sentence,
+            subject_worker_id=target.id,
+        )
     )
     worker_journal.record(
         db,

@@ -203,6 +203,7 @@ def _r(label: str) -> Rule:
 
 
 MERGE_RULES: dict[str, Rule] = {
+    "admin_action_logs.subject_worker_id": _r("журнал дій (про кого запис)"),
     # «ПМ-1a»: one person's conversations, so they follow the card that stays.
     "assistant_threads.worker_id": _r("розмови з асистентом"),
     "attendance_audit.director_id": _r("правки явки (хто правив)"),
@@ -395,6 +396,7 @@ EMPTY_GOES: frozenset[str] = frozenset(
         "worker_distinct_pairs.worker_a_id",
         "worker_distinct_pairs.worker_b_id",
         "worker_journal.worker_id",
+        "admin_action_logs.subject_worker_id",
         "attendance_history.worker_id",
         "attendance_resets.worker_id",
         "voided_attendances.worker_id",
@@ -1792,7 +1794,15 @@ async def _merge(
     erased = _erased_words(sign_in)
     if erased:
         sentence += " " + SIGN_IN_ERASED.format(what=", ".join(erased))
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Профіль", description=sentence))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Профіль",
+            description=sentence,
+            # The kept card: the other one is deleted in this transaction.
+            subject_worker_id=kept.id,
+        )
+    )
     worker_journal.record(
         db,
         worker_id=kept.id,

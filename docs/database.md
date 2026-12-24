@@ -474,7 +474,7 @@ pass removed cosmetic entries older than thirty days; Ш-1 removed the pass, so
 nothing leaves this table at all and the cosmetic class below is a label.
 
 - **`keep_forever` is a GENERATED column** (`sa.Computed(..., persisted=True)`),
-  not a flag a writer sets. Forty-six places in this codebase create a journal
+  not a flag a writer sets. Dozens of places in this codebase create a journal
   row, and migrations create them in raw SQL past the ORM entirely
   (`e5b2c8a41f36` records who lost a role on deploy day). A column every writer
   must remember is a column that will one day be wrong on exactly the row
@@ -506,6 +506,22 @@ nothing leaves this table at all and the cosmetic class below is a label.
   marker separating «Програміст» from «Директор» (`docs/auth.md`). Since «Ш-1»
   (owner, 16.10.2026) the monthly pass over cosmetic rows is gone too: no line
   leaves `admin_action_logs` at all, and `keep_forever` is a class, not a clock.
+
+### Whom a line is about (`admin_action_logs.subject_worker_id`, `c3e8a5d1f794`)
+
+Nullable, `fk_admin_action_logs_subject` to `workers`, **`ON DELETE SET NULL`**: the
+journal is kept forever, so a line outlives the card it was about. «Ж-15c» reads it
+to leave a hidden person's lines out below the stealth gate (`docs/auth.md`).
+
+- **No backfill.** Who an old line is about stands in its words alone, and a guess
+  out of words would be a second, wrong record. NULL means «not known»: the read
+  matches names in the words of every line, with the column or without.
+- **No index.** Nothing looks a line up BY its person: the read walks
+  `ix_admin_action_logs_timestamp` newest first and tests the column on the way. The
+  FK pays for that once, when a card is deleted, which only the merge and «Видалити
+  порожню картку» do.
+- **The downgrade** counts the lines that will forget their person and drops the
+  column; the words stay.
 
 ## One person's journal (`worker_journal`, `b5d8e2c1a794`)
 

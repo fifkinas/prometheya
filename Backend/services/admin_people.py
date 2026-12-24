@@ -553,20 +553,21 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # default one (today, the first day) says nothing new.
         + (f" з {kind_since:%d.%m.%Y}" if worker.employment_kind and kind_since is not None else "")
     )
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Реєстрація",
-            description=registered,
-        )
-    )
 
     try:
-        # The id the journal line is keyed by. Inside the try because a flush
+        # The id both journal lines are keyed by. Inside the try because a flush
         # can raise the very IntegrityError the commit below is guarded
         # against — a phone or an e-mail that collided with a row inserted
         # between our check and this statement.
         await db.flush()
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Реєстрація",
+                description=registered,
+                subject_worker_id=worker.id,
+            )
+        )
         # «Ж-9»: the dated row beside the column, in the same transaction, so
         # a past day's list files the person from the day the card says.
         if worker.employment_kind and worker.employment_kind_since:
@@ -866,7 +867,10 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
     details = f"Змінено профіль '{worker.full_name}': {sentence}"
     db.add(
         AdminActionLog(
-            admin_name=current_user.full_name, action_type="Профіль", description=details
+            admin_name=current_user.full_name,
+            action_type="Профіль",
+            description=details,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -1373,6 +1377,7 @@ async def update_worker_profile(
                 admin_name=current_user.full_name,
                 action_type="Профіль",
                 description=f"Змінено профіль '{worker.full_name}': " + ", ".join(logged),
+                subject_worker_id=worker.id,
             )
         )
 

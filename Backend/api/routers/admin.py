@@ -41,6 +41,7 @@ from core.security import (
     session_expire_minutes,
     session_id_of,
 )
+from core.stealth import authors_for
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import PayRate, Worker
@@ -1566,7 +1567,7 @@ async def get_worker_pay_rate(
     """The «Ставка» block of the person's «Оплати» tab: now, the post's, the history."""
     data = await pay_rates.worker_rate(db, worker_id)
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.post(
@@ -1585,7 +1586,7 @@ async def set_worker_pay_rate(
         db, worker_id, payload.amount, payload.valid_from, payload.note, current_user
     )
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.delete(
@@ -1602,7 +1603,7 @@ async def withdraw_worker_pay_rate(
     """«Скасувати запис» — a personal entry that has not started yet; a started one is 409."""
     data = await pay_rates.withdraw_personal(db, worker_id, valid_from, current_user)
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.post("/worker/{worker_id}/rights/apply-post-base")

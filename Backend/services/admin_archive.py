@@ -220,6 +220,7 @@ async def archive(
             admin_name=actor.full_name,
             action_type="Архів",
             description=archived,
+            subject_worker_id=worker.id,
         )
     )
     # The row survives the archive, so the line is keyed by it and the tab
@@ -373,7 +374,14 @@ async def _archive_before_start(
             f"Переведено в архів ({BEFORE_START}) '{name}' (№{code}): дата виходу "
             "більше не поверне картку зі списку архіву."
         )
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Архів", description=line))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Архів",
+            description=line,
+            subject_worker_id=worker.id,
+        )
+    )
     worker_journal.record(
         db,
         worker_id=worker.id,
@@ -498,6 +506,7 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
             admin_name=current_user.full_name,
             action_type=log_action,
             description=restored,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

@@ -178,7 +178,12 @@ def journal(
     same event said on that person's own card, where their name is the header.
     """
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=plant)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=plant,
+            subject_worker_id=about.id if about is not None else None,
+        )
     )
     if about is not None:
         worker_journal.record(

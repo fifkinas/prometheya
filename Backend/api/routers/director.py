@@ -37,7 +37,7 @@ from core.security import (
     permissions_for,
     viewing_as_of,
 )
-from core.stealth import mask_authors, stealth_mask
+from core.stealth import authors_for, stealth_mask
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Attendance, Shift, Worker
@@ -1124,7 +1124,7 @@ async def list_salary_runs(
     asking whoever pressed the button (audit H-2).
     """
     data = await director_service.list_salary_runs(db, limit)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 class PayRateCreate(BaseModel):
@@ -1329,10 +1329,15 @@ EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL = (
 )
 
 
-def _log_employment_download(db: AsyncSession, actor: Worker, description: str) -> None:
+def _log_employment_download(
+    db: AsyncSession, actor: Worker, description: str, *, subject_worker_id: int | None = None
+) -> None:
     db.add(
         AdminActionLog(
-            admin_name=actor.full_name, action_type="Вивантаження", description=description
+            admin_name=actor.full_name,
+            action_type="Вивантаження",
+            description=description,
+            subject_worker_id=subject_worker_id,
         )
     )
 
@@ -2639,13 +2644,11 @@ async def payments_month(
                 detail="Період задають двома датами - «від» і «до».",
             )
         grid = await payments.period_grid(db, start, end)
-        mask = await stealth_mask(db, current_user)
-        return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
+        return {"status": "success", "data": await authors_for(db, current_user, grid)}
     if month is None:
         raise HTTPException(status_code=422, detail="Оберіть місяць або період.")
     grid = await payments.month_grid(db, month)
-    mask = await stealth_mask(db, current_user)
-    return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
+    return {"status": "success", "data": await authors_for(db, current_user, grid)}
 
 
 class PayoutSettingsRequest(BaseModel):
@@ -2684,10 +2687,10 @@ async def payments_worker(
     Archived people answer this route exactly like anybody else. Settling
     somebody who has left is the main thing it is for.
     """
-    data = mask_authors(
+    data = await authors_for(
+        db,
+        current_user,
         await payments.worker_payments(db, worker_id, month, shipped_facts=True),
-        await stealth_mask(db, current_user),
-        payments.MARKER_KEYS,
     )
     # «M2-21a»: the panel draws no control the routes below would refuse.
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
@@ -2782,7 +2785,8 @@ async def premiums_people(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """«Оплати → Премії»: everybody's open period, and the settings."""
-    return {"status": "success", "data": await premium.people(db, end)}
+    data = await authors_for(db, current_user, await premium.people(db, end))
+    return {"status": "success", "data": data}
 
 
 @router.get("/premiums/settings")
@@ -2816,7 +2820,7 @@ async def premiums_worker(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """One person's open period day by day, what it pays, and their receipts."""
-    data = await premium.person(db, worker_id, end)
+    data = await authors_for(db, current_user, await premium.person(db, worker_id, end))
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
     return {"status": "success", "data": data}
 
@@ -2849,7 +2853,7 @@ async def premiums_void(
 ):
     """Annuls the person's latest receipt with its reason; its days return to the period."""
     data = await premium.void(db, payout_id, payload.reason, current_user)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.get("/premiums/receipts")
@@ -2859,7 +2863,8 @@ async def premiums_receipts(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
-    return {"status": "success", "data": await premium.receipts(db, start_date, end_date)}
+    data = await authors_for(db, current_user, await premium.receipts(db, start_date, end_date))
+    return {"status": "success", "data": data}
 
 
 class WorkerRequestVerdict(BaseModel):

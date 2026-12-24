@@ -72,7 +72,7 @@ from core.sessions import (
     revoke_others,
     session_still_open,
 )
-from core.stealth import mask_authors, stealth_mask
+from core.stealth import authors_for
 from core.timeutils import as_aware, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker, WorkerDevice, Workplace
@@ -1697,6 +1697,7 @@ async def set_promotion_password(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=f"Придумав пароль після підвищення до «{post}»",
+            subject_worker_id=current_user.id,
         )
     )
     # The person's own journal («СК-52»): the card's «Журнал» shows the chain.
@@ -1975,8 +1976,7 @@ async def my_pay(
     # «БХ-5»: `unpaid` narrowed to the days the plant counts as owed.
     data = await payments.own_payments(db, current_user.id, month or today_kyiv())
     # «Ж-15b»: a hidden person who marked the day reads «приховано» here too.
-    mask = await stealth_mask(db, current_user)
-    return {"status": "success", "data": mask_authors(data, mask, payments.MARKER_KEYS)}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.get(

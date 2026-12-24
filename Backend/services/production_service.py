@@ -1323,10 +1323,16 @@ async def _end_station_sessions(db: AsyncSession, seats: Iterable[tuple[int | No
         )
 
 
-def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
+def _journal(
+    db: AsyncSession, actor: Worker, description: str, *, about: int | None = None
+) -> None:
+    """One line of the plant's journal; `about` is the person it concerns («Ж-15c»)."""
     db.add(
         AdminActionLog(
-            admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=description
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=description,
+            subject_worker_id=about,
         )
     )
 
@@ -2691,6 +2697,7 @@ async def discard_my_labels(
         worker,
         f"Викинуто невикористані етикетки за {day.strftime('%d.%m.%Y')}: "
         f"{len(units)} ({_split_text(rows)})",
+        about=worker.id,
     )
     await db.commit()
     await _notify(["production"], "printed")
@@ -2752,6 +2759,7 @@ async def discard_labels(
         actor,
         f"Викинуто невикористані етикетки за {start_day.strftime('%d.%m.%Y')}"
         f"-{end_day.strftime('%d.%m.%Y')}: {len(units)} ({_split_text(rows)})",
+        about=worker_id if isinstance(worker_id, int) else None,
     )
     await db.commit()
     await _notify(["production"], "printed")
@@ -3409,6 +3417,7 @@ async def _credit_note(
                         now=holder.full_name if holder is not None else NOBODY_AT_TABLE,
                     )
                     + tail,
+                    subject_worker_id=worker.id,
                 )
             )
             return
@@ -3425,6 +3434,7 @@ async def _credit_note(
                 name=worker.full_name if worker is not None else NOBODY_AT_TABLE,
                 sent=to_kyiv(clock.arrived).strftime("%H:%M"),
             ),
+            subject_worker_id=worker.id if worker is not None else None,
         )
     )
 
@@ -4301,6 +4311,7 @@ async def recredit_event(
         f"Зараховано іншому: виріб {unit.serial} («{battery_name}»), "
         f"етап «{STAGE_WORDS[event.stage]}» {to_kyiv(event.scanned_at):%d.%m.%Y %H:%M} - "
         f"з {before_name or 'нікого'} на {person.full_name}, причина: {text}",
+        about=person.id,
     )
     await db.flush()
     await db.commit()
@@ -4455,7 +4466,12 @@ async def recredit_unattributed(
             )
             event.worker_id = person.id
             event.specialization_code = person.specialization
-        _journal(db, actor, _run_journal_line(workplace, passed, verdicts, units, person, text))
+        _journal(
+            db,
+            actor,
+            _run_journal_line(workplace, passed, verdicts, units, person, text),
+            about=person.id,
+        )
         await db.flush()
         await db.commit()
         await _notify(["production"], "recredit")
@@ -4623,7 +4639,7 @@ async def bind_worker(
             line += f", звільнивши місце «{displaced_name}»"
         if moved_from is not None:
             line += f"; стіл «{moved_from['label_uk']}» звільнено"
-        _journal(db, seated_by, line)
+        _journal(db, seated_by, line, about=worker.id)
     await db.flush()
     bound = bound_worker_dict(binding, worker, await _photo_version(db, worker.id))
     await db.commit()
@@ -4723,7 +4739,7 @@ async def release_table(db: AsyncSession, actor: Worker, workplace_code: str) ->
     _release(binding, "left", now_kyiv())
     await _end_station_sessions(db, [(binding.worker_id, workplace.code)])
     who = f"«{person.full_name}»" if person is not None else "картку видалено"
-    _journal(db, actor, f"Звільнив стіл «{workplace.label_uk}»: {who}")
+    _journal(db, actor, f"Звільнив стіл «{workplace.label_uk}»: {who}", about=binding.worker_id)
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "binding")

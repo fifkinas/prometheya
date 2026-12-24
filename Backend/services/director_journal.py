@@ -18,6 +18,10 @@ The journal's own right, VIEW_ACTION_LOGS, is the shift lead's too, and
 decision 8 keeps that map from him. The screen, the period, its count, its
 first line and the workbook all apply it, so no total counts a line the list
 does not show.
+
+«Ж-15c» (24.12.2026) adds the stealth gate to the same clause: a reader below
+it gets no line a hidden person wrote and none about one
+(`core.stealth.journal_clauses`).
 """
 
 from datetime import date, timedelta
@@ -29,6 +33,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from core.errors import ValidationError
 from core.permissions import Permission
 from core.security import permissions_for
+from core.stealth import journal_clauses
 from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import (
     AdminActionLog,
@@ -72,17 +77,22 @@ def _in_period(first: date | None, last: date | None) -> list[ColumnElement[bool
     return clauses
 
 
-def visible_to(reader: Worker | None) -> list[ColumnElement[bool]]:
-    """What of the journal `reader` may read: all of it but «Доступи» without MANAGE_ACCESSES.
+async def visible_to(db: AsyncSession, reader: Worker | None) -> list[ColumnElement[bool]]:
+    """What of the journal `reader` may read: the one WHERE every read here applies.
 
-    Read off the reader's effective rights (`permissions_for`), so a right
-    handed out in the dossier opens these lines exactly as a bundle row does.
-    `None` is a reader without the right — the safe answer, never «everything».
-    `action_type` is NOT NULL, so the inequality drops no other line.
+    - «Доступи» only with MANAGE_ACCESSES. Read off the reader's effective
+      rights (`permissions_for`), so a right handed out in the dossier opens
+      these lines exactly as a bundle row does. `action_type` is NOT NULL, so
+      the inequality drops no other line.
+    - Nothing by or about a hidden person below the stealth gate («Ж-15c»).
+
+    `None` is a reader without the right and below the gate -- the safe answer,
+    never «everything».
     """
-    if reader is not None and Permission.MANAGE_ACCESSES in permissions_for(reader):
-        return []
-    return [AdminActionLog.action_type != ACCESS_ACTION]
+    clauses = await journal_clauses(db, reader)
+    if reader is None or Permission.MANAGE_ACCESSES not in permissions_for(reader):
+        clauses.append(AdminActionLog.action_type != ACCESS_ACTION)
+    return clauses
 
 
 def _row(log: AdminActionLog) -> dict:
@@ -116,7 +126,7 @@ async def get_action_logs(
     """
     res = await db.execute(
         select(AdminActionLog)
-        .where(*visible_to(reader))
+        .where(*await visible_to(db, reader))
         .order_by(desc(AdminActionLog.timestamp))
         .limit(limit)
     )
@@ -127,13 +137,12 @@ async def count_in_period(
     db: AsyncSession, first: date | None, last: date | None, *, reader: Worker | None
 ) -> int:
     """How many lines the period holds — the «з N» on screen and the workbook's cap."""
-    return (
-        await db.execute(
-            select(func.count())
-            .select_from(AdminActionLog)
-            .where(*_in_period(first, last), *visible_to(reader))
-        )
-    ).scalar_one()
+    return await _count(db, [*_in_period(first, last), *await visible_to(db, reader)])
+
+
+async def _count(db: AsyncSession, where: list[ColumnElement[bool]]) -> int:
+    query = select(func.count()).select_from(AdminActionLog).where(*where)
+    return (await db.execute(query)).scalar_one()
 
 
 async def rows_in_period(
@@ -150,9 +159,15 @@ async def rows_in_period(
     the same `now()`, and the screen and the workbook must list them in the
     same order. Unbounded only for the workbook, which counts first.
     """
+    return await _rows(db, [*_in_period(first, last), *await visible_to(db, reader)], limit)
+
+
+async def _rows(
+    db: AsyncSession, where: list[ColumnElement[bool]], limit: int | None
+) -> list[AdminActionLog]:
     query = (
         select(AdminActionLog)
-        .where(*_in_period(first, last), *visible_to(reader))
+        .where(*where)
         .order_by(desc(AdminActionLog.timestamp), desc(AdminActionLog.id))
     )
     if limit is not None:
@@ -174,10 +189,12 @@ async def get_action_logs_for_period(
     «Весь час» fills into «від», which the tab cannot know from a page of the
     newest rows.
     """
-    rows = await rows_in_period(db, first, last, limit, reader=reader)
-    total = await count_in_period(db, first, last, reader=reader)
+    visible = await visible_to(db, reader)
+    where = [*_in_period(first, last), *visible]
+    rows = await _rows(db, where, limit)
+    total = await _count(db, where)
     first_stamp = (
-        await db.execute(select(func.min(AdminActionLog.timestamp)).where(*visible_to(reader)))
+        await db.execute(select(func.min(AdminActionLog.timestamp)).where(*visible))
     ).scalar_one()
     return {
         "data": [_row(log) for log in rows],
