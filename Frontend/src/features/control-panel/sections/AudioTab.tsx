@@ -578,6 +578,10 @@ function ScheduleCard() {
         setDayReadable(true);
         setDraft({
             ...draft,
+            // A day was picked for it to sound on. A new slot opens switched
+            // off, and one that has played is off too: saved like that, the
+            // day would pass in silence.
+            enabled: next === 'once' || draft.enabled,
             play_on: next === 'once' ? defaultDay(draft.time, kyivNow()) : null,
         });
     };
@@ -976,14 +980,20 @@ function ScheduleCard() {
                                     onValidityChange={setDayReadable}
                                     onChange={(day) => {
                                         setDayChosen(true);
-                                        setDraft({ ...draft, play_on: day });
+                                        setDraft({
+                                            ...draft,
+                                            enabled: day !== null || draft.enabled,
+                                            play_on: day,
+                                        });
                                     }}
                                 />
                             </div>
                         )}
                         {once && (
                             <p className="m-0 w-full text-sm text-ink-subtle">
-                                Прозвучить один раз і вимкнеться само.
+                                {draft.enabled
+                                    ? 'Прозвучить один раз і вимкнеться само.'
+                                    : 'Вимкнене: того дня не прозвучить. Увімкніть його нижче.'}
                             </p>
                         )}
                     </div>

@@ -233,7 +233,11 @@ deploy.
   today, the recording's length plus two minutes ago, and no row from the
   schedule. Not a miss: a slot edited or switched on after its minute, a slot
   with no recording (the badge says that), a minute from before the journal's
-  first row. The tab reads the list again every minute.
+  first row. A slot for one day is a miss even when it changed since: its
+  recording came too late, and it has no tomorrow. The tab reads the list again
+  every minute.
+- **The «Звук» self-check** is red without a device too, not only without the
+  socket: with no speaker every announcement fails.
 - **«Журнал відтворень»**, the fold under the list: `GET /audio/plays`, fifty
   rows at a time by `id`, a hundred at most. Kept forever («Ш»).
 - **Reading it by hand** (SELECT only): `SELECT started_at, source, ok, error,
@@ -252,9 +256,11 @@ afterwards, or it played again tomorrow.
 - The routes refuse a moment that has gone by (422 «Цей час уже минув - оберіть
   пізніший час або іншу дату.») unless the row is saved switched off, or a
   one-day slot that failed could never be switched off.
-- The PUT replaces the whole row, so every editor sends `play_on` back, the
-  enable switch included: without it a greeting for one day would become one
-  that sounds every day.
+- Every editor sends `play_on` back, the enable switch included. A PUT without
+  the field keeps the day (a tab opened before the deploy sends none); an
+  explicit `null` makes the row daily.
+- Picking the day in the form switches the row on: a new row opens switched
+  off, and one that has played is off as well.
 
 ## Hearing a sentence before it becomes a slot
 

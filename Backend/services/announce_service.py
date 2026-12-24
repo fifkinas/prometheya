@@ -458,6 +458,10 @@ def missed_today(slot: AnnouncementSlot, plays: SlotPlays, now: datetime) -> boo
     the dispatcher skips and whose badge says so, a play still sounding, and a
     minute from before the journal existed, or the day of the deploy would
     accuse every slot of that morning.
+
+    A slot for one day has no tomorrow to sound on, and saving it after its
+    minute is refused. So a change since then is a recording that came too
+    late, and that is a miss.
     """
     if not slot.enabled or slot.audio is None or slot.play_on not in (None, now.date()):
         return False
@@ -469,7 +473,7 @@ def missed_today(slot: AnnouncementSlot, plays: SlotPlays, now: datetime) -> boo
         return False
     if plays.scheduled_today is not None and plays.scheduled_today >= due:
         return False
-    return slot.updated_at is None or slot.updated_at <= due
+    return slot.play_on is not None or slot.updated_at is None or slot.updated_at <= due
 
 
 def seconds_of(play: AnnouncementPlay) -> int:

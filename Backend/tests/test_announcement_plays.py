@@ -140,6 +140,16 @@ async def journal(db) -> list[AnnouncementPlay]:
     )
 
 
+def dispatcher_reads(monkeypatch, db) -> None:
+    """The scheduler's job opens a session of its own; here it gets the test's."""
+
+    @contextlib.asynccontextmanager
+    async def the_tests_session():
+        yield db
+
+    monkeypatch.setattr(ann, "AsyncSessionLocal", the_tests_session)
+
+
 async def is_on(db, slot: AnnouncementSlot) -> bool:
     return bool(
         await db.scalar(select(AnnouncementSlot.enabled).where(AnnouncementSlot.id == slot.id))
@@ -168,11 +178,7 @@ async def test_a_slot_is_due_every_day_or_on_its_own_date_alone(db):
 async def test_a_play_by_the_schedule_is_written_down(db, speaker, clock, monkeypatch):
     slot = await add_slot(db, "15:00")
 
-    @contextlib.asynccontextmanager
-    async def the_tests_session():
-        yield db
-
-    monkeypatch.setattr(ann, "AsyncSessionLocal", the_tests_session)
+    dispatcher_reads(monkeypatch, db)
     await ann.announce_due_slots()
 
     (row,) = await journal(db)
@@ -181,6 +187,40 @@ async def test_a_play_by_the_schedule_is_written_down(db, speaker, clock, monkey
     assert row.text == slot.text
     assert row.started_at == clock.now
     assert speaker.played == [MP3]
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_plays_a_dated_slot_once(db, speaker, clock, monkeypatch):
+    dated = await add_slot(db, "15:00", play_on=TODAY)
+    dispatcher_reads(monkeypatch, db)
+
+    await ann.announce_due_slots()
+    assert await is_on(db, dated) is False
+
+    await ann.announce_due_slots()
+    assert speaker.played == [MP3], "the second tick of the same minute says nothing"
+
+
+@pytest.mark.asyncio
+async def test_one_slot_that_fails_does_not_silence_the_minute(db, clock, monkeypatch):
+    """The failure still leaves the job, once the others have had their turn."""
+    failing = await add_slot(db, "15:00", audio=b"broken", play_on=TODAY)
+    fine = await add_slot(db, "15:00", play_on=TODAY)
+    expected = {failing.id: False, fine.id: True}
+
+    def play(mp3: bytes, *_args: object) -> str:
+        if mp3 == b"broken":
+            raise PlaybackError("Не вдалося декодувати звуковий файл.", "Sync Speaker")
+        return "Sync Speaker"
+
+    monkeypatch.setattr(ann.broadcast_service, "play_announcement_audio", play)
+    dispatcher_reads(monkeypatch, db)
+
+    with pytest.raises(PlaybackError, match="декодувати"):
+        await ann.announce_due_slots()
+
+    assert {row.slot_id: row.ok for row in await journal(db)} == expected
+    assert (await is_on(db, failing), await is_on(db, fine)) == (True, False)
 
 
 @pytest.mark.asyncio
@@ -358,7 +398,7 @@ async def test_an_edit_is_held_to_the_same_moment_and_can_go_back_to_every_day(
 
     past = await client.put(url, json=payload(play_on="2026-12-24"), headers=director)
     ahead = await client.put(url, json=payload(play_on="2026-12-31"), headers=director)
-    daily = await client.put(url, json=payload(), headers=director)
+    daily = await client.put(url, json=payload(play_on=None), headers=director)
 
     assert (past.status_code, ahead.status_code, daily.status_code) == (422, 200, 200)
     assert ahead.json()["data"]["play_on"] == "2026-12-31"
@@ -377,6 +417,23 @@ async def test_a_one_day_slot_that_failed_can_still_be_switched_off(client, dire
 
     assert answer.status_code == 200
     assert answer.json()["data"]["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_tab_from_before_the_deploy_does_not_make_a_day_every_day(
+    client, director, db, clock
+):
+    """It sends no `play_on` at all, and its toggle meant «on» or «off» only."""
+    slot = await add_slot(db, "16:00", play_on=TODAY)
+    url = f"/api/v1/audio/slots/{slot.id}"
+
+    kept = await client.put(url, json=payload(time="16:30"), headers=director)
+    past = await client.put(url, json=payload(time="13:45"), headers=director)
+    daily = await client.put(url, json=payload(play_on=None), headers=director)
+
+    assert kept.json()["data"]["play_on"] == "2026-12-24"
+    assert past.status_code == 422, "the kept day is held to the same rule"
+    assert daily.json()["data"]["play_on"] is None
 
 
 # --- what the list says about each slot -------------------------------------
@@ -466,6 +523,20 @@ async def test_what_is_not_a_miss(client, director, db, clock):
         "ahead": ahead.id,
         "before the journal": before_the_journal.id,
     }
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_came_after_its_only_minute_is_a_miss(client, director, db, clock):
+    """A daily slot plays tomorrow; one for today alone is lost, and says so."""
+    began = await add_slot(db, "09:00")
+    await add_play(db, began, at("09:00"))
+    late = {"updated_at": at("10:40")}
+    daily = await add_slot(db, "10:20", **late)
+    dated = await add_slot(db, "10:20", play_on=TODAY, **late)
+
+    rows = await listed(client, director)
+
+    assert (rows[daily.id]["missed_today"], rows[dated.id]["missed_today"]) == (False, True)
 
 
 @pytest.mark.asyncio

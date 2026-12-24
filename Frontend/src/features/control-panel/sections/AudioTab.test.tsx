@@ -1016,13 +1016,47 @@ describe('an announcement for one day («ОГ-2»)', () => {
 
         await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
         expect(audioApi.addSlot).toHaveBeenCalledWith(
-            expect.objectContaining({ time: '16:30', play_on: '2026-12-24' }),
+            expect.objectContaining({ time: '16:30', play_on: '2026-12-24', enabled: true }),
+        );
+    });
+
+    it('is on once a day is picked, and says so when somebody switches it off', async () => {
+        const { user, dialog } = await newSlot();
+        const enabled = within(dialog).getByRole('switch', { name: /Увімкнено/ });
+        expect(enabled).not.toBeChecked();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Один раз' }));
+        expect(enabled).toBeChecked();
+        expect(within(dialog).getByText('Прозвучить один раз і вимкнеться само.')).toBeVisible();
+
+        await user.click(enabled);
+        expect(within(dialog).getByText(/^Вимкнене: того дня не прозвучить\./)).toBeVisible();
+    });
+
+    it('a played day given a new date sounds again: the date switches it on', async () => {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([
+            { ...SLOTS[0]!, play_on: '2026-12-23', enabled: false },
+        ]);
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        const found = await row('10:20');
+        await user.click(within(found).getByRole('button', { name: 'Змінити оголошення о 10:20' }));
+        const dialog = screen.getByRole('dialog');
+        const day = within(dialog).getByLabelText('Дата оголошення');
+
+        await user.clear(day);
+        await user.type(day, '31.12.2026');
+        await user.tab();
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        expect(audioApi.editSlot).toHaveBeenCalledWith(
+            SLOTS[0]!.id,
+            expect.objectContaining({ play_on: '2026-12-31', enabled: true }),
         );
     });
 
     it('names a moment that has gone by at the field, and does not save an empty date', async () => {
         const { user, dialog } = await newSlot();
-        await user.click(within(dialog).getByRole('switch', { name: /Увімкнено/ }));
         await user.click(within(dialog).getByRole('button', { name: 'Один раз' }));
         const day = within(dialog).getByLabelText('Дата оголошення');
 

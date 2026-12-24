@@ -101,7 +101,12 @@ def default_sink() -> str | None:
     if name in NO_DEVICE:
         return None
     current: str | None = None
-    for line in (_ask_pactl("list", "sinks") or "").splitlines():
+    try:
+        sinks = _ask_pactl("list", "sinks") or ""
+    except PlaybackHungError:
+        # Only the friendly name is lost; the device itself has answered.
+        sinks = ""
+    for line in sinks.splitlines():
         stripped = line.strip()
         if stripped.startswith("Name:"):
             current = stripped.removeprefix("Name:").strip()
@@ -138,7 +143,12 @@ def _sink_input_volumes() -> dict[str, str]:
     """
     volumes: dict[str, str] = {}
     current: str | None = None
-    for line in (_ask_pactl("list", "sink-inputs") or "").splitlines():
+    try:
+        streams = _ask_pactl("list", "sink-inputs") or ""
+    except PlaybackHungError as e:
+        logger.warning(f"[AUDIO] Гучність радіо не прочитано: {e}")
+        streams = ""
+    for line in streams.splitlines():
         stripped = line.strip()
         if stripped.startswith("Sink Input #"):
             candidate = stripped.removeprefix("Sink Input #").strip()
@@ -290,8 +300,21 @@ def audio_selfcheck() -> list[dict]:
     results: list[dict] = []
 
     if _answers("pactl", "info") == 0:
+        # The sound system answering is not a speaker: with none connected every
+        # announcement fails, and this row used to stay green over it («ОГ-1»).
+        try:
+            sink = default_sink()
+        except PlaybackHungError:
+            sink = None
         results.append(
-            {"name": CHECK_SINK, "ok": True, "detail": "Аудіосистема сервера відповідає."}
+            {
+                "name": CHECK_SINK,
+                "ok": sink is not None,
+                "detail": f"Аудіосистема сервера відповідає, пристрій: {sink}."
+                if sink is not None
+                else "Аудіосистема відповідає, але пристрою звуку немає - увімкніть колонку "
+                "і перевірте її зв'язок із сервером.",
+            }
         )
     else:
         results.append(
@@ -433,7 +456,10 @@ def play_announcement_audio(
         # the announcement, and one that ended on its own needs no ducking.
         snapshot = _sink_input_volumes()
         for stream in snapshot:
-            _run_audio("pactl", "set-sink-input-volume", stream, f"{duck_percent}%")
+            try:
+                _run_audio("pactl", "set-sink-input-volume", stream, f"{duck_percent}%")
+            except PlaybackHungError as e:
+                logger.warning(f"[AUDIO] Радіо не приглушено: {e}")
 
         # 2. The attention chime, when this announcement asked for one.
         if chime:
