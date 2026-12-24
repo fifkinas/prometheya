@@ -2783,7 +2783,9 @@ page: a line is absent when
   name, «(№12)». A bare «№12» is a payout or a correction, and stays.
 
 The net of words is permanent: the lines from before the column have nothing else, and
-a line about two people names the second one in words alone.
+a line about two people names the second one in words alone. A visible person whose name
+begins with a hidden one («Мельник Вікторія» beside «Мельник Віктор») keeps their lines:
+such names are taken out of a line before it is searched (`_longer_names`).
 
 A reader at the gate reads everything, as before. **The reader's own acts are no
 exception**: a line they wrote about a hidden person would hand back the name that the
@@ -2873,6 +2875,13 @@ already answered (`core/stealth_floor.py`, whose docstring is the contract):
 - in a refusal (400 and up) the hidden names inside `detail` are replaced as whole words;
 - the reader's own name is never masked from him; the paths that name the person paid
   (`names_the_paid`) keep their refusals.
+
+**A name is compared one-spaced, never as it is stored.** A card typed with a space after
+the name is copied into old rows with it or without it, so an exact comparison misses one
+of the two: on a copy of the plant's data of 25.12.2026 a hidden person had 372 lines of
+the journal left in sight that way. In Python the comparison goes through
+`stealth.one_spaced` (and a text is searched for `stealth.to_look_for`), in SQL through
+`btrim` on both sides. `tests/test_stealth_names.py`.
 
 Not in its reach, so masked where they are built: an id, a payroll number, «Прізвище І.», a
 workbook, a WebSocket frame, text in a data field (a page may save it back), and the name

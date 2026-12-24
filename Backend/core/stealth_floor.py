@@ -43,6 +43,8 @@ from core.stealth import (
     HIDDEN_NAME,
     StealthMask,
     names_the_paid,
+    one_spaced,
+    to_look_for,
     whole_word,
 )
 from database.config import AsyncSessionLocal
@@ -154,11 +156,9 @@ async def floor_mask(reader: RequestReader | None) -> FloorMask:
     """
     if _known.read_at is None:
         await refresh_hidden()
-    own = reader.full_name if reader is not None else None
-    names = {name for _, name in _known.people if name != own}
-    return FloorMask(
-        tuple(sorted(names, key=len, reverse=True)), own, certain=_known.read_at is not None
-    )
+    own = one_spaced(reader.full_name) if reader is not None else None
+    names = to_look_for(name for _, name in _known.people if one_spaced(name) != own)
+    return FloorMask(names, own, certain=_known.read_at is not None)
 
 
 def _spellings(name: str) -> tuple[bytes, ...]:
@@ -195,14 +195,16 @@ def mask_body(body: bytes, mask: FloorMask, *, status: int, path: str) -> bytes:
         own = _spellings(mask.own) if mask.own is not None else ()
         body = _ANY_DOER.sub(
             lambda said: (
-                said[0] if said[2] in own or _NO_NAME.fullmatch(said[2]) else said[1] + _MASKED
+                said[0]
+                if said[2].strip() in own or _NO_NAME.fullmatch(said[2])
+                else said[1] + _MASKED
             ),
             body,
         )
     elif met:
         values = b"|".join(re.escape(way) for name in met for way in spelled[name])
         body = re.sub(
-            b"(" + _DOER + b')"(?:' + values + b')"', lambda said: said[1] + _MASKED, body
+            b"(" + _DOER + b')" *(?:' + values + b') *"', lambda said: said[1] + _MASKED, body
         )
     if status >= 400 and (met or not mask.certain) and not names_the_paid(path):
         body = _mask_refusal(body, lambda said: _scrubbed(said, mask))

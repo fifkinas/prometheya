@@ -740,14 +740,15 @@ async def _email_provenance(db: AsyncSession, leaver: Worker, *, visible: bool) 
         return {"changed_by": None, "changed_at": None}
     changed_by = row.actor_name
     if not visible:
-        hidden_self = leaver.is_hidden is True and row.actor_name == leaver.full_name
+        actor_name = (row.actor_name or "").strip()
+        hidden_self = leaver.is_hidden is True and actor_name == str(leaver.full_name).strip()
         hidden_other = (
             hidden_self
             or (
                 await db.execute(
                     select(
                         exists().where(
-                            Worker.full_name == row.actor_name, Worker.is_hidden.is_(True)
+                            func.btrim(Worker.full_name) == actor_name, Worker.is_hidden.is_(True)
                         )
                     )
                 )

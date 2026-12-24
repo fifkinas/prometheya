@@ -46,7 +46,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Boolean, exists, literal, or_, select
+from sqlalchemy import Boolean, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -269,7 +269,10 @@ class JournalSubjects:
         if self.sees_hidden:
             return None
         named = aliased(Worker)
-        return exists().where(named.full_name == actor_name, named.is_hidden.is_(True))
+        # Trimmed on both sides: a card from before names were trimmed keeps a
+        # stray space, and so do the lines it wrote.
+        same = func.btrim(named.full_name) == func.btrim(actor_name)
+        return exists().where(same, named.is_hidden.is_(True))
 
     def actor_hidden(self, actor_name: QueryableAttribute[str]) -> ColumnElement[bool]:
         """A column for the select: whether this line's actor reads «приховано»."""

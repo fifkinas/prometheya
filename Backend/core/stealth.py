@@ -34,6 +34,7 @@ a person's own acts are lines about that person too.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,6 +126,21 @@ def whole_word(name: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![^\W_])(?<![^\W_]{joint}){re.escape(name)}(?![^\W_])(?!{joint}[^\W_])")
 
 
+def one_spaced(name: str) -> str:
+    """`name` as the plant writes names today: one space inside, none around.
+
+    Cards from before `normalized_full_name` keep a stray space, and the rows
+    copied it with the name. In SQL the same question is asked with `btrim`.
+    """
+    return " ".join(name.split())
+
+
+def to_look_for(names: Iterable[str | None]) -> tuple[str, ...]:
+    """The names a mask looks for, longest first: each as it is stored and as it is written."""
+    forms = {form for name in names if name for form in (name, one_spaced(name)) if form.strip()}
+    return tuple(sorted(forms, key=len, reverse=True))
+
+
 @dataclass(frozen=True)
 class StealthMask:
     """Who a reader may not read by name: the hidden people's ids and names.
@@ -176,7 +192,7 @@ class StealthMask:
         chose («Ж-15» D6). Never a replacement inside a longer name, which is
         what `scrub` is for.
         """
-        if self.hides(worker_id) or (name is not None and name in self.names):
+        if self.hides(worker_id) or (name is not None and one_spaced(name) in self.names):
             return self.word
         return name
 
@@ -289,7 +305,7 @@ async def stealth_mask(db: AsyncSession, viewer: Worker | None) -> StealthMask:
     people = [person for person in hidden if person.id != own]
     return StealthMask(
         ids=frozenset(person.id for person in people),
-        names=tuple(sorted({p.full_name for p in people if p.full_name}, key=len, reverse=True)),
+        names=to_look_for(p.full_name for p in people),
         codes=tuple(sorted({p.unique_code for p in people if p.unique_code})),
     )
 
@@ -320,15 +336,40 @@ async def journal_clauses(db: AsyncSession, reader: Worker | None) -> list[Colum
     mask = await stealth_mask(db, reader)
     if not mask.ids:
         return []
+    names = tuple(dict.fromkeys(name.strip() for name in mask.names))
+    longer = await _longer_names(db, names)
     subject = AdminActionLog.subject_worker_id
     clauses: list[ColumnElement[bool]] = [or_(subject.is_(None), subject.not_in(mask.ids))]
     words = AdminActionLog.description
-    for name in filter(None, (name.strip() for name in mask.names)):
-        clauses.append(func.lower(AdminActionLog.admin_name) != func.lower(name))
+    author = func.lower(func.btrim(AdminActionLog.admin_name))
+    for name in names:
+        clauses.append(author != func.lower(name))
+        searched: ColumnElement[str] = func.lower(words)
+        for other in longer:
+            if name.lower() in other.lower():
+                searched = func.replace(searched, func.lower(other), "")
         for said in _as_a_line_says(name):
-            clauses.append(not_(words.icontains(said, autoescape=True)))
+            clauses.append(func.strpos(searched, func.lower(said)) == 0)
     clauses += [not_(words.contains(f"(№{code})", autoescape=True)) for code in mask.codes]
     return clauses
+
+
+async def _longer_names(db: AsyncSession, names: tuple[str, ...]) -> list[str]:
+    """Visible people whose name begins with a hidden one: «Мельник Вікторія» beside «Мельник Віктор».
+
+    Their names are taken out of a line before it is searched, or every line
+    about them would be missing. A word boundary would not do instead: a line
+    typed by hand declines a name («Шевченко Івана»), and that line stays out.
+    """
+    held = [Worker.full_name.icontains(name, autoescape=True) for name in names]
+    if not held:
+        return []
+    rows = await db.execute(
+        select(Worker.full_name).where(Worker.is_hidden.isnot(True), or_(*held))
+    )
+    same = {name.lower() for name in names}
+    found = {one_spaced(name) for name in rows.scalars().all()}
+    return sorted((name for name in found if name.lower() not in same), key=len, reverse=True)
 
 
 def _as_a_line_says(name: str) -> tuple[str, ...]:

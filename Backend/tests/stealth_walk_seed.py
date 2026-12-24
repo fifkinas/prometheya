@@ -272,7 +272,11 @@ class Seed:
                 employment_kind="trainee",
                 **welder,
             ),
-            "scribe": await make("super_admin", id=SCRIBE_ID, full_name=SCRIBE, is_hidden=True),
+            # A card from before names were trimmed keeps the space it was typed with;
+            # two of the plant's do, and the rows below copied the name without it.
+            "scribe": await make(
+                "super_admin", id=SCRIBE_ID, full_name=f"{SCRIBE} ", is_hidden=True
+            ),
             "former": await make(
                 "worker",
                 id=FORMER_ID,
@@ -1059,6 +1063,8 @@ class Seed:
                 order_id=order.id, battery_id=self.card.id, quantity=10, position=0
             ),
         )
+        pack = await self.unit("marker", current_stage="welded", order_id=order.id)
+        await self.scan(pack, "welded", "marker")
         truck = await self.add(
             "truck_id",
             ProductionOrderTruck(

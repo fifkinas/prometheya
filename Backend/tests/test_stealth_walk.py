@@ -87,6 +87,7 @@ PEOPLE = {
     "/foreman/trainee-promotions": "the trainee",
     "/orders": "whoever placed, shipped or cancelled",
     "/orders/{order_id}": "the same, with the files and the changes",
+    "/orders/{order_id}/units": "whoever made the last scan of a pack",
     "/production/dashboard": "the people of the board",
     "/production/hall": "whoever saved the drawing",
     "/production/people/norm-balance": "whoever reset the count",
@@ -179,7 +180,10 @@ NOBODY = {
     "/director/quality-today": "totals of the day",
     "/director/quality/reasons": LIST,
     "/director/scan-write-offs": "materials per day",
-    "/director/shifts/live": NEVER_LISTED,
+    "/director/shifts/live": (
+        "left out, except a hidden foreman who chose to be shown, from rank 5 "
+        "(`test_stealth_reads.py`)"
+    ),
     "/director/specs": LIST,
     "/director/warehouse-settings": SETTING,
     "/director/warehouse/people": NEVER_LISTED,
@@ -207,7 +211,6 @@ NOBODY = {
     "/orders/counts": "totals",
     "/orders/customers": "customers",
     "/orders/export.xlsx": "orders, no doer",
-    "/orders/{order_id}/units": "serials and stages",
     "/people/me/profile": OWN,
     "/print/batteries": LIST,
     "/production/batteries": LIST,

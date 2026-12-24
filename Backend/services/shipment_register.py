@@ -153,7 +153,7 @@ def text_word(word: str, unnamed: tuple[str, ...] = ()) -> ColumnElement[bool]:
             or_(
                 and_(
                     holds(ProductionOrderShipment.shipped_by_name),
-                    ProductionOrderShipment.shipped_by_name.not_in(unnamed),
+                    func.btrim(ProductionOrderShipment.shipped_by_name).not_in(unnamed),
                 ),
                 holds(ProductionOrderShipment.note),
             )
