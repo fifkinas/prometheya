@@ -584,5 +584,6 @@ async def test_the_day_override_opens_a_hidden_person_to_whoever_pays_by_name(
     assert (await write("clerk", cast.ids["seen"], 4))[0] == 200
     assert (await write("officer", NOBODY_ID, 5))[0] == 404
     assert (await write("officer", cast.ids["unseen"], 5))[0] == 200
-    assert await hours_of(db, cast.ids["unseen"]) == [(5, True)]
+    # A draft holds the mark, so it lands in the officer's own shift too («Х-11»).
+    assert await hours_of(db, cast.ids["unseen"]) == [(5, True), (5, True)]
     assert (await write("lead", cast.ids["unseen"], 6))[0] == 200

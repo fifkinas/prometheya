@@ -228,7 +228,7 @@ async def test_a_masked_foreman_has_no_id_on_the_profile(
 
     masked = {"id": None, "full_name": HIDDEN_NAME}
     assert await foreman_of(own, "me") == masked
-    assert await foreman_of(readers["officer"], str(person_id)) == masked
+    assert await foreman_of(readers["foreman"], str(person_id)) == masked
     assert await foreman_of(readers["lead"], str(person_id)) == {
         "id": boss_id,
         "full_name": "Начальник Тихий",
