@@ -12,6 +12,7 @@
     <string name="pin_open">Відкрити Wi-Fi цього планшета</string>
     <string name="pin_cancel">Скасувати</string>
     <string name="pin_wrong">Невірний PIN. Залишилось спроб: %1$d</string>
+    <string name="pin_empty">Введіть PIN.</string>
     <string name="pin_locked">Забагато невірних спроб. Наступна — о %1$s</string>
     <string name="pin_none">Службовий PIN ще не задано на сайті — двері закриті.</string>
     <string name="wifi_title">Wi-Fi цього планшета</string>

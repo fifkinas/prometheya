@@ -657,7 +657,13 @@ key) can never replace a release one, nor the reverse.
    and typing the right password again is the repair. The PIN is checked against the
    record the shell's own route last delivered; five wrong tries close the door for five
    minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. A PIN whose
-   check ends after its box was closed opens nothing. No
+   check ends after its box was closed opens nothing. An empty PIN is refused and is no try.
+   **Neither box stays open by itself**: the PIN's closes a minute after the last touch, the Wi-Fi card
+   after two, and a dark screen closes both. Typing on the touch keyboard counts as a touch (for five
+   minutes after the last finger on the card itself), a scan does not. What was typed is thrown away and
+   the page has the focus again. Over the card a scanner's Enter does
+   nothing, only a finger presses a button: before, its Enter walked to «Відкрити Wi-Fi…», and five scans
+   on a box left open were five wrong tries (25.12.2026). A scan made while a box is open is lost. No
    PIN ever set on the site — the door does not open. A found PIN can take one tablet off the
    plant's network and nothing else; the same door brings it back.
 3. «Зняти кіоск» → the order `retire_kiosk` → a native card over the page (P-154 D2.3) with
@@ -735,7 +741,10 @@ window, the tablet comes up with the shell and never shows Android's desktop; 10
 off, seven taps in the top left corner open the PIN box over the page, and the Wi-Fi card joins a network;
 11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start
 (adb over Wi-Fi, the restart cuts a cable); 12 with the scanner in the hub, the touch keyboard comes up for
-the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot).
+the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
+taps over a working page, six scans, a minute without a touch: the box is gone and the next scan reaches
+the page (then the same with a scan into the Wi-Fi card, two minutes); and the PIN typed slowly on the
+touch keyboard, for longer than a minute: the box stays.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -765,7 +774,9 @@ after the window comes back by itself, locked; `adb reboot`
 inside a third window with the launcher in front brings up the shell alone, locked, and the launcher is
 never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser keep its page and stops
 answering, the shell started again shows the page with no server and no card, seven taps in the corner
-open the PIN box, «Скасувати» gives the page back and a digit typed then reaches it (the plant's page comes from a service worker, which
+open the PIN box; six scans with Enter and an empty PIN count no try, a wrong PIN counts one; «Скасувати», a
+minute alone, two minutes alone on the Wi-Fi card behind the right PIN, and a dark screen over either each
+give the page back, and a digit typed then reaches it (the plant's page comes from a service worker, which
 `http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
@@ -776,6 +787,11 @@ found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-
 so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
 a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
 shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
+**Seen once and not explained**: run 34 (25.12.2026, API 34) had one `FATAL EXCEPTION` of the shell's
+new process in the middle of the silent update (S6); the shell came back by itself and S6 passed. The
+job's log kept only its first line, and 53 silent updates in a row on API 34 (run 36, 27 of them right
+after a reboot) did not repeat it. Since then a failing S8 prints each crash whole with what Android
+said of the package just before it: read that before anything is cured or the run is started again.
 
 ### The tablets' screens («Т-13»)
 

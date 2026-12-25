@@ -76,8 +76,12 @@ class KioskActivity : Activity() {
     /** A fresh activity, whose own start may be a press of Home still to be passed on. */
     private var homeWaits = false
 
-    private val screenOn = object : BroadcastReceiver() {
+    private val screenTurned = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                card.closeBoxes()
+                return
+            }
             // The shell's own wake echoes here too; that is no person, and the
             // plan decides again -- a start in the dark goes dark («Т-14e»).
             if (ScreenClock.isOwnWake(Kiosk.ownWakeAtMs, SystemClock.elapsedRealtime())) {
@@ -107,10 +111,11 @@ class KioskActivity : Activity() {
         card.hide()
         retireView = RetireCardView(this)
         root.addView(retireView.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val turns = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON), RECEIVER_NOT_EXPORTED)
+            registerReceiver(screenTurned, turns, RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+            registerReceiver(screenTurned, turns)
         }
         Policies.apply(this)
         AccessPoint.start(this)
@@ -191,11 +196,12 @@ class KioskActivity : Activity() {
     override fun onDestroy() {
         Kiosk.main.removeCallbacks(watchdog)
         try {
-            unregisterReceiver(screenOn)
+            unregisterReceiver(screenTurned)
         } catch (e: IllegalArgumentException) {
             // Never registered: nothing to undo.
         }
         if (Kiosk.activity === this) Kiosk.activity = null
+        card.closeBoxes()
         web?.destroy()
         super.onDestroy()
     }
@@ -210,8 +216,14 @@ class KioskActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         Kiosk.noteActivity()
-        if (event.action == KeyEvent.ACTION_DOWN && !card.visible) focusPage()
-        return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) focusPage()
+        // A scanner is a keyboard. Its Enter over the card would move on to a button, and the next
+        // one press it: five scans were five wrong PINs. There only a finger presses anything.
+        val scanner = event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0
+        val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (card.visible && scanner && enter) return true
+        card.scanning = scanner
+        return super.dispatchKeyEvent(event).also { card.scanning = false }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -222,6 +234,7 @@ class KioskActivity : Activity() {
                 card.openPin()
                 return true
             }
+            card.touched()
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -248,6 +261,8 @@ class KioskActivity : Activity() {
     private val retry = Runnable { retryNow() }
 
     private fun focusPage() {
+        // A window that comes back to the front must not take the keys from the box somebody types in.
+        if (card.visible) return
         val view = web ?: return
         if (!view.hasFocus()) view.requestFocus(View.FOCUS_DOWN)
     }

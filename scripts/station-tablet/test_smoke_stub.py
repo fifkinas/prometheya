@@ -451,7 +451,24 @@ class Routes(unittest.TestCase):
         with self.assertRaises(OSError):
             self.client.post("/smoke/key", {})
         self.assertTrue(smoke_stub.typed_reading(self.state.snapshot())[0])
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot(), 1)[0])
         self.assertIn('post("/smoke/key"', smoke_stub.PAGE)
+
+    def test_the_pin_reaches_the_shell_as_the_sites_record(self):
+        self.client.post("/smoke/control", {"pin": "482913"})
+        record = self.state.pin
+        self.assertEqual(set(record), {"salt", "hash", "iterations"})
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", b"482913", bytes.fromhex(record["salt"]), record["iterations"]
+        )
+        self.assertEqual(record["hash"], digest.hex())
+        core = "kiosk-android/core/src/main/kotlin/ua/net/svarog/kiosk/core/PinDoor.kt"
+        floor = re.search(
+            r"MIN_ITERATIONS = ([\d_]+)", (ROOT / core).read_text(encoding="utf-8")
+        )
+        self.assertGreaterEqual(record["iterations"], int(floor[1].replace("_", "")))
+        self.client.post("/smoke/control", {"pin": None})
+        self.assertIsNone(self.state.pin)
 
     def test_the_browser_may_keep_the_station_page_only_when_told(self):
         def cache(path: str) -> list[str]:
@@ -605,6 +622,22 @@ class Readings(unittest.TestCase):
         self.assertIn("FATAL EXCEPTION", found[0])
         self.assertIn("ANR in ua.net.svarog.kiosk (", found[1])
         self.assertEqual(smoke_stub.crashes("ua.net.svarog.kiosk", lines[:2]), [])
+
+    def test_a_crash_is_told_whole_with_the_words_before_it(self):
+        lines = [
+            "12-10 10:00:00.800  500  520 I ActivityManager: Force stopping ua.net.svarog.kiosk appid=10101: pkg removed",
+            "12-10 10:00:00.900  902  902 I PrometheyaKiosk: start after BOOT_COMPLETED",
+            "12-10 10:00:00.950  500  520 I ActivityManager: somebody else's line",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: Process: ua.net.svarog.kiosk, PID: 902",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: java.lang.IllegalStateException: why",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: \tat ua.net.svarog.kiosk.Where",
+            "12-10 10:00:01.100  902  902 I Process : Sending signal. PID: 902 SIG: 9",
+        ]
+        self.assertEqual(
+            smoke_stub.crash_story("ua.net.svarog.kiosk", lines),
+            [*lines[:2], *lines[3:7]],
+        )
 
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
         wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]

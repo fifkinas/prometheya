@@ -62,7 +62,7 @@ data class PinRecord(val salt: ByteArray, val hash: ByteArray, val iterations: I
 /**
  * The offline door's lock: five wrong tries close it for five minutes, and every
  * next five double the wait (P-144 D9). Kept by the shell across restarts, so
- * pulling the plug does not reset the count.
+ * pulling the plug does not reset the count. An empty field is no try.
  */
 data class PinDoorState(val failures: Int = 0, val level: Int = 0, val lockedUntilMs: Long = 0)
 
@@ -73,6 +73,9 @@ sealed class PinAttempt {
 
     data class Locked(val untilMs: Long) : PinAttempt()
 
+    /** Nothing was typed: refused, not counted. */
+    object Empty : PinAttempt()
+
     /** The site has not set a PIN yet: the door cannot open at all. */
     object NoPin : PinAttempt()
 }
@@ -80,6 +83,21 @@ sealed class PinAttempt {
 object PinDoor {
     const val TRIES = 5
     const val FIRST_LOCK_MS = 5 * 60_000L
+
+    /** The box closes by itself after so long without a touch: a scan typed into it is a scan lost. */
+    const val IDLE_MS = 60_000L
+
+    /** What is typed holds a box open no longer than this after the last finger on it ([boxTimeMs]). */
+    const val TYPING_MS = 5 * 60_000L
+
+    /**
+     * How long a box stays open from now: its whole [idleMs] after a finger or a key of
+     * the touch keyboard. That keyboard is a window of its own, so its text is the only
+     * sign of the hand on it; but a keyboard app may hand a scanner's digits on as its own
+     * text, so text alone cannot hold the box for ever.
+     */
+    fun boxTimeMs(idleMs: Long, sinceFingerMs: Long): Long = minOf(idleMs, TYPING_MS - sinceFingerMs).coerceAtLeast(0)
+
     /** 5 min doubled ten times is three and a half days; no wait grows past it. */
     private const val MAX_LEVEL = 10
 
@@ -93,7 +111,8 @@ object PinDoor {
     ): Pair<PinAttempt, PinDoorState> {
         if (record == null) return PinAttempt.NoPin to state
         if (nowMs < state.lockedUntilMs) return PinAttempt.Locked(state.lockedUntilMs) to state
-        if (pin.isNotEmpty() && pin.length <= 32 && record.matches(pin)) {
+        if (pin.isEmpty()) return PinAttempt.Empty to state
+        if (pin.length <= 32 && record.matches(pin)) {
             return PinAttempt.Open to PinDoorState()
         }
         val failures = state.failures + 1
