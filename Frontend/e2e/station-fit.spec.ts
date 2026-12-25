@@ -122,6 +122,7 @@ const CURRENT = {
     color: COLOR,
 };
 const BINDING = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Коваленко Олег',
     post_label: 'Зварник',
@@ -201,7 +202,11 @@ function verdictResult(
             defect_reason: defect ? 'Погана пайка' : null,
             defect_stage: defect ? 'ВТК' : null,
         },
-        credited: { worker_id: PACKER.worker_id, full_name: PACKER.full_name },
+        credited: {
+            seat_id: PACKER.seat_id,
+            worker_id: PACKER.worker_id,
+            full_name: PACKER.full_name,
+        },
         message: `Зараховано: ${PACKER.full_name}.`,
     };
 }
@@ -273,7 +278,13 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 /^\/api\/v1\/production\/station\/[^/]+\/day$/.test(pathname)
             ) {
                 answer =
-                    mock.day ?? ok({ person_id: BINDING.worker_id, rows: [], has_more: false });
+                    mock.day ??
+                    ok({
+                        seat_id: BINDING.seat_id,
+                        person_id: BINDING.worker_id,
+                        rows: [],
+                        has_more: false,
+                    });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
                 answer =
                     mock.batteries ??
@@ -1650,6 +1661,7 @@ function dayFeed(): StationDayFeed {
         ...over,
     });
     return {
+        seat_id: BINDING.seat_id,
         person_id: BINDING.worker_id,
         has_more: true,
         rows: [

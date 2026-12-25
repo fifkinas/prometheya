@@ -382,6 +382,7 @@ for (const size of CASES) {
 // The «ВТК» bench with the packer at it: «Брак» opens the kiosk's dialog.
 const VTK_CODE = 't1_1';
 const PACKER = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Мельник Ірина',
     post_label: 'Пакувальник',
