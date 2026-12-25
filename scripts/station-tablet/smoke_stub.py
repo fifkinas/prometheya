@@ -858,13 +858,23 @@ def crashes(package: str, lines: list[str]) -> list[str]:
 
 
 def crash_story(package: str, lines: list[str]) -> list[str]:
-    """S8's log: each crash of [package] whole, after the last words of its process."""
+    """S8's log: each crash of [package] whole, after the last words of its process.
+
+    With them what Android itself said of the package just before (started, stopped,
+    replaced): a crash inside the silent update may be Android's race and not the shell's.
+    """
+    system = re.compile(r" (?:Activity(?:Task)?Manager|Package(?:Manager|Installer)\w*) *:")
     story = []
     for header in crashes(package, lines):
         at = next(i for i, line in enumerate(lines) if line.strip() == header)
         pid = header.split()[2]
         own = [i for i, line in enumerate(lines) if line.split()[2:3] == [pid]]
-        before = [i for i in own if i < at][-25:]
+        said = [
+            i
+            for i, line in enumerate(lines[:at])
+            if package in line and system.search(line)
+        ][-15:]
+        before = sorted({*[i for i in own if i < at][-25:], *said})
         after = [i for i in own if i >= at and "AndroidRuntime" in lines[i]][:60]
         story += [lines[i].rstrip()[:300] for i in before + (after or [at])]
     return story

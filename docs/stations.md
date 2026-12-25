@@ -787,6 +787,11 @@ found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-
 so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
 a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
 shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
+**Seen once and not explained**: run 34 (25.12.2026, API 34) had one `FATAL EXCEPTION` of the shell's
+new process in the middle of the silent update (S6); the shell came back by itself and S6 passed. The
+job's log kept only its first line, and 53 silent updates in a row on API 34 (run 36, 27 of them right
+after a reboot) did not repeat it. Since then a failing S8 prints each crash whole with what Android
+said of the package just before it: read that before anything is cured or the run is started again.
 
 ### The tablets' screens («Т-13»)
 

@@ -625,6 +625,7 @@ class Readings(unittest.TestCase):
 
     def test_a_crash_is_told_whole_with_the_words_before_it(self):
         lines = [
+            "12-10 10:00:00.800  500  520 I ActivityManager: Force stopping ua.net.svarog.kiosk appid=10101: pkg removed",
             "12-10 10:00:00.900  902  902 I PrometheyaKiosk: start after BOOT_COMPLETED",
             "12-10 10:00:00.950  500  520 I ActivityManager: somebody else's line",
             "12-10 10:00:01.000  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
@@ -635,7 +636,7 @@ class Readings(unittest.TestCase):
         ]
         self.assertEqual(
             smoke_stub.crash_story("ua.net.svarog.kiosk", lines),
-            [lines[0], *lines[2:6]],
+            [*lines[:2], *lines[3:7]],
         )
 
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
