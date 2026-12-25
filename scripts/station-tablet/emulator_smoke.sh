@@ -713,6 +713,8 @@ s8() {
         record S8 PASS "no FATAL EXCEPTION and no ANR for $PKG in $(cat "$SMOKE_OUT"/logcat-*.txt | wc -l) logcat lines"
     else
         record S8 FAIL "$(echo "$found" | head -n 3 | paste -sd';')"
+        log "the crash, whole:"
+        python3 "$STUB" crashes --story "$PKG" "$SMOKE_OUT"/logcat-*.txt | head -n 200 | sed 's/^/  /'
     fi
 }
 

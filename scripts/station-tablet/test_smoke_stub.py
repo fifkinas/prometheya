@@ -623,6 +623,21 @@ class Readings(unittest.TestCase):
         self.assertIn("ANR in ua.net.svarog.kiosk (", found[1])
         self.assertEqual(smoke_stub.crashes("ua.net.svarog.kiosk", lines[:2]), [])
 
+    def test_a_crash_is_told_whole_with_the_words_before_it(self):
+        lines = [
+            "12-10 10:00:00.900  902  902 I PrometheyaKiosk: start after BOOT_COMPLETED",
+            "12-10 10:00:00.950  500  520 I ActivityManager: somebody else's line",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: Process: ua.net.svarog.kiosk, PID: 902",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: java.lang.IllegalStateException: why",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: \tat ua.net.svarog.kiosk.Where",
+            "12-10 10:00:01.100  902  902 I Process : Sending signal. PID: 902 SIG: 9",
+        ]
+        self.assertEqual(
+            smoke_stub.crash_story("ua.net.svarog.kiosk", lines),
+            [lines[0], *lines[2:6]],
+        )
+
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
         wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]
         # Android 14's `dumpsys device_policy`, as the first CI run printed it.

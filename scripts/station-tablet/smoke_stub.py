@@ -857,6 +857,19 @@ def crashes(package: str, lines: list[str]) -> list[str]:
     return found
 
 
+def crash_story(package: str, lines: list[str]) -> list[str]:
+    """S8's log: each crash of [package] whole, after the last words of its process."""
+    story = []
+    for header in crashes(package, lines):
+        at = next(i for i, line in enumerate(lines) if line.strip() == header)
+        pid = header.split()[2]
+        own = [i for i, line in enumerate(lines) if line.split()[2:3] == [pid]]
+        before = [i for i in own if i < at][-25:]
+        after = [i for i in own if i >= at and "AndroidRuntime" in lines[i]][:60]
+        story += [lines[i].rstrip()[:300] for i in before + (after or [at])]
+    return story
+
+
 def _blocks(text: str, headers: tuple[str, ...]) -> set[str]:
     """The restriction names under any of [headers]: every line indented deeper than its header."""
     names: set[str] = set()
@@ -960,6 +973,7 @@ def main(argv: list[str] | None = None) -> int:
     crash = sub.add_parser(
         "crashes", help="crashes and ANRs of a package in logcat files"
     )
+    crash.add_argument("--story", action="store_true", help="each crash whole")
     crash.add_argument("package")
     crash.add_argument("files", nargs="+", type=Path)
     rule = sub.add_parser(
@@ -990,7 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
         lines: list[str] = []
         for path in args.files:
             lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
-        found = crashes(args.package, lines)
+        found = (crash_story if args.story else crashes)(args.package, lines)
         for line in found:
             print(line)
         return 1 if found else 0
