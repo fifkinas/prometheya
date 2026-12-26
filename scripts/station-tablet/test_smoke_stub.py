@@ -639,6 +639,29 @@ class Readings(unittest.TestCase):
             [*lines[:2], *lines[3:7]],
         )
 
+    def test_a_crash_story_keeps_the_cause_among_frames_and_repeats(self):
+        # The shape of run 34: Android asks for HOME again and again while the package is
+        # replaced, then starts a process with the old APK's path.
+        ours = "ua.net.svarog.kiosk"
+        replaced = f"12-10 10:00:00.100  500  520 I PackageManager: Update package {ours} code path from /old to /new"
+        refused = [
+            f"12-10 10:00:00.{200 + i}  500  520 E ActivityManager: Failure starting process {ours}"
+            for i in range(40)
+        ]
+        cause = "12-10 10:00:01.000  902  902 E ResourcesManager: failed to add asset path '/old/base.apk'"
+        frames = [
+            "12-10 10:00:01.000  902  902 E ResourcesManager: \tat android.app.Where"
+        ] * 40
+        crash = [
+            "12-10 10:00:01.100  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            f"12-10 10:00:01.100  902  902 E AndroidRuntime: Process: {ours}, PID: 902",
+            "12-10 10:00:01.100  902  902 E AndroidRuntime: \tat android.app.ActivityThread",
+        ]
+        self.assertEqual(
+            smoke_stub.crash_story(ours, [replaced, *refused, cause, *frames, *crash]),
+            [replaced, refused[-1], cause, *crash],
+        )
+
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
         wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]
         # Android 14's `dumpsys device_policy`, as the first CI run printed it.

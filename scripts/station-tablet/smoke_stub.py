@@ -862,19 +862,24 @@ def crash_story(package: str, lines: list[str]) -> list[str]:
 
     With them what Android itself said of the package just before (started, stopped,
     replaced): a crash inside the silent update may be Android's race and not the shell's.
+    Before the crash a stack's frames and a repeated line are left out: run 34 had both by
+    the dozen, and they pushed out the one line that named the cause.
     """
     system = re.compile(r" (?:Activity(?:Task)?Manager|Package(?:Manager|Installer)\w*) *:")
+    frame = re.compile(r": \s+at ")
     story = []
     for header in crashes(package, lines):
         at = next(i for i, line in enumerate(lines) if line.strip() == header)
         pid = header.split()[2]
         own = [i for i, line in enumerate(lines) if line.split()[2:3] == [pid]]
-        said = [
-            i
+        words = [i for i in own if i < at and not frame.search(lines[i])]
+        # The last time each thing was said, by its text without the clock and the pids.
+        said = {
+            line.split(None, 4)[-1]: i
             for i, line in enumerate(lines[:at])
-            if package in line and system.search(line)
-        ][-15:]
-        before = sorted({*[i for i in own if i < at][-25:], *said})
+            if package in line and system.search(line) and not frame.search(line)
+        }
+        before = sorted({*words[-25:], *sorted(said.values())[-15:]})
         after = [i for i in own if i >= at and "AndroidRuntime" in lines[i]][:60]
         story += [lines[i].rstrip()[:300] for i in before + (after or [at])]
     return story

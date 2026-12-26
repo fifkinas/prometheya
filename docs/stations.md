@@ -787,11 +787,21 @@ found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-
 so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
 a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
 shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
-**Seen once and not explained**: run 34 (25.12.2026, API 34) had one `FATAL EXCEPTION` of the shell's
-new process in the middle of the silent update (S6); the shell came back by itself and S6 passed. The
-job's log kept only its first line, and 53 silent updates in a row on API 34 (run 36, 27 of them right
-after a reboot) did not repeat it. Since then a failing S8 prints each crash whole with what Android
-said of the package just before it: read that before anything is cured or the run is started again.
+**A crash that is Android's and not the shell's**: run 34 (25.12.2026, API 34) failed S8 with one
+`FATAL EXCEPTION` in the middle of the silent update (S6). Read from the run's logcat on 26.12.2026:
+the installer kills the shell, and because the shell is HOME, Android asks for it again at once, 26
+times in 0.7 s while the package is «currently frozen». The last of these starts got a process that
+still carried the old APK's path, already gone from the disk, so Android's own `handleBindApplication`
+fell with a `NullPointerException` on `Resources.getConfiguration()`: no class of ours was loaded, so
+no code of ours can guard against it. Android started the next process 36 ms later and the new version
+was on the glass 1.1 s after the crash. Android then also clears the package's preferred activities;
+the shell stays HOME, because the device owner's persistent preference is another list. The updater
+installs only while the screen is dark or the table is free, and `no_system_error_dialogs` hides
+Android's box, so nobody is stopped at work by it.
+53 silent updates in a row on API 34 (run 36) did not repeat it. Giving HOME away for the update is
+no cure: it shows Android's desktop, and Android 14 keeps old copies of the preference. A failing S8
+prints the crash with the lines that name its cause: `failed to add asset path` with the old path and
+a stack without `ua.net.svarog.kiosk` is this race, anything else is a defect to cure.
 
 ### The tablets' screens («Т-13»)
 
