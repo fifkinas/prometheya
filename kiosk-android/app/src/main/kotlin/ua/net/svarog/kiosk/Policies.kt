@@ -249,6 +249,8 @@ object Doors {
         if (Policies.isOwner(context)) return
         KeepAliveService.stop(context)
         Kiosk.activity?.dressSystemBars()
+        // An unfinished retire is finished by a fresh start, whose lock Android has not reported yet.
+        Kiosk.main.postDelayed({ Kiosk.activity?.leaveStrayLock() }, KioskActivity.FRESH_START_MS)
     }
 
     private fun relockIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

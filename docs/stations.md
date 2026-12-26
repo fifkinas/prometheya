@@ -771,7 +771,20 @@ user`; S8 no `FATAL EXCEPTION` and no ANR for the package, but for the one race 
 the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
-is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
+is written, the process killed, and the next start finishes it and leaves the lock task, three times over
+(a fresh start is locked by Android and told so a moment later: a retire finished in between left the tablet
+locked with no owner in run 40, 26.12.2026; the shell looks again after a second and every 30 s,
+`leaveStrayLock`). **That stuck lock was never met again**, by chance or by force, so nobody has seen the
+cure work on one: the cause is read in Android 14's `LockTaskController` and fits run 40's log, and 85
+retires cut short with the cure in place (runs 41 to 52) all ended unlocked, three more jobs' logs unread.
+S9 stays strict: the next stuck lock turns the run red. A tablet enrolled again over such a lock hears «not
+permitted» too, as its first `apply` came before the ownership and set nothing: the guard then sets the
+rules and keeps the lock (read in the code, not run). The line «in a lock task nobody permits: leaving it»
+is counted by check, and must be zero until the first cut: a kiosk that is on never leaves its lock this
+way (S11 holds it on for minutes, past two of those looks, and on API 34 turns
+`enable_device_policy_engine` off under it: Android then answers «not permitted» for the kiosk's own lock,
+and the cure's first form did let it go, runs 50 and 52; for 65 s it stays locked and the shell sets its
+rules again, once); S10 door 1's window («Т-14f»): out of
 the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
 after the end all of it back, also when the shell's process was killed inside the window; the shell killed
 after the window comes back by itself, locked; `adb reboot`
@@ -780,7 +793,7 @@ never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser 
 answering, the shell started again shows the page with no server and no card, seven taps in the corner
 open the PIN box; six scans with Enter and an empty PIN count no try, a wrong PIN counts one; «Скасувати», a
 minute alone, two minutes alone on the Wi-Fi card behind the right PIN, and a dark screen over either each
-give the page back, and a digit typed then reaches it (the plant's page comes from a service worker, which
+give the page back, and a digit typed then reaches it, in one process and locked all along (the plant's page comes from a service worker, which
 `http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job

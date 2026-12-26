@@ -18,6 +18,7 @@
 #   SMOKE_APK_V1        the debug APK installed first
 #   SMOKE_APK_V2        the same build with a higher versionCode, offered as the update
 #   SMOKE_RESTRICTIONS  Restrictions.always(<sdk>, release = false), one per line
+#   SMOKE_CUTS          how many times S9 cuts a retire short (3)
 #
 # Tools: avdmanager, apkanalyzer (cmdline-tools), emulator, adb -- the SDK's own.
 # S1-S8 touch nothing: no tap, no key, no swipe once the shell runs, so every wake
@@ -32,6 +33,7 @@ STUB="$HERE/smoke_stub.py"
 ADB="$ANDROID_HOME/platform-tools/adb"
 TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
 AVD_NAME=smoke
+SMOKE_CUTS="${SMOKE_CUTS:-3}"
 
 # Under pipefail a `grep -q` that stops at its first match leaves the command
 # before it writing into a closed pipe (SIGPIPE, status 141) and the match reads
@@ -251,7 +253,16 @@ record() {
     RESULT[$1]=$2
     DETAIL[$1]=$3
     log "$1 $2 -- $3"
+    local now
+    now=$(stray_locks)
+    STRAY+="$1 $((now - STRAY_SEEN)), "
+    STRAY_SEEN=$now
 }
+
+# How many times so far the shell left a lock nobody permits (`leaveStrayLock`). Only a retire cut
+# short may need that: s9 fails on one before its first cut, and the summary counts them by check.
+STRAY="" STRAY_SEEN=0
+stray_locks() { cat "$SMOKE_OUT"/logcat-*.txt | grep -c 'in a lock task nobody permits: leaving it'; }
 NOT_PROVABLE=()
 
 dump() { adb_sh dumpsys "$1" > "$SMOKE_OUT/dumpsys-$1-$2.txt"; }
@@ -595,8 +606,32 @@ s11_left_alone() {
     type_pin || bad+="the right PIN did not open the Wi-Fi card before the dark: $(pin_tries); "
     dark_closes wifi_title 60
 }
+# Android 14 answers «is this package permitted» from one of two lists, by a flag Google turns from
+# afar. Turned under a kiosk that is on, the answer is no: the shell must set its rules again and
+# keep its lock, not take itself for a stray one. Watched past two of its looks, then the flag goes back.
+rules_set_again() { cat "$SMOKE_OUT"/logcat-*.txt | grep -c 'Android does not permit it: setting the rules again'; }
+s11_told_no() {
+    ((SMOKE_API == 34)) || return 0
+    local flag="device_policy_manager enable_device_policy_engine" from looks=0 open=0
+    adb_sh su 0 device_config put $flag false
+    [[ "$(adb_sh su 0 device_config get $flag)" == false ]] || bad+="Android's flag did not turn; "
+    from=$SECONDS
+    while ((SECONDS - from < 65)); do
+        looks=$((looks + 1))
+        locked || open=$((open + 1))
+        sleep 2
+    done
+    ((open == 0)) || bad+="told its own lock is not permitted, the kiosk was out of the lock task in $open of $looks looks; "
+    adb_sh su 0 device_config delete $flag > /dev/null
+    [[ "$(adb_sh su 0 device_config get $flag)" == null ]] || bad+="Android's flag did not go back; "
+    sleep 35
+    # Once, not at every look: each time Android 14 would keep one more copy of our HOME preference.
+    (($(rules_set_again) == 1)) || bad+="the rules were set again $(rules_set_again)x, not once; "
+    log "Android's flag turned for 65 s: locked in $((looks - open)) of $looks looks, the rules set again $(rules_set_again)x"
+}
+
 s11() {
-    local bad="" since
+    local bad="" since page_pid page_since
     since=$(device_clock)
     control "{\"keep_page\": true, \"pin\": \"$SMOKE_PIN\"}"
     kill_shell || bad+="the shell's process was not killed; "
@@ -612,6 +647,7 @@ s11() {
         sleep 1
         wait_for 30 started_again || bad+="the shell did not start again without the server; "
         wait_for 60 reading_quiet offline || bad+="no page from the cache without the server: $(reading offline); "
+        page_pid=$(adb_sh pidof "$PKG") page_since=$SECONDS
         wait_for 30 not_on_screen offline_title || bad+="the «no server» card is up, so this proves nothing of the corner; "
         if wait_for 60 seven_taps; then
             wait_for 10 not_on_screen offline_title || bad+="the PIN box over a loaded page speaks of a lost server; "
@@ -620,7 +656,13 @@ s11() {
         else
             bad+="seven taps in the corner did not open the PIN box; "
         fi
+        s11_told_no
         locked_in_front || bad+="lock task $(lock_state), in front: $(front_now); "
+        # The kiosk on, one process, past two of the shell's own looks at its lock (every 30 s).
+        page_since=$((SECONDS - page_since))
+        ((page_since >= 65)) || bad+="only ${page_since} s with the kiosk on; "
+        [[ -n "$page_pid" && "$(adb_sh pidof "$PKG")" == "$page_pid" ]] || bad+="not one process all along; "
+        (($(stray_locks) == 0)) || bad+="the shell left the lock of a kiosk that is on; "
         control '{"down": false}'
     else
         bad+="the shell never loaded the page to keep: $(reading kept); "
@@ -628,7 +670,7 @@ s11() {
     control '{"keep_page": false, "pin": null}'
     dump activity s11
     if [[ -z "$bad" ]]; then
-        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it; six scans into it and an empty PIN counted nothing, a wrong PIN counted; «Скасувати», a minute alone, a dark screen, and two minutes alone on the Wi-Fi card each gave the page back, and a digit typed then reached it"
+        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it; six scans into it and an empty PIN counted nothing, a wrong PIN counted; «Скасувати», a minute alone, a dark screen, and two minutes alone on the Wi-Fi card each gave the page back, and a digit typed then reached it; one process and locked after ${page_since} s, a stray lock let go: 0x"
     else
         record S11 FAIL "$bad"
         shell_story "$since"
@@ -640,6 +682,52 @@ mark_gone() {
     local kept
     kept=$(adb_sh su 0 cat "$(mark_file)")
     grep -q '<map' <<< "$kept" && ! grep -q 'name="retiring" value="true"' <<< "$kept"
+}
+
+# Android takes the admin away a moment after the ownership, and refuses a new owner until then.
+enrolled_again() {
+    local said
+    said=$(adb_sh dpm set-device-owner "$PKG/$ADMIN")
+    is_owner || return 1
+    log "dpm again: $(tail -n 1 <<< "$said")"
+}
+
+# cut_retire N: «Зняти кіоск» killed after its first step, and the next start finishes it. Several
+# times, because Android locks a fresh start and reports it a moment later: run 40 lost that race
+# once and stayed locked with no owner. Adds to s9's `bad`; false when the next one makes no sense.
+cut_retire() {
+    local at="cut $1: "
+    wait_for 60 enrolled_again || bad+="${at}dpm set-device-owner refused for a minute; "
+    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+    if ! wait_for 60 locked_and_home; then
+        bad+="${at}the shell did not lock again (owner: $(is_owner && echo yes || echo no)); "
+        return 1
+    fi
+    # The state a kill after the first step leaves: the mark, everything else in force.
+    {
+        echo "f=$(mark_file)"
+        echo "t=/data/local/tmp/kiosk_device.xml"
+        echo "grep -v 'name=\"retiring\"' \"\$f\" | sed 's#</map>#<boolean name=\"retiring\" value=\"true\" /></map>#' > \$t"
+        echo "grep -q retiring \$t || exit 1"
+        echo "cat \$t > \"\$f\""
+        echo "kill -9 \$(pidof $PKG)"
+    } > "$SMOKE_OUT/cut-retire.txt"
+    "$ADB" push "$SMOKE_OUT/cut-retire.txt" /data/local/tmp/cut-retire.sh > /dev/null 2>&1
+    log "the ${at}$(adb_sh 'su 0 sh /data/local/tmp/cut-retire.sh; echo status $?')"
+    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" | sed 's/^/  am: /'
+    local before="$bad"
+    wait_for 60 not_owner || bad+="${at}a retire cut short was not finished by the next start; "
+    wait_for 20 mark_gone || bad+="${at}the mark of the retire is still there; "
+    # A look at once would pass on a lock Android has yet to report; the shell's own two looks
+    # come a second after the retire and every 30 s.
+    sleep 3
+    wait_for 40 unlocked || bad+="${at}lock task $(lock_state); "
+    wait_for 20 home_given_up || bad+="${at}HOME still ours; "
+    adb_sh input keyevent KEYCODE_HOME > /dev/null
+    wait_for 20 not_in_front || bad+="${at}the Home key did not leave the shell; "
+    # The left process ends by itself within two minutes and would do so inside the next cut.
+    adb_sh "su 0 kill -9 \$(pidof $PKG)" > /dev/null
+    [[ "$bad" == "$before" ]]
 }
 
 # P-234 A2: «Зняти кіоск». First by the hand on the card, whole; then with the process
@@ -670,35 +758,15 @@ s9() {
     log "after Home: the process $(adb_sh pidof "$PKG" | grep . || echo ended)"
     dump package s9
 
-    log "dpm again: $(adb_sh dpm set-device-owner "$PKG/$ADMIN")"
-    adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
-    if wait_for 60 locked_and_home; then
-        # The state a kill after the first step leaves: the mark, everything else in force.
-        {
-            echo "f=$(mark_file)"
-            echo "t=/data/local/tmp/kiosk_device.xml"
-            echo "grep -v 'name=\"retiring\"' \"\$f\" | sed 's#</map>#<boolean name=\"retiring\" value=\"true\" /></map>#' > \$t"
-            echo "grep -q retiring \$t || exit 1"
-            echo "cat \$t > \"\$f\""
-            echo "kill -9 \$(pidof $PKG)"
-        } > "$SMOKE_OUT/cut-retire.txt"
-        "$ADB" push "$SMOKE_OUT/cut-retire.txt" /data/local/tmp/cut-retire.sh > /dev/null 2>&1
-        log "the cut: $(adb_sh 'su 0 sh /data/local/tmp/cut-retire.sh; echo status $?')"
-        adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" | sed 's/^/  am: /'
-        wait_for 60 not_owner || bad+="a retire cut short was not finished by the next start; "
-        wait_for 20 mark_gone || bad+="the mark of the retire is still there; "
-        wait_for 20 unlocked || bad+="after the cut: lock task $(lock_state); "
-        wait_for 20 home_given_up || bad+="after the cut: HOME still ours; "
-        adb_sh input keyevent KEYCODE_HOME > /dev/null
-        wait_for 20 not_in_front || bad+="after the cut: the Home key did not leave the shell; "
-        cat "$SMOKE_OUT"/logcat-*.txt | grep 'an unfinished retire: still the owner false' > /dev/null \
-            || bad+="logcat has no word of the unfinished retire; "
-    else
-        bad+="the shell did not lock again for the second half (owner: $(is_owner && echo yes || echo no)); "
-    fi
+    # Everything until here ran with the kiosk on, in a door, or whole in its retire.
+    (($(stray_locks) == 0)) || bad+="the shell left its lock $(stray_locks)x before any retire was cut short; "
+    local cut
+    for ((cut = 1; cut <= SMOKE_CUTS; cut++)); do cut_retire "$cut" || break; done
+    cat "$SMOKE_OUT"/logcat-*.txt | grep 'an unfinished retire: still the owner false' > /dev/null \
+        || bad+="logcat has no word of the unfinished retire; "
     dump activity s9
     if [[ -z "$bad" ]]; then
-        record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start"
+        record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start, $SMOKE_CUTS of $SMOKE_CUTS, unlocked each time (a stray lock let go: $(stray_locks)x, before the cuts 0x)"
     else
         record S9 FAIL "$bad"
         shell_story "$since"
@@ -786,6 +854,8 @@ run() {
             echo "| $check | ${RESULT[$check]:-FAIL} | ${DETAIL[$check]:-not run} |"
         done
         echo ""
+        echo "Stray locks let go, by check: ${STRAY%, }"
+        echo ""
         for line in "${NOT_PROVABLE[@]}"; do echo "NOT PROVABLE HERE: $line"; echo ""; done
     } > "$SMOKE_OUT/summary.md"
     [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && cat "$SMOKE_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -796,6 +866,7 @@ run() {
         printf '%s %s  %s\n' "$check" "${RESULT[$check]:-FAIL}" "${DETAIL[$check]:-not run}"
         [[ "${RESULT[$check]:-FAIL}" == "PASS" ]] || failed=1
     done
+    echo "stray locks let go, by check: ${STRAY%, }"
     for line in "${NOT_PROVABLE[@]}"; do echo "NOT PROVABLE HERE: $line"; done
     exit "$failed"
 }

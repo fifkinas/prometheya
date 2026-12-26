@@ -473,6 +473,29 @@ class KioskActivity : Activity() {
         }
     }
 
+    /**
+     * A lock nobody permits. Android locks a fresh start of ours (`if_whitelisted`) and reports it a
+     * moment later; when a retire empties the allowlist in between, Android 14 neither lets the task
+     * go nor lets anything else open, and only a restart of the tablet would end it. A page a person
+     * pinned by hand is `PINNED`, not this, and stays.
+     *
+     * A kiosk that is on may hear «not permitted» too: Android 14 keeps two lists and a flag Google
+     * turns from afar says which one is read, and an enrolment over a stray lock may have set none.
+     * That lock is ours: the rules are set again and it stays.
+     */
+    fun leaveStrayLock() {
+        val state = getSystemService(ActivityManager::class.java).lockTaskModeState
+        if (state != ActivityManager.LOCK_TASK_MODE_LOCKED) return
+        if (Policies.dpm(this).isLockTaskPermitted(packageName)) return
+        if (Policies.inForce(this)) {
+            Log.w(TAG, "our own lock task, and Android does not permit it: setting the rules again")
+            Policies.apply(this)
+            return
+        }
+        Log.w(TAG, "in a lock task nobody permits: leaving it")
+        leaveLockTask()
+    }
+
     /** Android's bars: hidden in the kiosk, back in door 1's window («Т-14f») and on a tablet the shell does not own. */
     @Suppress("DEPRECATION")
     fun dressSystemBars() {
@@ -519,7 +542,7 @@ class KioskActivity : Activity() {
     /**
      * Every 30 s: a door past its time (its alarm lost or late) closes, a tablet
      * out of the lock task with no door open goes back into it -- whatever let it
-     * out -- and one locked inside an open window leaves it.
+     * out -- and one locked inside an open window, or with no owner to permit it, leaves it.
      */
     private fun guardLock() {
         if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
@@ -531,6 +554,8 @@ class KioskActivity : Activity() {
         } else if (Kiosk.unlocked && inLockTask()) {
             Log.w(TAG, "in the lock task inside an open window: leaving it")
             leaveLockTask()
+        } else {
+            leaveStrayLock()
         }
     }
 
@@ -542,6 +567,6 @@ class KioskActivity : Activity() {
         private const val WATCHDOG_MS = 30_000L
 
         /** By then Android has put a fresh start into the lock task and says so. */
-        private const val FRESH_START_MS = 1_000L
+        const val FRESH_START_MS = 1_000L
     }
 }
