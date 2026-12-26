@@ -488,6 +488,7 @@ SUBJECT = {
     "name": re.compile(seed.SURNAME, re.IGNORECASE),
     "number": _word(seed.MARKER_CODE),
     "phone": re.compile(rf"{seed.MARKER_PHONE[1:]}|{seed.MARKER_PHONE[3:]}"),
+    "address": re.compile(re.escape(seed.HIDDEN_MAIL), re.IGNORECASE),
     "chat": _word(seed.MARKER_CHAT),
 }
 DOER = {

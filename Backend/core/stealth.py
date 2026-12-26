@@ -135,6 +135,17 @@ def one_spaced(name: str) -> str:
     return " ".join(name.split())
 
 
+def _without_its_number(word: str) -> re.Pattern[str]:
+    """`word` with the payroll number written beside it: «№ 014 «приховано»», «'приховано' (№014)».
+
+    A line may be about one person and name another; the number alone says who
+    the masked half is. Only a number that touches the masked name goes: «№ 7»
+    elsewhere in the sentence is an order or a payout.
+    """
+    said = rf"([«'\"]?{re.escape(word)}[»'\"]?)"
+    return re.compile(rf"№ ?[^\s«»'\"(),.;:]+ {said}|{said} \(№ ?[^\s()]+\)")
+
+
 def to_look_for(names: Iterable[str | None]) -> tuple[str, ...]:
     """The names a mask looks for, longest first: each as it is stored and as it is written."""
     forms = {form for name in names if name for form in (name, one_spaced(name)) if form.strip()}
@@ -163,12 +174,16 @@ class StealthMask:
         """`value` without the hidden names, each only as a whole word and as it is written.
 
         The server's sentences put a name in as it is stored and never decline
-        it, so nothing is lost by leaving «Івановим» alone.
+        it, so nothing is lost by leaving «Івановим» alone. The payroll number
+        beside a name goes with it (`_without_its_number`).
         """
+        masked = value
         for name in self.names:
-            if name in value:
-                value = whole_word(name).sub(lambda _: self.word, value)
-        return value
+            if name in masked:
+                masked = whole_word(name).sub(lambda _: self.word, masked)
+        if masked == value:
+            return value
+        return _without_its_number(self.word).sub(lambda said: said[1] or said[2], masked)
 
     def person(self, worker_id: int | None, name: str | None) -> tuple[int | None, str | None]:
         """(worker_id, name) as this reader may read them: (None, `word`) for a hidden id.

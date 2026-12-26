@@ -135,6 +135,8 @@ MARKER_CODE = "MRK-7314"
 NOBODY_CODE = "NBD-0000"
 MARKER_PHONE = "+380671239874"
 MARKER_CHAT = "5550917263"
+# The end of every hidden person's e-mail, and of nobody else's.
+HIDDEN_MAIL = "hidden-walk@plant.test"
 
 AGENT_KEY = "walk-agent-key"
 VOICE = "walk-voice"
@@ -239,6 +241,7 @@ class Seed:
                 full_name=MARKER,
                 unique_code=MARKER_CODE,
                 phone=MARKER_PHONE,
+                email=f"marker.{HIDDEN_MAIL}",
                 tg_chat_id=MARKER_CHAT,
                 is_hidden=True,
                 **welder,
@@ -247,6 +250,7 @@ class Seed:
                 "worker",
                 id=LEAVER_ID,
                 full_name=f"{SURNAME} Гнат Левкович",
+                email=f"leaver.{HIDDEN_MAIL}",
                 is_hidden=True,
                 archived_at=self.now,
                 archive_reason="dismissed",
@@ -1221,6 +1225,17 @@ class Seed:
                         due_at=self.now,
                     ),
                 )
+                # He was hidden after the archive: the title kept his address.
+                await self.all(
+                    OffboardingStep(
+                        offboarding_id=leaving.id,
+                        title=f"Призупинити акаунт Google: leaver.{HIDDEN_MAIL}",
+                        kind="google",
+                        assignee_worker_id=self.person("marker"),
+                        status="open",
+                        due_at=self.now,
+                    )
+                )
 
     # -- «Система» ----------------------------------------------------------
 
@@ -1331,6 +1346,17 @@ class Seed:
                     created_at=self.now,
                 ),
             ]
+        # A line of somebody visible that names the pair, written before one was hidden.
+        lines.append(
+            WorkerJournalEntry(
+                worker_id=self.person("seen"),
+                actor_name=self.people["below"].full_name,
+                action_type="other",
+                details="Позначено як різних людей: "
+                f"№ {MARKER_CODE} «{MARKER}» і № {self.people['seen'].unique_code} «Видимий»",
+                created_at=self.now,
+            )
+        )
         lines.append(
             AttendanceReset(
                 worker_id=self.person("marker"),

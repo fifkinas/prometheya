@@ -23,6 +23,8 @@ No test reaches Google: `tests/conftest.py`'s `no_outbound_workspace` makes
 `build` refuse, and the tests that need a client use the fake below.
 """
 
+from datetime import timedelta
+
 import httplib2
 import pytest
 from googleapiclient.errors import HttpError
@@ -667,6 +669,83 @@ async def test_a_visible_actor_is_named_to_every_reader(db, make_worker):
 
     below = await offboarding._email_provenance(db, leaver, visible=False)
     assert below["changed_by"] == "Видимий Петро"
+
+
+# «Ж-15c»: the step's title is stored with the address in it, and the person may
+# be hidden after the archive. Whoever reads it is told what he may read now.
+ADDRESS = f"petro@{DOMAIN}"
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((str(chat_id), text))
+        return True
+
+    monkeypatch.setattr(offboarding, "send_message", record)
+    return sent
+
+
+async def _an_hr_officer(make_worker, chat):
+    return await make_worker("hr", tg_chat_id=chat, granted_permissions=["manage_accesses"])
+
+
+async def _google_titles(client, auth_cookie, reader) -> list[str]:
+    listed = await client.get(f"{BASE}/offboardings", headers=auth_cookie(reader))
+    assert listed.status_code == 200, listed.text
+    return [
+        step["title"]
+        for row in listed.json()["data"]
+        for step in row["steps"]
+        if step["kind"] == "google"
+    ]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_the_address_of_a_leaver_hidden_afterwards_leaves_the_title(
+    db, client, make_worker, auth_cookie, directory, hidden
+):
+    boss, leaver, _, _, _ = await _leaver_holding_a_mailbox(db, make_worker, email=ADDRESS)
+    officer = await _an_hr_officer(make_worker, "5100001")
+    leaver.is_hidden = hidden
+    await db.commit()
+
+    named, bare = f"Призупинити акаунт Google: {ADDRESS}", "Призупинити акаунт Google"
+    assert await _google_titles(client, auth_cookie, boss) == [named]
+    assert await _google_titles(client, auth_cookie, officer) == [bare if hidden else named]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_the_morning_messages_leave_out_the_address_of_a_hidden_leaver(
+    db, make_worker, directory, outbox, hidden
+):
+    """The step's assignee and the keepers' summary, each below the gate and above it."""
+    boss = await make_worker("super_admin", tg_chat_id="5100002")
+    officer = await _an_hr_officer(make_worker, "5100003")
+    keeper = await make_worker("sub_admin", tg_chat_id="5100004")
+    _, leaver, _, _, steps = await _leaver_holding_a_mailbox(
+        db, make_worker, email=ADDRESS, boss=boss
+    )
+    google = next(step for step in steps if step.kind == "google")
+    google.assignee_worker_id = keeper.id
+    leaver.is_hidden = hidden
+    await db.commit()
+
+    counts = await offboarding.send_overdue_reminders(db, moment=now_kyiv() + timedelta(hours=36))
+
+    assert (counts["assignees"], counts["summaries"]) == (2, 2), counts
+    to_keeper = [text for chat, text in outbox if chat == "5100004"]
+    to_officer = [text for chat, text in outbox if chat == "5100003"]
+    to_boss = [text for chat, text in outbox if chat == "5100002"]
+    assert (len(to_keeper), len(to_officer)) == (1, 1)
+    for text in (*to_keeper, *to_officer):
+        assert "Призупинити акаунт Google" in text
+        assert (ADDRESS in text) is not hidden
+    assert any(ADDRESS in text for text in to_boss), "rank 5 reads the address as before"
 
 
 @pytest.mark.db

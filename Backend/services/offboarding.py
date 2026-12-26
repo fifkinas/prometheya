@@ -303,8 +303,8 @@ async def open_checklist(
         workspace_admin.normalise(worker.email) != workspace_admin.subject()
     ):
         email = workspace_admin.normalise(worker.email)
-        # A hidden person's address is not written into a line every holder
-        # of the right reads; the button still finds it on the card.
+        # A hidden person's address is not stored in the title at all; the
+        # one of somebody hidden later is left out at the reading (`title_for`).
         title = (
             GOOGLE_TITLE_HIDDEN if worker.is_hidden is True else GOOGLE_TITLE.format(email=email)
         )
@@ -710,6 +710,18 @@ def _automatic(
     return None, None
 
 
+def title_for(step: OffboardingStep, leaver: Worker | None, *, visible: bool) -> str:
+    """The step's title as this reader may read it («Ж-15c»).
+
+    The stored title of a `google` step carries the leaver's address, and a
+    person can be hidden after the checklist was written: whether the address
+    is said is decided at the reading, never by what was stored. Every place
+    that shows a title to somebody asks here.
+    """
+    masked = not visible and (leaver is None or leaver.is_hidden is True)
+    return GOOGLE_TITLE_HIDDEN if step.kind == "google" and masked else step.title
+
+
 async def _email_provenance(db: AsyncSession, leaver: Worker, *, visible: bool) -> dict[str, Any]:
     """Who last changed this person's e-mail and when — the newest journal line, or nothing.
 
@@ -826,7 +838,7 @@ async def _shape(
         by_list.setdefault(step.offboarding_id, []).append(
             {
                 "id": step.id,
-                "title": step.title,
+                "title": title_for(step, leaver, visible=visible),
                 "kind": step.kind,
                 "status": step.status,
                 "note": step.note,
@@ -1020,7 +1032,8 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
             continue
         lines = [f"<b>Офбординг: прострочені кроки - {len(steps)}</b>", ""]
         lines += [
-            f"• {escape_html(leaver_name(person, who))} - {escape_html(step.title)} "
+            f"• {escape_html(leaver_name(person, who))} - "
+            f"{escape_html(title_for(step, person, visible=sees_hidden(who)))} "
             f"(строк {_short(step.due_at)})"
             for step, person in steps
         ]
@@ -1038,7 +1051,8 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
             continue
         summary = [f"<b>Офбординг: прострочено кроків - {len(overdue)}</b>", ""]
         summary += [
-            f"• {escape_html(leaver_name(person, reader))} - {escape_html(step.title)}; "
+            f"• {escape_html(leaver_name(person, reader))} - "
+            f"{escape_html(title_for(step, person, visible=sees_hidden(reader)))}; "
             f"відповідає {escape_html(leaver_name(who, reader))} (строк {_short(step.due_at)})"
             for step, person, who in overdue
         ]

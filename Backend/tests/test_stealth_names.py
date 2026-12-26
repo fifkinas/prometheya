@@ -103,6 +103,54 @@ async def test_a_copied_name_is_masked_where_the_answer_is_built(db, make_worker
     assert "Кравець" not in mask.scrub(f"Закрив {copied}, о 10:14")
 
 
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        # The forms the services write (`worker_duplicates`, `similar_people`, «Табель»).
+        (f"№ 014 «{NAME}» і № 015 «Інша Віра»", f"«{HIDDEN_NAME}» і № 015 «Інша Віра»"),
+        (f"карткою № 014 «{NAME}»", f"карткою «{HIDDEN_NAME}»"),
+        (f"Скинув пароль '{NAME}' (№014)", f"Скинув пароль '{HIDDEN_NAME}'"),
+        (f"«{NAME}» (№ 014), «Інша Віра» (№ 015)", f"«{HIDDEN_NAME}», «Інша Віра» (№ 015)"),
+        (f"Посадив {NAME} (№014) за стіл", f"Посадив {HIDDEN_NAME} за стіл"),
+        # A number of something else, and a name with none, stay as they were.
+        (f"Замовлення № 7: закрив «{NAME}»", f"Замовлення № 7: закрив «{HIDDEN_NAME}»"),
+        (f"«{NAME}» (бригадир)", f"«{HIDDEN_NAME}» (бригадир)"),
+    ],
+)
+def test_the_number_beside_a_hidden_name_goes_with_it(written, read):
+    assert StealthMask(names=(NAME,)).scrub(written) == read
+
+
+@pytest.mark.db
+@pytest.mark.asyncio
+async def test_a_line_about_two_people_names_neither_half_of_the_hidden_one(
+    client, db, make_worker, auth_cookie
+):
+    """«Це різні люди» writes both cards, by number and name, on each: one is hidden later."""
+    hidden = await make_worker("worker", full_name=NAME)
+    seen = await make_worker("worker", full_name="Інша Віра Львівна")
+    above = await make_worker("super_admin")
+    below = await make_worker("hr")
+    marked = await client.post(
+        "/api/v1/admin/workers/distinct-pairs",
+        json={"a": hidden.id, "b": seen.id},
+        headers=auth_cookie(above),
+    )
+    assert marked.status_code == 200, marked.text
+    hidden.is_hidden = True
+    await db.commit()
+
+    for path in (PEOPLE, f"/api/v1/admin/worker/{seen.id}/journal"):
+        said = {
+            reader.id: (await client.get(path, headers=auth_cookie(reader))).text
+            for reader in (below, above)
+        }
+        assert f"№ {hidden.unique_code}" in said[above.id], path
+        assert "Позначено як різних людей" in said[below.id], path
+        assert hidden.unique_code not in said[below.id], path
+        assert "Кравець" not in said[below.id], path
+
+
 @pytest.mark.parametrize(("card", "copied"), SPACED)
 def test_a_doer_and_a_refusal_are_masked_on_the_wire(card, copied):
     mask = FloorMask(to_look_for([card]))

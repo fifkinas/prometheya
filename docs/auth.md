@@ -2887,6 +2887,16 @@ the journal left in sight that way. In Python the comparison goes through
 `stealth.one_spaced` (and a text is searched for `stealth.to_look_for`), in SQL through
 `btrim` on both sides. `tests/test_stealth_names.py`.
 
+**A text stored while the person was visible is masked at the reading, never at the
+writing.** Somebody can be hidden after the line was written, so a mask chosen at the
+write protects only those hidden already. The two texts of this kind that said more than a
+name, both found 26.12.2026: the title of an offboarding's Google step carries the address
+(`offboarding.title_for` says it for the list and for both morning messages), and a line on
+one person's card that names another writes the payroll number beside the name («№ 014
+«…»»), which `StealthMask.scrub` takes out together with the name. **A new stored text that
+carries an address, a phone or a number of a person needs such a function**; the walk's
+plant holds both cases and looks for the address too.
+
 Not in its reach, so masked where they are built: an id, a payroll number, «Прізвище І.», a
 workbook, a WebSocket frame, text in a data field (a page may save it back), and the name
 a renamed person had before, copied in an old row with no id beside it.
@@ -2928,7 +2938,7 @@ and a hidden director left a trace in every place that keeps one.
 
 - `tests/test_stealth_walk.py`: every GET route, one verdict each. The whole answer is
   searched (JSON, every cell of a workbook, a file's name) for the two of them: id, number,
-  name, surname, phone. `above` (rank 5) is the control: an answer without them proves
+  name, surname, phone, e-mail. `above` (rank 5) is the control: an answer without them proves
   something only when `above` finds them in the same answer.
 - `tests/test_stealth_walk_writes.py`: every other route that names a person in its
   address, query or body, found by the field's name (`names_a_person`). The write is sent
