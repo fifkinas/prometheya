@@ -32,6 +32,7 @@ from core.role_registry import (
 )
 from core.security import permissions_for
 from core.spec_registry import refresh_specs, slugify_post_code
+from core.stealth import is_unknown_to
 from core.trainee_policy import TRAINEE_DAYS_MAX, TRAINEE_DAYS_MIN
 from database.models import (
     AdminActionLog,
@@ -240,7 +241,13 @@ async def _rights_source(
             await db.execute(select(Worker).where(Worker.id == from_worker))
         ).scalar_one_or_none()
         role = get_role(person.system_role) if person is not None else None
-        if person is None or person.archived_at is not None or role is None:
+        # A hidden person is nobody here before the rank test below, whose words name them.
+        if (
+            person is None
+            or is_unknown_to(actor, person)
+            or person.archived_at is not None
+            or role is None
+        ):
             raise NotFoundError("Цієї людини немає серед тих, хто працює - оновіть сторінку")
         source = _RightsSource(
             label=f"«{person.full_name}»",

@@ -58,6 +58,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import password_2fa_roles
 from core.security import permissions_for
+from core.stealth import is_unknown_to
 from core.timeutils import as_aware, now_kyiv, to_kyiv
 from database.models import AdminActionLog, Worker, WorkerSession
 
@@ -445,7 +446,7 @@ async def lift_locks(db: AsyncSession, worker_id: int, current_user: Worker) -> 
     worker = (
         await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     ).scalar_one_or_none()
-    if worker is None:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     if not has_supervisor_authority(current_user):
         raise HTTPException(status_code=403, detail=LIFT_RANK_REFUSAL)
@@ -468,6 +469,7 @@ async def lift_locks(db: AsyncSession, worker_id: int, current_user: Worker) -> 
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=act[0].upper() + act[1:],
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

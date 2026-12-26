@@ -101,6 +101,7 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
             : null;
 
     const printMut = useMutation({
+        networkMode: 'always',
         mutationFn: () =>
             staffApi.printBoxLabels({
                 batteryId: Number(batteryId),

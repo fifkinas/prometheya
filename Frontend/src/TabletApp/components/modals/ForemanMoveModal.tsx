@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpFromLine, Undo2 } from 'lucide-react';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import type { ForemanMaterial, ForemanMoveKind } from '@/api/foreman.api';
 import { Button, Input, Modal, Select } from '@/components/ui';
 import { amount as quantityWords } from '@/features/control-panel/sections/orders/amount';
@@ -44,14 +44,17 @@ function placesOf(text: string): number {
  * Why the write did not happen, in one sentence.
  *
  * The server's own when it answered (the shelf's «Недостатньо на «…»», a
- * switched-off warehouse) — `ApiError.message` is that sentence. Anything else
- * means the answer never came back — the write may still have happened, so
- * the sentence sends him to «Мої рухи», which the mutation reads again.
+ * switched-off warehouse). Pressed with the phone itself offline, nothing has
+ * left it, and the sentence says that («АУ-1»). Anything else means the answer
+ * never came back — the write may still have happened, so the sentence sends
+ * him to «Мої рухи», which the mutation reads again.
  * Nothing is queued: the form stays open, and sending it again within a
  * minute is safe because the server answers with the row it already wrote.
  */
 function moveErrorText(error: unknown): string {
-    return error instanceof ApiError ? error.message : NO_CONNECTION;
+    if (error instanceof ApiError) return stationErrorText(error);
+    const notSent = error instanceof NetworkError && error.message === NOT_SENT_OFFLINE;
+    return notSent ? NOT_SENT_OFFLINE : NO_CONNECTION;
 }
 
 interface ForemanMoveModalProps {

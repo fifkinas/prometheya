@@ -4,6 +4,7 @@ speaks to, shaped as the plant's server answers them, and nothing more.
     python3 scripts/station-tablet/smoke_stub.py serve --port 8765 --log smoke-stub.log
     python3 scripts/station-tablet/smoke_stub.py read table state.json
     python3 scripts/station-tablet/smoke_stub.py crashes ua.net.svarog.kiosk logcat-*.txt
+    python3 scripts/station-tablet/smoke_stub.py race ua.net.svarog.kiosk logcat-*.txt
     python3 scripts/station-tablet/smoke_stub.py centre window.xml "Не знімати"
 
 The emulator reaches the CI runner as `10.0.2.2`, so the debug shell built with
@@ -35,8 +36,13 @@ Beside them, the harness's own routes under `/smoke/`, which the shell never
 calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
 `/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
 the script reads `GET /smoke/state` and steers the screen, the offer and the one
-waiting command by `POST /smoke/control`. A request to any other path is answered 404 and kept,
-so a document the load gate should have refused shows up in the state.
+waiting command by `POST /smoke/control`, which can also let the browser keep
+`/station` (`keep_page`) and take the site away (`down`): then nobody but the
+script gets an answer, and the page loads without the site. The plant's page does
+so from its service worker, which `http://10.0.2.2`, no secure context, cannot
+have; to the shell the two are the same load that does not fail. A request to any
+other path is answered 404 and kept, so a document the load gate should have
+refused shows up in the state.
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ import re
 import secrets
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.etree import ElementTree
@@ -76,8 +82,12 @@ NO_COOKIE = "Стіл заблоковано. Введіть пароль пла
 # and a form post, both to a document of our origin outside `/station`.
 PROBES = [{"method": "GET", "path": "/panel"}, {"method": "POST", "path": "/panel"}]
 
+# The harness's own two addresses: they answer also while the site is `down`.
+HARNESS = ("/smoke/state", "/smoke/control")
+
 # The two acts of the site's shell box (`ShellCommand` in `ShellOrders.kt`).
 COMMANDS = ("open_tablet", "retire_kiosk")
+PIN_ITERATIONS = 600_000
 
 # `TabletBeat` in `Backend/api/routers/production.py`: (type, max length). `object`
 # is a field the server takes in any shape («Т-17a»).
@@ -116,11 +126,19 @@ def screen_wire(want: str, until: str | None, by_schedule: bool, now: str) -> di
 
 
 def shell_mark(offer: dict | None, waiting: str | None = None) -> str:
-    """`tablet_shell.shell_mark`: the waiting command, no PIN, the offer."""
+    """`tablet_shell.shell_mark`: the waiting command, the offer, and no word of the PIN: the
+    smoke sets one only before a start of the shell, which asks for its orders by itself."""
     seed = "|".join(
         (waiting or "-", "-", str(offer["version_code"]) if offer is not None else "-")
     )
     return hashlib.sha256(seed.encode()).hexdigest()[:16]
+
+
+def pin_record(pin: str) -> dict:
+    """The service PIN as the site sends it: a salted hash the shell checks a try against."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, PIN_ITERATIONS)
+    return {"salt": salt.hex(), "hash": digest.hex(), "iterations": PIN_ITERATIONS}
 
 
 def beat_problems(body: object) -> list[str]:
@@ -175,11 +193,23 @@ class State:
         self.acks: list[dict] = []
         self.apk_served = 0
         self.probes_given = 0
+        self.pin: dict | None = None
+        self.keep_page = False
+        self.kept_pages = 0
+        self.down = False
+        self.unanswered: list[dict] = []
 
     def control(self, change: dict) -> dict:
         """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null,
-        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int}`."""
+        offer_version?: int, command?: open_tablet|retire_kiosk, minutes?: int, keep_page?: bool,
+        down?: bool, pin?: digits|null}`."""
         with self.lock:
+            if "pin" in change:
+                self.pin = pin_record(change["pin"]) if change["pin"] else None
+            if "keep_page" in change:
+                self.keep_page = bool(change["keep_page"])
+            if "down" in change:
+                self.down = bool(change["down"])
             if change.get("screen") in ("on", "off"):
                 self.screen = change["screen"]
                 self.screen_until = change.get("until")
@@ -211,6 +241,8 @@ class State:
                 "until": self.screen_until,
                 "offer": self.offer,
                 "command": self.command,
+                "keep_page": self.keep_page,
+                "down": self.down,
             }
 
     def snapshot(self) -> dict:
@@ -229,6 +261,9 @@ class State:
                 "acks": list(self.acks),
                 "apk_served": self.apk_served,
                 "probes_given": self.probes_given,
+                "kept_pages": self.kept_pages,
+                "down": self.down,
+                "unanswered": list(self.unanswered),
             }
 
 
@@ -253,6 +288,10 @@ PAGE = """<!doctype html>
     post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
     return;
   }
+  // A scanner is a keyboard: a digit reaches the page only while the page has the focus.
+  document.addEventListener("keydown", function (e) {
+    if (/^[0-9]$/.test(e.key)) post("/smoke/key", {});
+  });
   var next = 0;
   var waiting = {};
   port.onmessage = function (event) {
@@ -378,8 +417,7 @@ def make_handler(state: State, log):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for name, value in (extra or {}).items():
+            for name, value in {"Cache-Control": "no-store", **(extra or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
@@ -400,9 +438,25 @@ def make_handler(state: State, log):
                     }
                 )
 
+        def _gone(self) -> bool:
+            """While the site is `down`: the connection is closed without a word, and that is kept."""
+            path = self.path.split("?", 1)[0]
+            if not state.down or path in HARNESS:
+                return False
+            body = self._body() if path == "/smoke/info" else None
+            entry = {"at": now_iso(), "method": self.command, "path": path}
+            if isinstance(body, dict):
+                entry["call"] = body.get("call")
+            with state.lock:
+                state.unanswered.append(entry)
+            self.close_connection = True
+            return True
+
         # -- verbs -----------------------------------------------------------
 
         def do_GET(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             if path == "/station" or TABLE_RE.match(path):
@@ -411,6 +465,10 @@ def make_handler(state: State, log):
                     extra["Set-Cookie"] = (
                         f"{KIOSK_COOKIE}=smoke-{secrets.token_hex(8)}; Path=/; HttpOnly; SameSite=Lax"
                     )
+                with state.lock:
+                    if state.keep_page and path == "/station":
+                        extra["Cache-Control"] = "max-age=86400"
+                        state.kept_pages += 1
                 page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
                 self._send(200, page, "text/html; charset=utf-8", extra)
                 return
@@ -432,6 +490,8 @@ def make_handler(state: State, log):
             self._send(404, b"not here", "text/plain")
 
         def do_POST(self) -> None:
+            if self._gone():
+                return
             self._note()
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -498,7 +558,7 @@ def make_handler(state: State, log):
             device_id = body.get("device_id") if isinstance(body, dict) else None
             with state.lock:
                 known = isinstance(device_id, str) and device_id in state.devices
-                offer = state.offer
+                offer, pin = state.offer, state.pin
                 commands = []
                 if cookie and known and state.command is not None:
                     commands.append(state.command)
@@ -517,7 +577,7 @@ def make_handler(state: State, log):
                 status = 200
                 value = {
                     "status": "success",
-                    "data": {"commands": commands, "pin": None, "shell": offer},
+                    "data": {"commands": commands, "pin": pin, "shell": offer},
                 }
             with state.lock:
                 state.shell_asks.append(
@@ -729,8 +789,44 @@ def acked_reading(state: dict, kind: str, count: int) -> tuple[bool, str]:
     return said.count("done") >= count, f"{kind}: acks {said}"
 
 
+def kept_reading(state: dict) -> tuple[bool, str]:
+    """S11: `/station` went out as a page the browser may keep, so the next load needs no site."""
+    kept = state.get("kept_pages", 0)
+    return kept > 0, f"/station sent to be kept {kept}x"
+
+
+def offline_reading(state: dict) -> tuple[bool, str]:
+    """S11: a page loaded and ran with the site away, and no document was asked of the site.
+
+    A freshly loaded page says `hello` first, so its unanswered `hello` is a page that began
+    after the site went; a `GET /station` among the unanswered means it was not the cache's.
+    """
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    asked = [
+        u.get("path")
+        for u in unanswered
+        if u.get("method") == "GET"
+        and re.match(r"/station(/|$)", str(u.get("path", "")))
+    ]
+    if asked:
+        return False, f"the page was asked of the site: {', '.join(map(str, asked))}"
+    if not any(u.get("call") == "hello" for u in unanswered):
+        return False, f"no page began without the site ({len(unanswered)} unanswered)"
+    return (
+        True,
+        f"a page began without the site, from its cache ({len(unanswered)} unanswered)",
+    )
+
+
+def typed_reading(state: dict, before: int = 0) -> tuple[bool, str]:
+    """S11: digits the page took while the site was away, so no box of the shell's had the focus."""
+    unanswered = [u for u in state.get("unanswered", []) if isinstance(u, dict)]
+    took = sum(u.get("path") == "/smoke/key" for u in unanswered)
+    return took > before, f"the page took {took} digits"
+
+
 def centre(window: str, text: str) -> tuple[int, int] | None:
-    """S9: the middle of the view saying [text] in a `uiautomator dump`, or None."""
+    """S9, S11: the middle of the view saying [text] in a `uiautomator dump`, or None."""
     try:
         root = ElementTree.fromstring(window)
     except ElementTree.ParseError:
@@ -760,6 +856,151 @@ def crashes(package: str, lines: list[str]) -> list[str]:
         elif anr.search(line):
             found.append(line.strip())
     return found
+
+
+def crash_story(package: str, lines: list[str]) -> list[str]:
+    """S8's log: each crash of [package] whole, after the last words of its process.
+
+    With them what Android itself said of the package just before (started, stopped,
+    replaced): a crash inside the silent update may be Android's race and not the shell's.
+    Before the crash a stack's frames and a repeated line are left out: run 34 had both by
+    the dozen, and they pushed out the one line that named the cause.
+    """
+    system = re.compile(
+        r" (?:Activity(?:Task)?Manager|Package(?:Manager|Installer)\w*) *:"
+    )
+    frame = re.compile(r": \s+at ")
+    story = []
+    for header in crashes(package, lines):
+        at = next(i for i, line in enumerate(lines) if line.strip() == header)
+        pid = header.split()[2]
+        own = [i for i, line in enumerate(lines) if line.split()[2:3] == [pid]]
+        words = [i for i in own if i < at and not frame.search(lines[i])]
+        # The last time each thing was said, by its text without the clock and the pids.
+        said = {
+            line.split(None, 4)[-1]: i
+            for i, line in enumerate(lines[:at])
+            if package in line and system.search(line) and not frame.search(line)
+        }
+        before = sorted({*words[-25:], *sorted(said.values())[-15:]})
+        after = [i for i in own if i >= at and "AndroidRuntime" in lines[i]][:60]
+        story += [lines[i].rstrip()[:300] for i in before + (after or [at])]
+    return story
+
+
+# How soon after Android's own crash the new version must be on the glass.
+RACE_RETURN = timedelta(seconds=5)
+_SAID = re.compile(
+    r"(\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\s+(\d+)\s+\d+\s+[VDIWEF]\s+(\S.*)$"
+)
+
+
+def _said(line: str) -> tuple[datetime, str, str] | None:
+    """A logcat line as (time, pid, «Tag: text»); the year is any leap year."""
+    m = _SAID.match(line.strip())
+    if m is None:
+        return None
+    at = datetime.strptime(f"2028-{m[1]}+0000", "%Y-%m-%d %H:%M:%S.%f%z")
+    return at, m[2], m[3]
+
+
+def replaced_home_race(package: str, lines: list[str]) -> tuple[bool, str]:
+    """S8: is the run's one crash Android's own race inside a silent update, and nothing more?
+
+    The installer kills the shell, Android asks for its HOME again at once, and a process
+    started with the old APK's path falls in `handleBindApplication` before any class of ours
+    is loaded (run 34, `docs/stations.md`). Every line of that signature must be there, once in
+    a run, and the new version on the glass within RACE_RETURN. The detail names what is missing.
+    """
+    # One crash can stand in two files: the running logcat and the crash buffer.
+    found = list(dict.fromkeys(crashes(package, lines)))
+    if len(found) != 1:
+        return False, f"{len(found)} crashes or ANRs, the race is allowed once"
+    head = _said(found[0])
+    if head is None or "FATAL EXCEPTION" not in head[2]:
+        return False, "not a crash of a process"
+    fell, pid, _ = head
+    said = list(dict.fromkeys(s for s in map(_said, lines) if s is not None))
+    near = [s for s in said if abs(s[0] - fell) <= 2 * RACE_RETURN]
+    own = [text for _, p, text in near if p == pid]
+    stack = [t.split(":", 1)[1].strip() for t in own if t.startswith("AndroidRuntime:")]
+
+    unknown = [
+        m[1]
+        for t in own
+        if (m := re.search(r"ClassLoader referenced unknown path: (/\S+)/base\.apk", t))
+    ]
+    if not unknown:
+        return False, "no «ClassLoader referenced unknown path» from the process"
+    old = unknown[0]
+    if not any(f"failed to add asset path '{old}/base.apk'" in t for t in own):
+        return False, "no «failed to add asset path» of the same path"
+    replaced = re.compile(
+        rf"PackageManager\s*: Update package {re.escape(package)} code path from "
+        rf"{re.escape(old)} to ([^\s;]+)"
+    )
+    new = next(
+        (m[1] for at, _, t in near if at <= fell and (m := replaced.match(t))), None
+    )
+    if new is None:
+        return False, "the path was not the one an update had just replaced"
+    causes = [
+        t for t in stack if re.match(r"(?:Caused by: )?[\w.$]+(?:Exception|Error)\b", t)
+    ]
+    if len(causes) != 1 or not (
+        causes[0].startswith("java.lang.NullPointerException: ")
+        and "android.content.res.Resources.getConfiguration()" in causes[0]
+    ):
+        return False, "another exception"
+    frames = [t.removeprefix("at ") for t in stack if t.startswith("at ")]
+    if not any(
+        f.startswith("android.app.ActivityThread.handleBindApplication(")
+        for f in frames
+    ):
+        return False, "not in handleBindApplication"
+    if not all(re.match(r"(?:android|java|com\.android)\.", f) for f in frames):
+        return False, "a frame that is not Android's own"
+
+    after = [s for s in near if fell <= s[0] <= fell + RACE_RETURN]
+    started = next(
+        (
+            (at, m[1])
+            for at, _, t in after
+            if (
+                m := re.match(
+                    rf"ActivityManager\s*: Start proc (\d+):{re.escape(package)}/", t
+                )
+            )
+            and m[1] != pid
+        ),
+        None,
+    )
+    if started is None:
+        return False, "it was the race, but no new process came"
+    if not any(p == started[1] and f"{new}/base.apk" in t for _, p, t in after):
+        return (
+            False,
+            "it was the race, but the next process did not load the new version",
+        )
+    shown = next(
+        (
+            at
+            for at, _, t in after
+            if at >= started[0]
+            and re.match(rf"ActivityTaskManager\s*: Displayed {re.escape(package)}/", t)
+        ),
+        None,
+    )
+    if shown is None:
+        return (
+            False,
+            f"it was the race, but nothing on the glass within {RACE_RETURN.seconds} s",
+        )
+    return True, (
+        "SEEN: Android's own race, once: the update replaced the shell while Android started its HOME "
+        f"with the old APK's path; a new process {(started[0] - fell).total_seconds():.3f} s later, "
+        f"the new version on the glass {(shown - fell).total_seconds():.1f} s later"
+    )
 
 
 def _blocks(text: str, headers: tuple[str, ...]) -> set[str]:
@@ -832,6 +1073,12 @@ def _read(argv: list[str]) -> int:
         holds, detail = served_reading(state)
     elif name == "acked":
         holds, detail = acked_reading(state, rest[0], int(rest[1]))
+    elif name == "kept":
+        holds, detail = kept_reading(state)
+    elif name == "offline":
+        holds, detail = offline_reading(state)
+    elif name == "typed":
+        holds, detail = typed_reading(state, int(rest[0]))
     else:
         raise SystemExit(f"unknown reading: {name}")
     print(detail, flush=True)
@@ -850,8 +1097,8 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument(
         "reading",
         nargs="+",
-        help="table|gate|served <state.json>, version <state.json> <code>, "
-        "or acked <state.json> <kind> <count>",
+        help="table|gate|served|kept|offline <state.json>, typed <state.json> <before>, "
+        "version <state.json> <code>, or acked <state.json> <kind> <count>",
     )
     middle = sub.add_parser("centre", help="where a view stands in a uiautomator dump")
     middle.add_argument("window", type=Path)
@@ -859,8 +1106,14 @@ def main(argv: list[str] | None = None) -> int:
     crash = sub.add_parser(
         "crashes", help="crashes and ANRs of a package in logcat files"
     )
+    crash.add_argument("--story", action="store_true", help="each crash whole")
     crash.add_argument("package")
     crash.add_argument("files", nargs="+", type=Path)
+    race = sub.add_parser(
+        "race", help="is the run's one crash Android's race of a silent update"
+    )
+    race.add_argument("package")
+    race.add_argument("files", nargs="+", type=Path)
     rule = sub.add_parser(
         "restrictions", help="the restriction list against the two dumps"
     )
@@ -885,11 +1138,15 @@ def main(argv: list[str] | None = None) -> int:
         if found_at is not None:
             print(*found_at)
         return 0 if found_at is not None else 1
-    if args.command == "crashes":
+    if args.command in ("crashes", "race"):
         lines: list[str] = []
         for path in args.files:
             lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
-        found = crashes(args.package, lines)
+        if args.command == "race":
+            allowed, detail = replaced_home_race(args.package, lines)
+            print(detail)
+            return 0 if allowed else 1
+        found = (crash_story if args.story else crashes)(args.package, lines)
         for line in found:
             print(line)
         return 1 if found else 0

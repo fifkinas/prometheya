@@ -627,7 +627,7 @@ class TestAnswering:
         await an_open_ask(db, newer, kind="payout")
         await db.flush()
 
-        board = await worker_requests.list_requests(db)
+        board = await worker_requests.list_requests(db, await make_worker("super_admin"))
 
         names = [r["worker_name"] for r in board["open"]]
         assert names.index("Давній Тест") < names.index("Свіжий Тест")
@@ -641,7 +641,7 @@ class TestAnswering:
             db, ask.id, action="resolve", comment=None, actor=boss
         )
 
-        board = await worker_requests.list_requests(db)
+        board = await worker_requests.list_requests(db, boss)
         assert ask.id not in [r["id"] for r in board["open"]]
         assert ask.id in [r["id"] for r in board["closed"]]
 
@@ -670,7 +670,7 @@ class TestAnswering:
         assert answered["status"] == "resolved"
         assert answered["worker_id"] is None
         assert answered["worker_name"] == "Звільнений Тест"
-        board = await worker_requests.list_requests(db)
+        board = await worker_requests.list_requests(db, boss)
         closed = next(r for r in board["closed"] if r["id"] == ask.id)
         assert closed["worker_name"] == "Звільнений Тест"
         assert [t for chat_id, t in telegram_out if chat_id == "1000502"] == [], (

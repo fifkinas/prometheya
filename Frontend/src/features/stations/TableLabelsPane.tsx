@@ -103,6 +103,7 @@ export default function TableLabelsPane({
     });
 
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (serial: string) => reprintCall(serial),
         onSuccess: (result) =>
             setReprints((prev) => ({

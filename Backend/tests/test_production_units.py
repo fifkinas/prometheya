@@ -223,6 +223,7 @@ async def test_two_stations_minting_at_once_get_distinct_serials(printer):
     finally:
         async with AsyncSessionLocal() as cleaner:
             await cleaner.execute(delete(BatteryUnit).where(BatteryUnit.battery_id == battery_id))
+            await cleaner.execute(delete(LabelRunRow).where(LabelRunRow.workplace_id == table_id))
             await cleaner.execute(delete(Workplace).where(Workplace.id == table_id))
             await cleaner.execute(delete(BatteryConfig).where(BatteryConfig.id == battery_id))
             await cleaner.commit()

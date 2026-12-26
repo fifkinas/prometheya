@@ -159,6 +159,7 @@ export default function PrintPanel({
     });
 
     const workerPrintMut = useMutation({
+        networkMode: 'always',
         mutationFn: () =>
             staffApi.printWorkerLabels(
                 targetCode,

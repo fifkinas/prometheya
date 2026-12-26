@@ -10,6 +10,9 @@ import type { ArchiveChoice } from '@/lib/workerStatus';
 export const useUpdateAttendanceMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose («АУ-1»): run at once it would fail, and the refetch
+        // would draw the server's old value over every mark made without a link.
+        networkMode: 'online',
         mutationFn: ({
             shiftId,
             workerId,
@@ -59,6 +62,8 @@ export const useUpdateAttendanceMutation = () => {
 export const useClearAttendanceMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose, as in `useUpdateAttendanceMutation` («АУ-1»).
+        networkMode: 'online',
         mutationFn: ({ shiftId, workerId }: { shiftId: number; workerId: number }) =>
             foremanApi.clearAttendance(shiftId, workerId),
         onSettled: () => {
@@ -78,6 +83,8 @@ export const useClearAttendanceMutation = () => {
 export const useMarkEverybodyPresentMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose, as in `useUpdateAttendanceMutation` («АУ-1»).
+        networkMode: 'online',
         mutationFn: (shiftId: number) => foremanApi.markEverybodyPresent(shiftId),
         onSettled: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
@@ -116,10 +123,16 @@ export const useDeleteWorkLogMutation = () => {
     });
 };
 
-/** «Відкликати звіти» from the tablet: the shift returns to draft for corrections. */
+/**
+ * «Відкликати звіти» from the tablet: the shift returns to draft for corrections.
+ *
+ * Offline it fails at once («АУ-1»): held, the foreman's correction stood on
+ * the screen with nothing said, while the report on the device kept the old one.
+ */
 export const useReopenShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (shiftId: number) => foremanApi.reopenShift(shiftId),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
@@ -127,10 +140,16 @@ export const useReopenShiftMutation = () => {
     });
 };
 
-// ADDED: sync mutation
+/**
+ * «Зберегти зміну». A failure without an answer is what sends the report into
+ * the offline queue (`executeCloseShift`), so the call must run and fail even
+ * while the browser says offline («АУ-1»): held, it never failed, the report
+ * was never queued, and a reload lost it.
+ */
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
             // On a successful close, refresh the shift status in the UI automatically
@@ -227,10 +246,13 @@ export const useExtendTraineePromotionMutation = () => {
  * Only a success refreshes «Мої рухи»: a refused write must never look done
  * (invariant 29). Nothing is queued for replay — the server answers a retry
  * within a minute with the row it already wrote, so pressing again is the way.
+ * Pressed offline it is refused now («АУ-1»): held, it was written by itself
+ * when the link came back, on top of the one entered again by hand.
  */
 export const useRecordWarehouseMoveMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: ({ kind, body }: { kind: ForemanMoveKind; body: ForemanMoveBody }) =>
             foremanApi.recordWarehouseMove(kind, body),
         onSuccess: () => {

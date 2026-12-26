@@ -44,7 +44,7 @@ export interface AvatarPickerProps {
     /**
      * Cropping, when the card belongs to somebody who exists.
      *
-     * All three arrive together or none of them do. Absent in the registration
+     * They arrive together or none of them do. Absent in the registration
      * form, where there is no id yet to fetch a source frame from, and absent
      * for a photograph uploaded before the source frame was kept — the button
      * is then not drawn at all, rather than drawn and refused.
@@ -53,8 +53,7 @@ export interface AvatarPickerProps {
         | {
               sourceUrl: string;
               current: Crop | undefined;
-              isSaving: boolean;
-              onSave: (crop: Crop) => void;
+              onSave: (crop: Crop) => Promise<unknown>;
           }
         | undefined;
     /**
@@ -180,11 +179,7 @@ export const AvatarPicker: React.FC<AvatarPickerProps> = ({
                     sourceUrl={crop.sourceUrl}
                     initialCrop={crop.current}
                     name={name}
-                    isSaving={crop.isSaving}
-                    onSave={(box) => {
-                        crop.onSave(box);
-                        setEditorOpen(false);
-                    }}
+                    onSave={crop.onSave}
                 />
             )}
 

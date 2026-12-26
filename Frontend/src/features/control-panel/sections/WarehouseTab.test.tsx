@@ -1,11 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WarehouseTab from './WarehouseTab';
+import { NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import {
     directorApi,
     type Material,
@@ -268,6 +269,56 @@ describe('«Видати» and «Повернення» — who took it, who bro
         expect(
             await screen.findByText('Недостатньо на «Склад 1»: залишок 100 м, потрібно 500'),
         ).toBeInTheDocument();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «АУ-1»: a movement pressed while the device is offline. It used to wait in
+ * the page and go out by itself when the link came back, after the storekeeper
+ * had written it a second time or given the strip to somebody else.
+ */
+describe('a movement pressed offline', () => {
+    const backOnline = () =>
+        act(async () => {
+            onlineManager.setOnline(true);
+            await Promise.resolve();
+        });
+
+    beforeEach(() => {
+        const down = new NetworkError(NOT_SENT_OFFLINE);
+        vi.mocked(directorApi.addTransaction).mockRejectedValue(down);
+        vi.mocked(directorApi.addTransfer).mockRejectedValue(down);
+    });
+    afterEach(() => onlineManager.setOnline(true));
+
+    it('an issue is refused now, keeps its form, and never goes out by itself', async () => {
+        const user = userEvent.setup();
+        renderTab();
+        const dialog = await press('Видати');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '4');
+        onlineManager.setOnline(false);
+
+        await user.click(within(dialog).getByRole('button', { name: 'Підтвердити' }));
+
+        expect(await screen.findByText(NOT_SENT_OFFLINE)).toBeInTheDocument();
+        await backOnline();
+        expect(directorApi.addTransaction).toHaveBeenCalledTimes(1);
+        expect(within(screen.getByRole('dialog')).getByLabelText(/Кількість/)).toHaveValue('4');
+    });
+
+    it('so is a move between two warehouses', async () => {
+        const user = userEvent.setup();
+        renderTab();
+        const dialog = await press('Перемістити');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '4');
+        onlineManager.setOnline(false);
+
+        await user.click(within(dialog).getByRole('button', { name: 'Перемістити' }));
+
+        expect(await screen.findByText(NOT_SENT_OFFLINE)).toBeInTheDocument();
+        await backOnline();
+        expect(directorApi.addTransfer).toHaveBeenCalledTimes(1);
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 });

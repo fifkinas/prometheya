@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 
 from core.output import consolidate_output, defect_rate
 from core.schemas import post_label
+from core.stealth import NO_MASK, StealthMask
 from database.models import (
     PrintLog,
     Shift,
@@ -24,12 +25,15 @@ from database.models import (
 from services.director_common import KYIV_TZ
 
 
-async def get_print_analytics(db: AsyncSession) -> dict:
+async def get_print_analytics(db: AsyncSession, mask: StealthMask = NO_MASK) -> dict:
     """
     Summary for the director's dashboard:
       - global_trends -- how many labels were printed today / over 3 / over 7 days;
       - worker_totals -- how many were printed for each worker (broken down by role);
       - print_matrix  -- who actually pressed the button and who they printed for.
+
+    The two splits are keyed by the name, so the people `mask` hides fall under
+    one «приховано» with their labels added up («Ж-15c»).
     """
     now = datetime.now(KYIV_TZ)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -58,7 +62,9 @@ async def get_print_analytics(db: AsyncSession) -> dict:
             PrintLog.role,
             PrintLog.amount,
             PrintLog.trainee_code,
+            Target.id,
             Target.full_name,
+            Author.id,
             Author.full_name,
         )
         # outerjoin, not join (invariant 3). Labels for a trainee are printed for
@@ -73,14 +79,16 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     worker_totals: dict = {}
     matrix: dict = {}
 
-    for role, amount, code, target_name, author_name in res_logs.all():
+    for role, amount, code, target_id, target_name, author_id, author_name in res_logs.all():
         amount = amount or 0
         role = role or "-"
         # A trainee has no worker card, so there is no name to fall back to: the
         # number IS the identity, and the row reads «Стажер 021».
-        target_name = target_name or (f"Стажер {code}" if code else "Невідомий")
+        target_name = mask.name(target_id, target_name) or (
+            f"Стажер {code}" if code else "Невідомий"
+        )
         # A print from the tablet has no author -- show it as a self-service print.
-        author_name = author_name or target_name
+        author_name = mask.name(author_id, author_name) or target_name
 
         entry = worker_totals.setdefault(target_name, {"total": 0, "roles": {}})
         entry["total"] += amount
@@ -162,7 +170,9 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
     return data
 
 
-async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
+async def get_worker_output(
+    db: AsyncSession, target_date: date, mask: StealthMask = NO_MASK
+) -> list[dict]:
     """Who made how much today — the question the control panel could not answer.
 
     The panel had the phase chart and nothing else: three bars totalling the
@@ -175,6 +185,10 @@ async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
 
     Only workers with output are returned (owner: «коли він є»). outerjoin
     (invariant 3) so a worker deleted mid-day still accounts for what they made.
+
+    The people `mask` hides are one row, «приховано» with no id and no post,
+    their figures added after the merge («Ж-15c»): the plant's total does not
+    move, and the callers who need every id ask without a mask.
     """
     res = await db.execute(
         select(
@@ -217,11 +231,14 @@ async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
     by_worker: dict = {}
     for merged in consolidate_output(rows).values():
         wk = merged["worker_key"]
+        hidden = wk != "deleted" and mask.hides(wk)
+        if hidden:
+            wk = "hidden"
         if wk not in by_worker:
             by_worker[wk] = {
-                "worker_id": None if wk == "deleted" else wk,
-                "full_name": merged["worker_name"],
-                "specialization": merged["specialization"],
+                "worker_id": None if wk in ("deleted", "hidden") else wk,
+                "full_name": mask.word if hidden else merged["worker_name"],
+                "specialization": "-" if hidden else merged["specialization"],
                 "good": 0,
                 "defect": 0,
             }

@@ -43,7 +43,10 @@ jobs:
   gate:
     name: ${{ matrix.name }}
     runs-on: [ self-hosted, Linux, X64, prod, docker ]
-    timeout-minutes: 30
+    # Above the gate's own `timeout` below, so a gate that runs out of time says
+    # so itself. The backend gate took 25 min in run 478 and grows with every
+    # migration and test (docs/ci.md, «Order and cost»).
+    timeout-minutes: 45
 
     strategy:
       # Every gate reports, and one at a time: the box has four cores and
@@ -151,7 +154,7 @@ jobs:
               unset GH_TOKEN
               echo "commit $(git rev-parse HEAD)"
               # Ends itself even if nothing on the host is left to stop it.
-              exec timeout 28m bash "scripts/ci/$GATE.sh"
+              exec timeout 40m bash "scripts/ci/$GATE.sh"
             ' > /dev/null
 
           docker logs -f "$CI_NAME-gate" 2>&1 || true

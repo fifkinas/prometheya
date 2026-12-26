@@ -292,6 +292,7 @@ async def mark_own_attendance(
             admin_name=worker.full_name,
             action_type="Явка",
             description=(f"Відмітив(ла) власну явку за {today.strftime('%d.%m.%Y')}: {spent}"),
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -342,7 +343,10 @@ async def apply_post_defaults(db: AsyncSession) -> list[Worker]:
         line = f"Змінено профіль '{worker.full_name}': {note}"
         db.add(
             AdminActionLog(
-                admin_name=DEFAULTS_REPAIR_ACTOR, action_type="Профіль", description=line
+                admin_name=DEFAULTS_REPAIR_ACTOR,
+                action_type="Профіль",
+                description=line,
+                subject_worker_id=worker.id,
             )
         )
         worker_journal.record(

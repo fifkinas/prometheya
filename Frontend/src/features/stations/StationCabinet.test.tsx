@@ -15,14 +15,14 @@ vi.mock('@/api/authService', () => ({ authApi: { getMyTable: vi.fn() } }));
 vi.mock('@/MobileAuth/components/TableTab', () => ({
     TableTab: ({
         table,
-        seatedWorkerId,
+        seatId,
         onReleased,
     }: {
         table: MyTable;
-        seatedWorkerId?: number;
+        seatId?: number;
         onReleased: () => void;
     }) => (
-        <div data-testid="table-tab" data-seated={seatedWorkerId}>
+        <div data-testid="table-tab" data-seat={seatId}>
             {table.binding?.workplace.code}
             <button type="button" onClick={onReleased}>
                 Звільнити (заглушка)
@@ -37,6 +37,7 @@ const SEATED: StationView = makeStationView(
     {},
     {
         binding: {
+            seat_id: 1051,
             worker_id: 51,
             full_name: 'Коваленко Олег',
             post_label: 'Зварник',
@@ -107,10 +108,43 @@ describe('StationCabinet — the seat opens the reads, the PIN opens the writes'
 
         const tab = await screen.findByTestId('table-tab');
         expect(tab).toHaveTextContent('weld_1');
-        // Today's scans are cached under this person: no logout runs between two
-        // people at one table.
-        expect(tab).toHaveAttribute('data-seated', '51');
+        // Today's scans are cached under this sitting: no logout runs between
+        // two people at one table.
+        expect(tab).toHaveAttribute('data-seat', '1051');
         expect(screen.queryByRole('button', { name: 'Ввести PIN' })).not.toBeInTheDocument();
+    });
+
+    it('never shows one masked person’s cabinet to the next («Ж-15c»)', async () => {
+        getMyTable.mockResolvedValueOnce(myTableAt('weld_1'));
+        const client = makeQueryClient();
+        const cabinet = (seatId: number) => (
+            <QueryClientProvider client={client}>
+                <StationCabinet
+                    code="weld_1"
+                    view={{
+                        ...SEATED,
+                        binding: {
+                            seat_id: seatId,
+                            worker_id: null,
+                            full_name: 'приховано',
+                            post_label: null,
+                            photo_version: null,
+                            bound_at: '2026-10-02T05:12:00Z',
+                        },
+                    }}
+                    onClose={vi.fn()}
+                    onAskPin={vi.fn()}
+                />
+            </QueryClientProvider>
+        );
+        const { rerender } = render(cabinet(1052));
+        expect(await screen.findByTestId('table-tab')).toHaveAttribute('data-seat', '1052');
+
+        // The next one's read has not come yet: nothing of the first is drawn.
+        getMyTable.mockImplementation(() => new Promise<MyTable>(() => {}));
+        rerender(cabinet(1053));
+        expect(screen.queryByTestId('table-tab')).not.toBeInTheDocument();
+        expect(screen.getByText('Перевіряємо вхід на цьому столі…')).toBeInTheDocument();
     });
 
     it('keeps the read half when the session on this screen holds another table', async () => {

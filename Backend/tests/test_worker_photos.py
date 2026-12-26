@@ -758,6 +758,56 @@ class TestChangingTheCropByHand:
             "the message must name the repair, not the missing column"
         )
 
+    async def test_a_window_drawn_on_an_older_photograph_is_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«Ж-16d»: of two crops drawn on one photograph the second is told, not lost."""
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        cookie, target_id = auth_cookie(hr), target.id
+        drawn_on = (await upload(client, target_id, cookie)).json()["data"]["version"]
+        crop = f"/api/v1/admin/workers/{target_id}/photo/crop"
+        lines = select(AdminActionLog.id).where(
+            AdminActionLog.subject_worker_id == target_id,
+            AdminActionLog.description.startswith("Змінено кадрування"),
+        )
+        stored = select(WorkerPhoto.crop_x, WorkerPhoto.crop_size, WorkerPhoto.version).where(
+            WorkerPhoto.worker_id == target_id
+        )
+
+        first = await client.patch(
+            crop, headers=cookie, json={"x": 4, "y": 2, "size": 30, "version": drawn_on}
+        )
+        second = await client.patch(
+            crop, headers=cookie, json={"x": 0, "y": 0, "size": 20, "version": drawn_on}
+        )
+
+        assert first.status_code == 200, first.text
+        assert first.json()["data"]["version"] == drawn_on + 1
+        assert second.status_code == 409, second.text
+        assert second.json()["detail"] == photo_service.PHOTO_CHANGED
+        assert second.json()["code"] == "photo_changed"
+        assert (await db.execute(stored)).one() == (4, 30, drawn_on + 1)
+        assert len((await db.execute(lines)).all()) == 1
+
+    async def test_a_page_that_names_no_version_crops_as_before(
+        self, client, make_worker, auth_cookie
+    ):
+        """A page loaded before the field was sent."""
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        cookie, target_id = auth_cookie(hr), target.id
+        drawn_on = (await upload(client, target_id, cookie)).json()["data"]["version"]
+
+        for step, x in enumerate((4, 5), start=1):
+            res = await client.patch(
+                f"/api/v1/admin/workers/{target_id}/photo/crop",
+                headers=cookie,
+                json={"x": x, "y": 2, "size": 30},
+            )
+            assert res.status_code == 200, res.text
+            assert res.json()["data"]["version"] == drawn_on + step
+
     async def test_a_foreman_cannot_recrop_the_directors_portrait(
         self, client, make_worker, auth_cookie
     ):

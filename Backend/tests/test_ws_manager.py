@@ -177,7 +177,7 @@ async def test_the_unlock_frame_carries_five_keys_and_no_more(manager):
     }
     assert ws.sent[1] == {
         "type": "auth_success",
-        "worker_id": "008",
+        "worker_id": "",
         "worker_full_name": "",
         "seated": False,
         "workplace_code": None,

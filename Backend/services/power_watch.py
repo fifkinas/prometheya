@@ -303,12 +303,14 @@ async def census(db: AsyncSession, now: datetime | None = None) -> list[Gain]:
     gained = gains(before, after)
     if gained:
         text, sentences = await compose(db, gained, since, now)
-        for sentence in sentences:
+        # `compose` writes one sentence per gain, in their order.
+        for gain, sentence in zip(gained, sentences, strict=True):
             db.add(
                 AdminActionLog(
                     admin_name=JOURNAL_ACTOR,
                     action_type=JOURNAL_ACTION,
                     description=sentence[:2000],
+                    subject_worker_id=gain.worker_id,
                 )
             )
         await db.commit()

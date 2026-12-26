@@ -73,7 +73,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.credit import credit_lines
 from core.errors import ForbiddenError, NotFoundError, ValidationError
-from core.stealth import mask_person
+from core.stealth import NO_MASK, StealthMask, mask_person, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -234,9 +234,13 @@ async def paid_days(
 
 
 async def latest_resets(
-    db: AsyncSession, worker_ids: Iterable[int], end: date
+    db: AsyncSession, worker_ids: Iterable[int], end: date, mask: StealthMask = NO_MASK
 ) -> dict[int, dict[str, Any]]:
     """Each person's reset in force on `end`: the latest `at` whose `reset_from` ≤ `end`.
+
+    `mask` is the reader's: a reset by a hidden person reads «приховано» from
+    here on, in the sentence `reset_note` too, where the name is shortened and
+    the floor on the wire would not know it («Ж-15c»).
 
     One query for everybody (`ix_norm_balance_resets_worker_at`, person then
     time); a newer reset with an earlier date re-widens the balance.
@@ -257,7 +261,7 @@ async def latest_resets(
         out[row.worker_id] = {
             "reset_from": row.reset_from,
             "reset_at": to_kyiv(row.at),
-            "reset_by": row.by_name,
+            "reset_by": mask.author(row.by_name, row.by_id),
             "reset_reason": row.reason,
         }
     return out
@@ -386,13 +390,13 @@ def summarise(lines: list[dict[str, Any]], reset: dict[str, Any] | None = None) 
 
 
 async def person_balance(
-    db: AsyncSession, worker_id: int, start: date, end: date
+    db: AsyncSession, worker_id: int, start: date, end: date, mask: StealthMask = NO_MASK
 ) -> dict[str, Any]:
     """One person's counted days over `[start, end]`, each marked paid or not, and the balance."""
     active = (await active_days(db, start, end, [worker_id])).get(worker_id, set())
     debits = (await debit_days(db, start, end, [worker_id])).get(worker_id, set()) - active
     paid = (await paid_days(db, [worker_id], start, end)).get(worker_id, set())
-    reset = (await latest_resets(db, [worker_id], end)).get(worker_id)
+    reset = (await latest_resets(db, [worker_id], end, mask)).get(worker_id)
     lines: list[dict[str, Any]] = []
     for day in sorted(active | debits):
         norm_day = (await norms_service.day_norms(db, day, [worker_id]))[worker_id]
@@ -417,7 +421,11 @@ def window(day: date) -> tuple[date, date]:
 
 
 async def window_balances(
-    db: AsyncSession, day: date, worker_ids: list[int] | None = None, visible_only: bool = False
+    db: AsyncSession,
+    day: date,
+    worker_ids: list[int] | None = None,
+    visible_only: bool = False,
+    mask: StealthMask = NO_MASK,
 ) -> dict[int, dict[str, Any]]:
     """Everybody's balance over the window ending on `day` — the board's column.
 
@@ -449,7 +457,7 @@ async def window_balances(
         )
         people &= visible
     paid = await paid_days(db, people, start, end)
-    resets = await latest_resets(db, people, end)
+    resets = await latest_resets(db, people, end, mask)
     owed: dict[date, list[int]] = defaultdict(list)
     debit_only: set[tuple[int, date]] = set()
     for worker_id in people:
@@ -481,10 +489,10 @@ async def window_balances(
     return out
 
 
-async def board(db: AsyncSession, day: date) -> dict[str, Any]:
+async def board(db: AsyncSession, day: date, mask: StealthMask = NO_MASK) -> dict[str, Any]:
     """The people board's «Баланс» column: the window and everybody's figure in it."""
     start, end = window(day)
-    balances = await window_balances(db, day, visible_only=True)
+    balances = await window_balances(db, day, visible_only=True, mask=mask)
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
@@ -492,10 +500,12 @@ async def board(db: AsyncSession, day: date) -> dict[str, Any]:
     }
 
 
-async def own_balance(db: AsyncSession, worker_id: int, day: date) -> dict[str, Any] | None:
+async def own_balance(
+    db: AsyncSession, worker_id: int, day: date, mask: StealthMask = NO_MASK
+) -> dict[str, Any] | None:
     """The person's own phone: the window's balance, or None when no unpaid day had a norm."""
     start, _ = window(day)
-    found = (await window_balances(db, day, [worker_id])).get(worker_id)
+    found = (await window_balances(db, day, [worker_id], mask=mask)).get(worker_id)
     if found is None or found["balance_days"] is None:
         return None
     return {"window_start": start.isoformat(), **found}
@@ -551,12 +561,13 @@ async def reset_balance(
                 f"Скинуто баланс норми: {person.full_name}, з {reset_from:%d.%m.%Y}, "
                 f"причина: {text}"
             ),
+            subject_worker_id=person.id,
         )
     )
     await db.flush()
     await db.commit()
     start, end = window(today)
-    return await person_balance(db, person.id, start, end)
+    return await person_balance(db, person.id, start, end, await stealth_mask(db, actor))
 
 
 # Telegram's ceiling is 4 096 characters a message; a line of a hundred names

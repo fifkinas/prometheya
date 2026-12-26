@@ -465,6 +465,9 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     const outbox = useOutbox();
 
     const scan = useMutation({
+        // «АУ-1»: the default holds the call while the device is offline, and the scan
+        // would never reach `deliver`, which keeps it.
+        networkMode: 'always',
         // «СК-20»: an unanswered scan is kept on this device and comes back
         // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial }: { serial: string; seq: number; sitting: string }) =>
@@ -565,6 +568,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     const refusalHeld = useRefusalHold(feedback, notice);
 
     const create = useMutation({
+        networkMode: 'always',
         mutationFn: (vars: {
             batteryId: number;
             quantity: number;
@@ -579,7 +583,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                 // Whom this page drew. Somebody may have scanned themselves
                 // onto the table while the picker was open, and the run would
                 // otherwise land in their output instead of the assembler's.
-                ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
+                ...(view.binding ? { expected_seat_id: view.binding.seat_id } : {}),
                 // «ДР-2»: answer at once; the run card follows the run.
                 follow: true,
             }),
@@ -667,6 +671,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     };
 
     const finish = useMutation({
+        networkMode: 'always',
         mutationFn: (runId: number) => productionApi.finishRun(runId, code),
         onSuccess: (result) => {
             setOwed(result.unprinted);
@@ -684,6 +689,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
     });
 
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (serial: string) => productionApi.reprint(serial, code),
         onSuccess: (result) =>
             setReprints((prev) => ({
@@ -1083,7 +1089,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             case 'day':
                 content = (
                     <DeskDay
-                        key={view.binding?.worker_id ?? 0}
+                        key={view.binding?.seat_id ?? 0}
                         code={code}
                         view={view}
                         onClose={closePane}

@@ -143,6 +143,7 @@ async def update_own_contacts(
                 admin_name=worker.full_name,
                 action_type="Профіль",
                 description=edited,
+                subject_worker_id=worker.id,
             )
         )
         # The actor is the subject: nobody did this to them, they did it

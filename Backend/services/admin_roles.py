@@ -36,6 +36,7 @@ from core.role_registry import (
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
+from core.stealth import is_unknown_to
 from core.timeutils import as_aware, now_kyiv
 from database.models import (
     AdminActionLog,
@@ -322,7 +323,7 @@ async def update_worker_role(
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     if not known_role(new_role):
@@ -403,6 +404,7 @@ async def update_worker_role(
             admin_name=current_user.full_name,
             action_type="Ролі",
             description=moved,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -483,7 +485,7 @@ async def change_worker_password(
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     # Yourself is a different action: POST /foreman/change-pin, in your own
@@ -523,6 +525,7 @@ async def change_worker_password(
                     f"Невдала спроба змінити пароль '{worker.full_name}' "
                     f"(№{worker.unique_code}) - поточний пароль невірний."
                 ),
+                subject_worker_id=worker.id,
             )
         )
         await db.commit()
@@ -559,6 +562,7 @@ async def change_worker_password(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=f"Змінив пароль '{worker.full_name}' (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -626,7 +630,7 @@ async def reset_worker_password(
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     if not has_supervisor_authority(current_user):
@@ -672,6 +676,7 @@ async def reset_worker_password(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=f"Скинув пароль '{worker.full_name}' (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -746,7 +751,7 @@ async def reopen_first_password_window(
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     # Your own, for the reason a reset refuses it. Your own password is
@@ -787,6 +792,7 @@ async def reopen_first_password_window(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=opened,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -851,7 +857,7 @@ async def clear_telegram_binding(
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     if not has_supervisor_authority(current_user):
         raise HTTPException(status_code=403, detail=TELEGRAM_CLEAR_RANK_REFUSAL)
@@ -873,6 +879,7 @@ async def clear_telegram_binding(
             admin_name=current_user.full_name,
             action_type="Паролі",
             description=cleared,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

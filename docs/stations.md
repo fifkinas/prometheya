@@ -434,7 +434,7 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   minSdk 28, target 34, one activity, `androidx.webkit` and nothing else. The pure logic —
   the plan clock, the message codec, the PIN door, the scanner test and its counters, the
   origin check and the load gate, the update offer, the restriction list, the floors, the
-  Wi-Fi card's state machine and the orders client — is the plain-Kotlin module
+  Wi-Fi card's state machine, the corner's seven taps and the orders client — is the plain-Kotlin module
   `kiosk-android/core`, tested on the JVM with no Android. The CI job is
   `.github/workflows/kiosk-android.yml` (`docs/ci.md`).
 - **The lock is Android's own.** The app is the Device Owner (`.AdminReceiver`), the lock-task
@@ -499,11 +499,19 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
 - **When things go wrong.** A failed main-frame load (a network error, an SSL error, a 5xx
   such as a deploy's 502) draws the native card «Немає зв'язку із сервером» with «Пробую ще
   раз о HH:MM:SS», retrying after 5 s, 15 s, then every 60 s; a tap on that line retries now.
+  **After one good load a lost server is no failed load**: the site's own service worker answers
+  `/station` from its cache, so the page comes up, says itself that it has no connection, and this
+  card is not drawn (A13-1, 24.12.2026). The card is for a tablet that never loaded the page and for
+  a broken certificate; the way to the Wi-Fi card is the corner (door 2 below).
   A renderer that dies is rebuilt. Five minutes without `alive` reload the page — armed only
   once the page has ever sent `alive`, so today's page, which does not know the shell, is
   never reloaded by it. The same 30-second watchdog relocks a door past its window and a
   tablet that is out of the lock task with no door open. The app is HOME: a crash or a
-  reboot comes back to it.
+  reboot comes back to it. After a crash Android shows what is left on the home screen, and once
+  door 1 was used that is the launcher; so the keep-alive service, which Android starts again by
+  itself a second or two later, opens the shell's screen (`KeepAliveService`, 24.12.2026). A shell that
+  crashes twice within a minute is not started again by Android (its own rule, not tried here): then
+  the Home button or a restart brings it back.
 - **The focus rule** (P-150 D1). The WebView takes the focus after every resume, every window
   focus and after the card closes, and a key that arrives while it is unfocused gives it the
   focus first.
@@ -555,8 +563,11 @@ tablet the shell does not own:
   (null below Android 12), `loc_on` the tablet's location switch.
 - **The server** takes `ap` and `battery_status` in any shape, stores neither and answers as before:
   «Т-17b» is their reader. Until then `services/tablet_shell.note_access_point` writes one info line
-  when a tablet's (`state`, `via`, `id`, `grant`, `loc_on`) differs from the last this process saw
-  for it («[ПРИСТРОЇ] tablet … access point: …»), never one per beat; «Т-17b» removes it.
+  when a tablet's (`state`, `via`, `id`, `grant`, `loc_on`) or its `battery_status` differs from the
+  last this process saw for it («[ПРИСТРОЇ] tablet … access point: … battery_status=…»), never one per
+  beat. A place gone (`access point: none`) or back and a kept one that passes an hour (`age`) are
+  changes too, so a night can be read from the log. A failed deploy prints the backend's last 80
+  lines without these (`deploy.yml`). «Т-17b» removes the line.
 
 `unlock` and `retire` left the codec in «Т-14a-2» (P-154 D2.1): any other call, those two
 included, is `unknown_call`.
@@ -674,17 +685,25 @@ key) can never replace a release one, nor the reverse.
 1. «Відкрити планшет на 10 хвилин» on the tablet's row → the order `open_tablet` on the
    shell's own route: the lock task and the status bar open, and an exact alarm relocks after
    the minutes asked (≤ 10). The restriction list stays on inside the window, but for the location
-   settings. **Home leaves the shell** («Т-14f», `core/OwnerActs.kt` `HomeDoor`, `OpenWindow`):
-   Android's bars are shown, the shell drops its persistent HOME, and only where Android then still
-   leads Home back to it, or would ask, is the system's launcher named instead. The end of the window, a reboot and
-   an update take HOME back, switch location on again and shut its settings; a shell started again
-   inside the window leaves all three as the window has them, and leaves the lock task Android puts
-   a fresh start into by itself (`if_whitelisted`). **Android 14 needs two things more** (the smoke
-   on API 34, 24.12.2026): it adds a copy of the shell's HOME preference at every boot and removes one
-   copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in Android 15), so the launcher's
-   preference outranks ours by its priority, and a shell that still gets the Home button in the window
-   or after «Зняти кіоск» passes it on to the launcher.
-2. With no server: seven taps on the version line of the «Немає зв'язку» card, then the
+   settings. **Home leaves the shell** («Т-14f», `KioskActivity.passHomeOn`): Android's bars are shown,
+   and the shell, still the persistent HOME, hands every press of the button on to the system's
+   launcher. HOME itself is never given away in the window, on any Android: a tablet restarted inside
+   it would otherwise show Android's desktop, unlocked, until the shell's boot receiver ran (24.12.2026).
+   The end of the window, a reboot and an update switch location on again and shut its settings; a
+   shell started again inside the window leaves the location settings open as the window has them and
+   switches location itself on again, and it leaves the lock task Android puts a fresh start into by
+   itself (`if_whitelisted`); a press of Home that starts the shell anew is passed on a second later, once
+   that lock is off. **Only «Зняти кіоск» names the launcher** (`core/OwnerActs.kt`
+   `HomeDoor.handOver`), where Android still leads Home back to the shell or would ask. **Android 14 needs
+   one thing more there** (the smoke on API 34, 24.12.2026): it adds a copy of the shell's HOME preference
+   at every boot and removes one copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in
+   Android 15), so the launcher's preference outranks ours by its priority, and a retired shell that
+   still gets the Home button passes it on.
+2. With no server: **seven quick taps in the screen's top left corner**, over any page (A13-1,
+   `core/CornerTaps.kt`: a square of 96 dp, three seconds, a tap elsewhere starts the count again;
+   nothing is drawn there, and the first six taps reach the page). They open the PIN box over the page,
+   and «Скасувати» gives the page back. The version line of the «Немає зв'язку» card opens the same box
+   by seven taps. Then the
    service PIN → **the shell's own Wi-Fi card** (P-154 D1.1), never Android's Settings: «Wi-Fi
    цього планшета», «Назва мережі», «Пароль мережі», «Показати пароль», «Мережа прихована»,
    «Підключити», «Закрити». WPA2-PSK, added by `addNetworkPrivileged` (Android 12+) or
@@ -696,7 +715,14 @@ key) can never replace a release one, nor the reverse.
    its name: the plant's own name typed with a wrong password overwrites the working entry,
    and typing the right password again is the repair. The PIN is checked against the
    record the shell's own route last delivered; five wrong tries close the door for five
-   minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. No
+   minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. A PIN whose
+   check ends after its box was closed opens nothing. An empty PIN is refused and is no try.
+   **Neither box stays open by itself**: the PIN's closes a minute after the last touch, the Wi-Fi card
+   after two, and a dark screen closes both. Typing on the touch keyboard counts as a touch (for five
+   minutes after the last finger on the card itself), a scan does not. What was typed is thrown away and
+   the page has the focus again. Over the card a scanner's Enter does
+   nothing, only a finger presses a button: before, its Enter walked to «Відкрити Wi-Fi…», and five scans
+   on a box left open were five wrong tries (25.12.2026). A scan made while a box is open is lost. No
    PIN ever set on the site — the door does not open. A found PIN can take one tablet off the
    plant's network and nothing else; the same door brings it back.
 3. «Зняти кіоск» → the order `retire_kiosk` → a native card over the page (P-154 D2.3) with
@@ -769,7 +795,19 @@ units, their ids written down; 4 a night on the screen plan, and what `ap` said 
 ten-minute window, what the location switch and «Точність геолокації» show; 6 «Захист акумулятора» at
 its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
 and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
-shell inside the window and returns to it after the end.
+shell inside the window and returns to it after the end; 9 restarted from the power menu inside the
+window, the tablet comes up with the shell and never shows Android's desktop; 10 carried
+to where no known Wi-Fi reaches (never the plant's own switched off, the tables work over it), seven taps in
+the top left corner open the PIN box over the page, and the Wi-Fi card joins a phone's hotspot;
+11 a restart with the scanner in the hub, and the scanner reads after it («Перезапустити USB» with the shell
+killed within its two seconds waits: the site has no such button yet and a release build closes adb);
+12 with the scanner in the hub, the touch keyboard comes up for the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
+taps over a working page, six scans, a minute without a touch: the box is gone and the next scan reaches
+the page (then the same with a scan into the Wi-Fi card, two minutes); and the PIN typed slowly on the
+touch keyboard, for longer than a minute: the box stays; 14 a long press on a word of the page, and each
+item of the menu that comes: does another app's screen open over the locked shell, and does «Back» return
+from it. 1.1.0 does not set `LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK`; the next APK tries it if a
+screen opens. Point 7 comes last in time: it takes the kiosk off.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -788,13 +826,34 @@ dark again by itself after the new version starts, then lit and locked at «on»
 checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, release = false)` names
 is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
-user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
+user`; S8 no `FATAL EXCEPTION` and no ANR for the package, but for the one race of Android's told below; S9 «Зняти кіоск» («Т-17a»): the order draws
 the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
-is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
-the lock task, the Home key leaves the shell, the location settings open, and after the end all of it
-back, also when the shell's process was killed inside the window. S10 runs before S9 and S8 last. For the smoke alone a debug build
+is written, the process killed, and the next start finishes it and leaves the lock task, three times over
+(a fresh start is locked by Android and told so a moment later: a retire finished in between left the tablet
+locked with no owner in run 40, 26.12.2026; the shell looks again after a second and every 30 s,
+`leaveStrayLock`). **That stuck lock was never met again**, by chance or by force, so nobody has seen the
+cure work on one: the cause is read in Android 14's `LockTaskController` and fits run 40's log, and 85
+retires cut short with the cure in place (runs 41 to 52) all ended unlocked, three more jobs' logs unread.
+S9 stays strict: the next stuck lock turns the run red. A tablet enrolled again over such a lock hears «not
+permitted» too, as its first `apply` came before the ownership and set nothing: the guard then sets the
+rules and keeps the lock (read in the code, not run). The line «in a lock task nobody permits: leaving it»
+is counted by check, and must be zero until the first cut: a kiosk that is on never leaves its lock this
+way (S11 holds it on for minutes, past two of those looks, and on API 34 turns
+`enable_device_policy_engine` off under it: Android then answers «not permitted» for the kiosk's own lock,
+and the cure's first form did let it go, runs 50 and 52; for 65 s it stays locked and the shell sets its
+rules again, once); S10 door 1's window («Т-14f»): out of
+the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
+after the end all of it back, also when the shell's process was killed inside the window; the shell killed
+after the window comes back by itself, locked; `adb reboot`
+inside a third window with the launcher in front brings up the shell alone, locked, and the launcher is
+never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser keep its page and stops
+answering, the shell started again shows the page with no server and no card, seven taps in the corner
+open the PIN box; six scans with Enter and an empty PIN count no try, a wrong PIN counts one; «Скасувати», a
+minute alone, two minutes alone on the Wi-Fi card behind the right PIN, and a dark screen over either each
+give the page back, and a digit typed then reaches it, in one process and locked all along (the plant's page comes from a service worker, which
+`http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
 `shell` fails if its origin, versionCode or network-security file moves. **Not provable there**, so
@@ -804,6 +863,24 @@ found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-
 so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
 a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
 shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
+**A crash that is Android's and not the shell's**: run 34 (25.12.2026, API 34) failed S8 with one
+`FATAL EXCEPTION` in the middle of the silent update (S6). Read from the run's logcat on 26.12.2026:
+the installer kills the shell, and because the shell is HOME, Android asks for it again at once, 26
+times in 0.7 s while the package is «currently frozen». The last of these starts got a process that
+still carried the old APK's path, already gone from the disk, so Android's own `handleBindApplication`
+fell with a `NullPointerException` on `Resources.getConfiguration()`: no class of ours was loaded, so
+no code of ours can guard against it. Android started the next process 36 ms later and the new version
+was on the glass 1.1 s after the crash. Android then also clears the package's preferred activities;
+the shell stays HOME, because the device owner's persistent preference is another list. The updater
+installs only while the screen is dark or the table is free, and `no_system_error_dialogs` hides
+Android's box, so nobody is stopped at work by it.
+53 silent updates in a row on API 34 (run 36) did not repeat it. Giving HOME away for the update is
+no cure: it shows Android's desktop, and Android 14 keeps old copies of the preference. So S8
+lets exactly this through, once a run (`replaced_home_race` in `smoke_stub.py`): the old path unknown to
+the class loader and refused as an asset path, the path the update had just replaced, that exception in
+`handleBindApplication` with none but Android's own frames; and then a new process from the new APK, on
+the glass within five seconds, with S6 green, which reads the version and HOME from the device. It prints
+«SEEN: Android's own race» and the crash whole. Anything else, or the same twice, is red and a defect to cure.
 
 ### The tablets' screens («Т-13»)
 
@@ -1055,11 +1132,11 @@ P-10 (decided on Fable 30.10.2026) replaces the two-scan flow above with one cod
 
 **What the station screen says** (`features/stations/StationLoginQrCard.tsx`, `hooks/useStationLoginQr.ts`): the free tile «Стіл «{label}» вільний» / «Сісти за стіл з телефону» / «Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл. Першого разу телефон попросить ваш номер. Без телефона — прикладіть бейдж до сканера столу або натисніть «Увійти паролем».»; the header window «Сісти за цей стіл з телефону» / «Наведіть камеру телефона на код. Якщо стіл зайнятий, телефон запитає, чи пересісти.»; under the code «Код оновлюється сам». A `table_qr_error` puts the server's sentence where the code would be. After a seat: «Вхід виконано — {ім'я} за столом», or «Вхід виконано — ви за столом» for a hidden worker, for six seconds — in the header's strip, since the taken table has folded the tile away.
 
-**What the phone says** (`MobileAuth/MobileAuth.tsx` → `features/workplace/TableSeatScreen.tsx`): the scan opens `/?session=<sid>`. A live cookie is seated by `/auth/check` itself; without one the form asks for the number and `/auth/login` signs in and seats in one call. Then «Ви за столом «{label}»» with «Сканування на цьому столі зараховуються вам.» and «Відкриваємо ваш кабінет…», and the cabinet opens on «Стіл» 1.5 s later (or at «Відкрити кабінет»). An occupied table names the person first and offers «Пересісти сюди» — the same code again with `displace` and `expected_occupant_id`, within the code's claim window; «Скасувати» leaves the person signed in, not seated, with the move still one press away. Refused, used or gone: the server's sentence as it came, «Ви увійшли в систему, але стіл не зайняли.» and «Відкрити кабінет». A code the server will not take at all (401/409 before sign-in) is said over the form, not as a toast.
+**What the phone says** (`MobileAuth/MobileAuth.tsx` → `features/workplace/TableSeatScreen.tsx`): the scan opens `/?session=<sid>`. A live cookie is seated by `/auth/check` itself; without one the form asks for the number and `/auth/login` signs in and seats in one call. Then «Ви за столом «{label}»» with «Сканування на цьому столі зараховуються вам.» and «Відкриваємо ваш кабінет…», and the cabinet opens on «Стіл» 1.5 s later (or at «Відкрити кабінет»). An occupied table names the person first and offers «Пересісти сюди» — the same code again with `displace` and `expected_seat_id`, within the code's claim window; «Скасувати» leaves the person signed in, not seated, with the move still one press away. Refused, used or gone: the server's sentence as it came, «Ви увійшли в систему, але стіл не зайняли.» and «Відкрити кабінет». A code the server will not take at all (401/409 before sign-in) is said over the form, not as a toast.
 
 - **The station asks** `{action:'get_table_qr'}` on its `/ws` — on every open, every `refresh_ms` (30 000) and at once on `qr_claimed` or `auth_success` — and draws `/?session=<sid>` from `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the kiosk cookie's `tbl` (else the socket's one `station:<code>` topic), never the page's word: a frame naming another table answers `{type:'table_qr_error', message:'Ця станція прив'язана до іншого стола — оновіть сторінку'}`, and a station that knows no table `«Станція не знає свого стола — оновіть сторінку або прив'яжіть її в «Пристроях»»`. The LAN and kiosk-cookie gates are `get_qr`'s.
 - **The first phone that opens it** makes the server send `{type:'qr_claimed', session_id}`: draw the next code now.
-- **A seat** arrives as `auth_success` with `seated: true` and `workplace_code` (the name blank for a hidden worker, as before): «Вхід виконано — {ім'я} за столом» for six seconds, then the next code. A refused phone (occupied, «present today», the table's own rule) sends the station nothing.
+- **A seat** arrives as `auth_success` with `seated: true` and `workplace_code` (the name and, since «Ж-15c», `worker_id` blank for a hidden worker): «Вхід виконано — {ім'я} за столом» for six seconds, then the next code. A refused phone (occupied, «present today», the table's own rule) sends the station nothing.
 - **The phone's side** — `/auth/check`, `/auth/login`, `/production/bind` with `session_id`, the refusals and «present today» — is `docs/auth.md`, «The table's one code».
 - **The sticker `/w/<code>` stays** as the fallback: its bind needs a device proved at a table today (`require_floor_proof`), so a phone that has not scanned a screen's code today hears «Спочатку відскануйте код зі столу — так завод бачить, що ви тут». A dead screen is a dead scanner too — the badge and the PIN are that case's doors, and a PIN or badge session is born proved at its table.
 
@@ -1129,6 +1206,11 @@ day plan) hands it back, and the same card takes the right table on any kiosk.
   the same «Стіл «{label}» зайнятий» step as the PIN (`StationOccupiedModal`,
   shared), «Пересісти сюди» sends the badge again with the occupant's id, and
   the step forgets the badge after 60 seconds untouched.
+- **With the station offline** the badge is refused at once with «Немає мережі:
+  нічого не надіслано…» and the refusal tone, and is never kept («АУ-1»,
+  24.12.2026). Paused, it used to block every later badge at that table and
+  take the table by itself when the link returned. Unlike a scan it has no
+  outbox: who sits here is true now or not at all.
 - **Freeing the table by badge («КЯ-7», 25.10.2026) — two steps, never one.**
   The holder's own badge at the table they hold answers `held`, «Ви вже за
   цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с.», and
@@ -1174,15 +1256,15 @@ The shift lead plans the day on «Розподіл» (the personnel board, rank 
 - **A reserved table somebody holds is never displaced by a scan of somebody else.** A scanner the card does not name, or anybody while one of the card's own people sits there, reads «За столом «{label}» зараз працює {ПІБ} (з {HH:MM}). Пересадити може керівник зміни — з панелі або з плану на день» (`code: table_reserved_occupied`), with or without `displace`; there is no «Пересісти сюди». The one exception is the plan's own purpose (the «И-6» review): a person the card names, arriving at his table while somebody it does not name sits there — a stranger who sat down before the plan was saved, or one the foreman seated — gets the ordinary `occupied` answer and «Пересісти сюди» with its warning. The two ways to move a person: the foreman's seat from the panel («Р-18», `seat_worker` → `seated_by`, which passes the plan entirely) and an edit of the day's plan. A table whose card says «Будь-хто» keeps today's self-displace with its warning, and the occupant's own re-scan stays idempotent everywhere. (Decision 4's leader's badge is deferred with the badges, 11.10.2026.)
 - **The plan reaches the table in seconds.** `rule_for` caches each (day, table) rule in Redis for 30 s under a version: `day_plan:ver:<YYYY-MM-DD>` (INCRed after a save of that day's own document, kept three days) and `day_plan:ver:default` (after a save of «Типовий план» or of the hall's scheme, which reach every day), both carried in the rule's key, so a read that raced a save writes under a version nobody reads any more and the old entries expire by their TTL (the «И-6» review: the scan-and-delete it replaced could be overwritten stale for 30 s). A cached entry of a shape from before a deploy is dropped and the board read. Every save signals `station:<code>` with reason `plan` for each table whose rule changed — only when the saved document is the one the floor runs on today. No Redis → the document is read (one JSONB row).
 - **The screen says it before anybody scans.** `GET /production/station/{code}` and the phone's `GET /production/workplace/{code}` carry `plan` (`people` with name, `post_label` and photo version — never the payroll number, since the «И-6» review —, `posts` as labels, `note`, the containing frame's label for display, `reserved`, and since «Р-27n» `seated_by`: the saver of today's own plan, only when that copied name is exactly one person on the floor and nobody hidden or archived carries it — never for the standing plan), null for an open table with no note. The station's free table draws the planned person large on its tile since «Р-27n» (above, «The free screen and the planned person»); its header adds «Сьогодні цей стіл — для: {посади}», and «Сьогодні за цим столом: {ПІБ}» only where the tile is not up; the phone's table screen draws the same with the face, and a phone at a reserved occupied table sends `/bind` for the refusal instead of opening the displace dialog. The cabinet's table list (`tables_for`) refuses by the plan without a name — «Стіл закріплено за іншою людиною» (the «И-6» review: the list reaches every signed-in phone); the single table's `/bind` refusal keeps the names, and a post rule keeps its labels.
-- **Neither view carries the occupant's payroll number** («И-6h», 23.10.2026). The station's `binding` and the phone's `occupant` (and `/bind`'s answer, and the panel's table list — one `bound_worker_dict`) are `worker_id`, name, post label, photo version and `bound_at`: the number is half of the table-PIN login and is issued in sequence. A phone recognises its own seat by `worker_id` against `worker_pk`, the card's own id that `/auth/check`, `/auth/login` and `/foreman/check-session` answer beside the payroll number and the auth store keeps as `workerId`.
+- **Neither view carries the occupant's payroll number** («И-6h», 23.10.2026). The station's `binding` and the phone's `occupant` (and `/bind`'s answer, and the panel's table list - one `bound_worker_dict`) are `seat_id` (the sitting's own key, `docs/auth.md` «A sitting has its own key»), `worker_id`, name, post label, photo version and `bound_at`: the number is half of the table-PIN login and is issued in sequence. A phone recognises its own seat by `worker_id` against `worker_pk`, the card's own id that `/auth/check`, `/auth/login` and `/foreman/check-session` answer beside the payroll number and the auth store keeps as `workerId`.
 
 ## Stealth on the hall screens («И-6j», «В-29», 24.10.2026)
 
-A hidden person (`workers.is_hidden`), or an archived one the 23:50 close has not released yet, can still sit at a table. Four surfaces would name him to whoever looks, and each now goes through `core/stealth.py` — `HIDDEN_NAME` («приховано»), `sees_hidden(viewer)` (= `has_supervisor_authority`, «Керівник зміни» and up) and `mask_person(viewer, worker)`; the warehouse and «Доступи» import the same two names, so there is one gate and one word.
+A hidden person (`workers.is_hidden`), or an archived one the 23:50 close has not released yet, can still sit at a table. Several surfaces would name him to whoever looks, and each now goes through `core/stealth.py` — `HIDDEN_NAME` («приховано»), `sees_hidden(viewer)` (= `has_supervisor_authority`, «Керівник зміни» and up) and `mask_person(viewer, worker)`; the warehouse and «Доступи» import the same two names, so there is one gate and one word.
 
 - **Who reads the name.** The person himself and a supervisor read the real name, post and photo. Everybody else reads «приховано» with no post and no photo. `worker_id` is kept on every surface: the phone's «is this me» compares it with `worker_pk` («И-6h»), and an id names nobody without a read the stranger is not allowed. No payroll number anywhere, as before.
-- **The four surfaces.** (a) `/bind`: the plain `occupied` answer's `occupant` is masked; the reserved table's refusal (`table_reserved_occupied`) for a concealed holder is «Стіл «{label}» зайнятий. Пересадити може керівник зміни — з панелі або з плану на день» — no name and no time, in the `SEAT_NOBODY` style. (b) `station_view.binding`: the station has no viewer, so a concealed occupant is «приховано» on the wall, his own table included. (c) `tables_for` (the cabinet's list): held entries masked unless the entry is the reader's own or the reader `sees_hidden`. (d) `phone_workplace.occupant`: the same rule.
-- **What stays as it was.** The panel's table list (`list_workplaces`, `VIEW_PRODUCTION`) and the panel's seat answer name every occupant; the personnel canvas (`day_plan.on_the_floor`, rank ≥ 5) is unchanged. The frontend draws what the server sends — masking there would still let the name leave the server.
+- **The surfaces.** (a) `/bind` and the panel's seat: the plain `occupied` answer's `occupant` is masked for whoever reads it - the actor at the panel (`seated_by`), else the person sitting down; the reserved table's refusal (`table_reserved_occupied`) for a concealed holder is «Стіл «{label}» зайнятий. Пересадити може керівник зміни — з панелі або з плану на день» — no name and no time, in the `SEAT_NOBODY` style. (b) `station_view.binding`: the station has no viewer, so a concealed occupant is «приховано» on the wall, his own table included. (c) `tables_for` (the cabinet's list): held entries masked unless the entry is the reader's own or the reader `sees_hidden`. (d) `phone_workplace.occupant`: the same rule. Since «Ж-15c» (24.12.2026) also (e) the panel's table list, `list_workplaces(db, reader)`: `VIEW_PRODUCTION` opens it below the gate; (f) a scan at the table: «Зараховано: приховано.», with the event's `worker_name` and `credited` masked, a replayed answer too, while «Брак» sent from the holder's own cabinet names him to himself; (g) `station_view.last_scan`: the word, with `seat_id` still saying the pack is of this sitting.
+- **What stays as it was.** The panel's release answer names nobody (`release_table`: the table alone), and the journal's lines keep the real name; the personnel canvas (`day_plan.on_the_floor`, rank ≥ 5) is unchanged. The frontend draws what the server sends — masking there would still let the name leave the server.
 - **The table read is counted per person.** `GET /production/workplace/{code}` carries `RateLimit("workplace_view", 240, 600)` keyed by the signed-in person (`cookie_worker_subject`; the hall shares one NAT, so an address limit would be the whole plant's). The phone polls one table a few times a minute and a foreman walking the hall opens perhaps thirty in ten minutes; 240 is four times that. The 241st read answers 429 «Забагато запитів до столів — зачекайте хвилину». It stops one account scraping the hall's seating; a signed-in person on the LAN may still look at any one table, as the hall itself shows who sits where.
 
 ## The cabinet on the table's screen («Т-2a»)
@@ -1311,13 +1393,14 @@ The page side lives in `features/stations/scanOutbox.ts` (the store and the flus
 
 - **The row.** IndexedDB key `scan_outbox` (idb-keyval), one array: `{client_id, serial, workplace_code, source, kind: 'scan'|'test-result', scanned_at, enqueued_at, attempts, next_try_at, last_error}`, plus the verdict fields of a ВТК decision and `chain_attempts` once the chain rule has answered. `client_id` (`crypto.randomUUID`) and `scanned_at` are minted at the beep, before the first request; every send, the first and each retry, adds its own `sent_at`. At 3 000 rows (`OUTBOX_CAP`, «СК-56», P-236a; 500 before 18.12.2026) a new beep is refused on the screen with «Черга повна (3 000) - зупиніться і покличте бригадира» and nothing already held is dropped. The shape stays one value, rewritten whole on each beep: the laptop reference (18.12.2026: Node 24, fake-indexeddb 6.2.9, 3 CPUs) is one append at 3 000 rows, about 950 KB, in a median of 12-18 ms and a p90 of about 25 ms, and the SM-X200 bench must show the same write under 50 ms. An IndexedDB that cannot write is a red line, never a silent loss.
 - **What is kept.** `isRetriable` (`api/client.ts`): a `NetworkError` (the fetch threw, or the 8 s `SCAN_TIMEOUT_MS` ran out) or any 5xx — 502/503/504 from nginx while the backend is down, and the app's own 500. Every 4xx is the server's answer and is shown red at once, as before; a 429 too. While the server is known to be down (`downSince`), a new beep is kept at once without a request, so a burst does not wait 8 s per scan.
+- **Offline by the device's own word** («АУ-1», 24.12.2026). React Query's default `networkMode: 'online'` holds a mutation while the browser reports offline and never calls its function. So from 31.10.2026 a beep made with the device's own network down, the very outage the outbox was built for, never reached `deliver`: the last answer stayed on the screen, IndexedDB got no row, «Черга» stayed at 0, and a reload lost the scan for good. A scan that did go out when the link returned carried the time of sending as the time of the beep. The scan mutation of every bench (assembly, weld and solder, testing, packing) names `networkMode: 'always'`: the request fails at once, `deliver` keeps the row with the beep's own moment, and the person reads «Збережено на цьому пристрої». A `deliver(` outside a mutation that says so fails `offlinePresses.test.ts`.
 - **The flush.** FIFO, one request at a time, one flusher per page (`startOutboxFlusher`, refcounted): on `online`, every 10 s while rows wait, after every live success and when the page becomes visible. A row with a future `next_try_at` is skipped, not moved. The pass stops at the first retriable failure. A 2xx or `replayed: true` removes the row and turns its line green; a kept refusal (`{detail, replayed: true}`) or any other 4xx removes it, turns it red and lists it under the tile; `code: 'chain_wait'` keeps it with `next_try_at` = now + `retry_after` and the line «Чекає на попередній етап — спробує ще раз через 60 с (спроба N)»; a 429 keeps it for 60 s, because the server looked at nothing.
 - **Beat before flush.** A pass starts only after the page's beat (`useStationBeat` on a PC, `useTabletBeat` on a tablet, both registered through `setOutboxBeat`) has been answered 2xx — the server believes a device time only inside a silence a beat has closed (the evidence above). A beat answered less than 60 s ago with no failure since is enough; a failed beat ends the pass.
 - **What the person sees.** A kept scan's line is amber, never green: «Збережено на цьому пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться», with the accepted sound and no flash. The header says «Черга: N» and «Сервер недоступний з HH:MM». The flush's answer replaces that same line when it is still on screen: green «Записано о HH:MM (надіслано HH:MM)», or «(час сервера)» when `time_corrected`; red with the kept sentence. A row the chain rule has kept waiting for more than 24 h reads «не прийнято» — the server refuses it for good after a day. Under the tile the list «На цьому пристрої чекає N сканів» names up to five rows with their state, and an assembly batch shows a held pack as «Очікує».
 - **The device panel** (D10-4, no backend change): the seated PC beat sends `outbox` = the rows held and `clock_drift_seconds` = the latest scan answer's `drift_seconds` (0 until one has answered). While anything is held it also sends `outbox_ids` — the held scans' `client_id`s in FIFO order, at most 500 (P-32 amendment 4, 31.10.2026): the server binds a backdated bench time to the ids declared at or after the beat that closed the silence (the declaration, above). Every scan names the beating device (`device_id`, registered with `setOutboxBeat(beat, pcDeviceId())`; the tablet registers its own id, which declares nothing); with no beat registered no id is sent and no queued time is believed.
 - **The long queue** («СК-56», P-236a, 18.12.2026). From 500 held rows (`OUTBOX_WARN_AT`) the header strip and the desk notice stand a yellow line with a warning mark: «Сервер не відповідає: у черзі N сканів. Працюйте далі і покличте бригадира» while the server is silent, «Зв'язок є, черга відправляється: у черзі N сканів. Працюйте далі» while it drains. The flush sends at most 400 rows per 10 minutes (`FLUSH_PER_WINDOW`), below the scan rate limit of 600 per 10 minutes per table, so live beeps keep their room while 3 000 drain (about 75 minutes for a full queue); a PC beat names at most the first 500 held ids (`DECLARE_MAX`, the server's `max_length`), and 400 rows a window keeps every replayed row among them. The drain's summary «Відправлено з черги: прийнято N, відхилено M» and every refused row (serial, time, the server's sentence) stay under the tile until «Прочитано», kept in IndexedDB under `scan_outbox_replay` because the page may reload for a new build the moment the queue empties; a short clean drain (under 500, nothing refused) leaves no summary. The server keeps every refusal in `scan_refusals` («КЯ-2») as before. At start the station asks `navigator.storage.persist()`; the answer of `persisted()` is on the PC's service line («сховище: постійне / звичайне») and rides every beat as `storage_persisted`, shown on «Пристрої» for PC pages and tablets. The tablet beat also says `outbox` (kept in memory like the lock line, no column), shown as «У черзі на планшеті: N», and «Зняти кіоск» is refused while it is above nought, since a retired tablet is reset next and a reset takes the queue. No web path clears `scan_outbox`: sign-out clears the query cache only, the update reload waits for an empty queue, and our shell's in-place update keeps the WebView's data.
-- **The build** («СК-21», the client half): `useStationChannel` hands `build_id` from `subscribed` and every `ping` to `appUpdate.noteServerBuild`; a build other than `bundleVersion()` asks the worker to look for the update at once (at most every 10 s), and Ю-7's safe-moment rule applies it. `isSafeToReload` is false while the outbox holds a row, even on a hidden tab; the outbox reaching 0 re-reads the rule.
-- Pinned by `scanOutbox.test.ts`, the three station tests, `StationHeader.test.tsx`, `useStationBeat.test.tsx`, `useStationChannel.test.tsx` and `appUpdate.test.ts`.
+- **The build** («СК-21», the client half): `useStationChannel` hands `build_id` from `subscribed` and every `ping` to `appUpdate.noteServerBuild`; a build other than `bundleVersion()` asks the worker to look for the update at once (at most every 10 s), and Ю-7's safe-moment rule applies it. `isSafeToReload` is false while the outbox holds a row, even on a hidden tab; the outbox reaching 0 re-reads the rule. Since «АУ-1» an open write holds a hidden tab as well: a scan still being answered is not in the outbox yet.
+- Pinned by `scanOutbox.test.ts`, `offlinePresses.test.ts`, the four station tests, `StationHeader.test.tsx`, `useStationBeat.test.tsx`, `useStationChannel.test.tsx` and `appUpdate.test.ts`.
 
 ### «Готово» twice at ВТК («СК-22»)
 
@@ -1331,7 +1414,7 @@ Seven ways a table's credit could go to the wrong person, closed before the pilo
 - **Parting with somebody frees their table.** `admin_archive.archive` revokes the sessions, bumps `token_version` **and** closes the open binding (`release_for_worker`, reason `left`). `_credited_worker` reads the table's open binding and never looks at `archived_at`, so without that line a person archived at eleven in the morning went on being credited for every scan at their table until 23:50. The station session opened by that seat ends with it.
 - **Switching a table off frees whoever is standing at it.** Until «О-4» this direction was refused while a table was held; now `update_workplace` closes the open binding with the reason `retired` and ends the station session that seat opened, in the same transaction — so no binding outlives its table, and nothing at an inactive table goes on being credited. The panel asks before spending the seat: the question and the journal line are under «Changing one» above.
 - **A retired table prints no sticker** — likewise, under «One table's own sticker».
-- **The wall says whom it drew.** The station screen has no session of its own, so «Друк N етикеток» sends `expected_worker_id` — the person the page was drawn for. A table that changed hands since is answered rather than credited to the newcomer: «За столом тепер {ПІБ}. Оновіть сторінку і надрукуйте знову.», or «Стіл уже нікому не закріплений. Оновіть сторінку і надрукуйте знову.» when the seat was freed. A wall that drew a **free** table and found somebody bound by the time the button was pressed still mints for them — the harmless direction of the race, and the same rule `BindBody.expected_occupant_id` already follows. The phone needs none of this: its session **is** the binding.
+- **The wall says whom it drew.** The station screen has no session of its own, so «Друк N етикеток» sends `expected_seat_id` - the sitting the page was drawn for (a page from before «Ж-15c»: `expected_worker_id`, the person's id). A table that changed hands since is answered rather than credited to the newcomer: «За столом тепер {ПІБ}. Оновіть сторінку і надрукуйте знову.» («За столом тепер інша людина. …» when the wall may not name the newcomer), or «Стіл уже нікому не закріплений. Оновіть сторінку і надрукуйте знову.» when the seat was freed. A wall that drew a **free** table and found somebody bound by the time the button was pressed still mints for them - the harmless direction of the race, and the same rule `BindBody.expected_seat_id` already follows. The phone needs none of this: its session **is** the binding.
 - **A restart across 23:50 does not lose the close.** `close_open_bindings` has an hour of misfire grace against APScheduler's default of one second. Released at 23:52 or at 00:40 it means the same thing: nothing reads `released_at` scoped to a day.
 - **A server that was off all night catches up at boot.** `close_stale_bindings` runs once in the lifespan and closes every binding whose `bound_at` is before today's 06:00 Kyiv, with the same `shift_end` reason — this *is* the shift end, caught up late. Today's bindings are kept, so a deploy in the middle of a shift leaves the floor exactly as it was. A failure here is logged («[СИСТЕМА] Столи минулої зміни не звільнено: …») and never stops the boot: the floor works with yesterday's rows open, a dead backend does not.
 
@@ -1410,7 +1493,7 @@ Built 07.11.2026 from the owner's approved pictures (S2 and the batch-fill clip 
 
 On 28.11.2026 a person refused twice left a1_0 by taking another table; the tablet kept the working screen with no code, and when the next person sat down three minutes later it played the first person's red card again. Two causes. `StationWorkArea` returned a different tree for a free and a held table, so `LastScanFeedback` was remounted on the change and replayed the sound and the flash of the answer it still held; and the work screens kept that answer (`feedback`) across the binding change, while the free tile shows only when there is no answer. The server was not at fault: `bind_worker` already notifies `station:<previous code>` on a move, and the page refetched — it drew the new binding over the old person's state.
 
-The rule now (`features/stations/sitting.ts`): a sitting is the binding itself, `worker_id@bound_at`, so a person who leaves and sits back down is a new one. Every change — somebody → nobody, nobody → somebody, A → B — clears, while rendering, what belonged to the person: the answer and its card, the page's flash, the open pane (pick, order, battery), «Брак»'s dialog, the testing bench's defect form, and the scanner's last burst word. An answer that arrives after its sender left is dropped (`isCurrent`), so nothing is shown or heard for a card that is not on screen. The table's last scan is drawn only when the person sitting made it during this sitting (`scanOfSitting`). What belongs to the table survives: a label run printing, the printer line, the lock. `StationApp.sitting.test.tsx` holds one case per change.
+The rule now (`features/stations/sitting.ts`): a sitting is the binding itself, by its own number (`seat_id` since «Ж-15c», 24.12.2026; `worker_id@bound_at` before), so a person who leaves and sits back down is a new one, and two hidden people one after another are two. Every change — somebody → nobody, nobody → somebody, A → B — clears, while rendering, what belonged to the person: the answer and its card, the page's flash, the open pane (pick, order, battery), «Брак»'s dialog, the testing bench's defect form, and the scanner's last burst word. An answer that arrives after its sender left is dropped (`isCurrent`), so nothing is shown or heard for a card that is not on screen. The table's last scan is drawn only when the person sitting made it during this sitting (`scanOfSitting`: the server says so with `last_scan.seat_id`). What belongs to the table survives: a label run printing, the printer line, the lock. `StationApp.sitting.test.tsx` holds one case per change.
 
 ### The product's picture is large, and a press opens it on the whole glass («Р-27x», P-212, 14.12.2026)
 

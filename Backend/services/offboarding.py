@@ -59,6 +59,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.role_registry import management_roles
 from core.security import permissions_for
+from core.stealth import is_unknown_to
 from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -302,8 +303,8 @@ async def open_checklist(
         workspace_admin.normalise(worker.email) != workspace_admin.subject()
     ):
         email = workspace_admin.normalise(worker.email)
-        # A hidden person's address is not written into a line every holder
-        # of the right reads; the button still finds it on the card.
+        # A hidden person's address is not stored in the title at all; the
+        # one of somebody hidden later is left out at the reading (`title_for`).
         title = (
             GOOGLE_TITLE_HIDDEN if worker.is_hidden is True else GOOGLE_TITLE.format(email=email)
         )
@@ -709,6 +710,18 @@ def _automatic(
     return None, None
 
 
+def title_for(step: OffboardingStep, leaver: Worker | None, *, visible: bool) -> str:
+    """The step's title as this reader may read it («Ж-15c»).
+
+    The stored title of a `google` step carries the leaver's address, and a
+    person can be hidden after the checklist was written: whether the address
+    is said is decided at the reading, never by what was stored. Every place
+    that shows a title to somebody asks here.
+    """
+    masked = not visible and (leaver is None or leaver.is_hidden is True)
+    return GOOGLE_TITLE_HIDDEN if step.kind == "google" and masked else step.title
+
+
 async def _email_provenance(db: AsyncSession, leaver: Worker, *, visible: bool) -> dict[str, Any]:
     """Who last changed this person's e-mail and when — the newest journal line, or nothing.
 
@@ -739,14 +752,15 @@ async def _email_provenance(db: AsyncSession, leaver: Worker, *, visible: bool) 
         return {"changed_by": None, "changed_at": None}
     changed_by = row.actor_name
     if not visible:
-        hidden_self = leaver.is_hidden is True and row.actor_name == leaver.full_name
+        actor_name = (row.actor_name or "").strip()
+        hidden_self = leaver.is_hidden is True and actor_name == str(leaver.full_name).strip()
         hidden_other = (
             hidden_self
             or (
                 await db.execute(
                     select(
                         exists().where(
-                            Worker.full_name == row.actor_name, Worker.is_hidden.is_(True)
+                            func.btrim(Worker.full_name) == actor_name, Worker.is_hidden.is_(True)
                         )
                     )
                 )
@@ -824,7 +838,7 @@ async def _shape(
         by_list.setdefault(step.offboarding_id, []).append(
             {
                 "id": step.id,
-                "title": step.title,
+                "title": title_for(step, leaver, visible=visible),
                 "kind": step.kind,
                 "status": step.status,
                 "note": step.note,
@@ -897,7 +911,12 @@ async def worker_checklists(
     A MANAGE_ACCESSES holder reads them whole; anybody else reads only the
     steps assigned to them, and an empty list when there are none — so the
     card can ask for every person it opens without a refusal to explain.
+    A hidden leaver below the stealth gate is that empty list too («Ж-15c»):
+    the route is about one person, and a row «приховано» answered that the
+    number is somebody's. `checklists`, the worklist, keeps the row.
     """
+    if is_unknown_to(viewer, await db.get(Worker, worker_id)):
+        return []
     rows = await db.execute(
         select(Offboarding)
         .where(Offboarding.worker_id == worker_id)
@@ -954,6 +973,7 @@ async def close_settled_doors(db: AsyncSession, moment: datetime) -> int:
                 description=(
                     f"{journal_name(person)}: прохід у Hik-Connect закрито (звірка {_short(since)})"
                 ),
+                subject_worker_id=offboarding.worker_id,
             )
         )
         closed_lists.append(offboarding.id)
@@ -1012,7 +1032,8 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
             continue
         lines = [f"<b>Офбординг: прострочені кроки - {len(steps)}</b>", ""]
         lines += [
-            f"• {escape_html(leaver_name(person, who))} - {escape_html(step.title)} "
+            f"• {escape_html(leaver_name(person, who))} - "
+            f"{escape_html(title_for(step, person, visible=sees_hidden(who)))} "
             f"(строк {_short(step.due_at)})"
             for step, person in steps
         ]
@@ -1030,7 +1051,8 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
             continue
         summary = [f"<b>Офбординг: прострочено кроків - {len(overdue)}</b>", ""]
         summary += [
-            f"• {escape_html(leaver_name(person, reader))} - {escape_html(step.title)}; "
+            f"• {escape_html(leaver_name(person, reader))} - "
+            f"{escape_html(title_for(step, person, visible=sees_hidden(reader)))}; "
             f"відповідає {escape_html(leaver_name(who, reader))} (строк {_short(step.due_at)})"
             for step, person, who in overdue
         ]

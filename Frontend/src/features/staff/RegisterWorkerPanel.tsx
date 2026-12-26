@@ -203,7 +203,9 @@ export default function RegisterWorkerPanel({
         Record<
             number,
             | { status: 'saving' }
-            | { status: 'saved'; version: number; crop: PhotoCrop }
+            // `crop` null: somebody changed the picture since, and this row
+            // cannot say what the new one is («Ж-16d»). Its card can.
+            | { status: 'saved'; version: number; crop: PhotoCrop | null }
             | { status: 'failed'; error: string; file: File }
         >
     >({});
@@ -305,12 +307,12 @@ export default function RegisterWorkerPanel({
 
     // The same act as the card's «Кадрування», an hour earlier: the server
     // centres the face on its own reading of the silhouette, and this list is
-    // where HR is already looking at the result. The editor closes on save and
-    // the toast reports the outcome — the row keeps showing the old frame for
-    // the second the request takes, which is the truth.
+    // where HR is already looking at the result. The editor closes once the
+    // server took the crop, and prints a refusal itself; the row keeps showing
+    // the old frame until then, which is the truth.
     const recrop = useMutation({
-        mutationFn: ({ id, box }: { id: number; box: PhotoCrop }) =>
-            adminApi.recropWorkerPhoto(id, box),
+        mutationFn: ({ id, box, version }: { id: number; box: PhotoCrop; version: number }) =>
+            adminApi.recropWorkerPhoto(id, box, version),
         onSuccess: (result, { id }) => {
             setPhotoState((prev) => ({
                 ...prev,
@@ -319,7 +321,8 @@ export default function RegisterWorkerPanel({
             refetchEverywhere();
             toast.success('Кадр збережено');
         },
-        onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
+        // Another photograph may be on the card by now («Ж-16d»).
+        onError: refetchEverywhere,
     });
 
     const { data: directory, isLoading: specsLoading } = useQuery({
@@ -765,7 +768,7 @@ export default function RegisterWorkerPanel({
                                     </span>
                                     <Badge tone="success">№ {w.unique_code}</Badge>
 
-                                    {state?.status === 'saved' && (
+                                    {state?.status === 'saved' && state.crop && (
                                         <Button
                                             type="button"
                                             variant="ghost"
@@ -814,19 +817,35 @@ export default function RegisterWorkerPanel({
                     // while the editor was open bumps the version, and the
                     // frame fetched must be the one the row shows.
                     const saved = photoState[cropping.id];
-                    if (saved?.status !== 'saved') return null;
+                    if (saved?.status !== 'saved' || !saved.crop) return null;
+                    const close = () => {
+                        setCropping(null);
+                        const { error, variables } = recrop;
+                        if (
+                            variables?.id === cropping.id &&
+                            error instanceof ApiError &&
+                            error.code === 'photo_changed'
+                        ) {
+                            setPhotoState((prev) => ({
+                                ...prev,
+                                [cropping.id]: { ...saved, crop: null },
+                            }));
+                        }
+                    };
                     return (
                         <PhotoCropEditor
                             isOpen
-                            onClose={() => setCropping(null)}
+                            onClose={close}
                             sourceUrl={workerPhotoSourceUrl(cropping.id, saved.version)}
                             initialCrop={saved.crop}
                             name={cropping.full_name}
-                            isSaving={recrop.isPending}
-                            onSave={(box) => {
-                                recrop.mutate({ id: cropping.id, box });
-                                setCropping(null);
-                            }}
+                            onSave={(box) =>
+                                recrop.mutateAsync({
+                                    id: cropping.id,
+                                    box,
+                                    version: saved.version,
+                                })
+                            }
                         />
                     );
                 })()}

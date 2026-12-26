@@ -16,6 +16,7 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.permissions import Permission
+from core.stealth_floor import forget_hidden
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Worker
@@ -50,7 +51,7 @@ async def expire_stealth() -> None:
                 return
 
             names = [full_name for _, full_name, _ in expired]
-            for _, full_name, until in expired:
+            for worker_id, full_name, until in expired:
                 db.add(
                     AdminActionLog(
                         admin_name="Система",
@@ -59,6 +60,7 @@ async def expire_stealth() -> None:
                             f"Автоматично знято стелс-режим з '{full_name}': "
                             f"термін дії закінчився {until.isoformat()}"
                         ),
+                        subject_worker_id=worker_id,
                     )
                 )
             # One UPDATE for the whole set rather than a write per instance: the
@@ -79,6 +81,7 @@ async def expire_stealth() -> None:
                 .execution_options(synchronize_session=False)
             )
             await db.commit()
+            forget_hidden()
             logger.info("[СТЕЛС] Lifted expired stealth from %d worker(s)", len(expired))
 
             # Told to the same people who could have set it: a person becoming

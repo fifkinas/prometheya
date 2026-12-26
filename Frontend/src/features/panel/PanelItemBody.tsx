@@ -754,6 +754,8 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                 <SecurityTab
                     canManageAccesses={can('manage_accesses')}
                     canManageSystem={can('manage_system')}
+                    viewerRole={ctx.role || ''}
+                    viewerRank={ctx.rank}
                 />
             );
 

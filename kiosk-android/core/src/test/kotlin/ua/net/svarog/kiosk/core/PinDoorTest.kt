@@ -59,6 +59,25 @@ class PinDoorTest {
     }
 
     @Test
+    fun `an empty pin is no try, and a lock still says so`() {
+        val r = record("482913")
+        val four = PinDoorState(failures = 4, level = 1)
+        assertEquals(PinAttempt.Empty to four, PinDoor.attempt("", r, four, 0))
+        val shut = PinDoorState(level = 1, lockedUntilMs = 300_000)
+        assertEquals(PinAttempt.Locked(300_000) to shut, PinDoor.attempt("", r, shut, 0))
+        assertEquals(PinAttempt.NoPin to four, PinDoor.attempt("", null, four, 0))
+    }
+
+    @Test
+    fun `typing keeps a box open, but not for ever`() {
+        assertEquals(60_000, PinDoor.boxTimeMs(PinDoor.IDLE_MS, 0))
+        assertEquals(60_000, PinDoor.boxTimeMs(PinDoor.IDLE_MS, 120_000))
+        assertEquals(20_000, PinDoor.boxTimeMs(PinDoor.IDLE_MS, 280_000))
+        assertEquals(120_000, PinDoor.boxTimeMs(WifiCard.IDLE_MS, 180_000))
+        assertEquals(0, PinDoor.boxTimeMs(WifiCard.IDLE_MS, 900_000))
+    }
+
+    @Test
     fun `the wait stops doubling at its ceiling`() {
         assertEquals(PinDoor.lockMs(11), PinDoor.lockMs(20))
         assertEquals(5 * 60_000L * 1024, PinDoor.lockMs(11))

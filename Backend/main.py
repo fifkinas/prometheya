@@ -4,11 +4,11 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,11 +60,14 @@ from core.printer_registry import refresh_printers
 from core.quarantine import QUARANTINE_BANNER, is_quarantined
 from core.role_registry import refresh_roles
 from core.security import (
+    RequestReader,
     kiosk_gate_report,
     refresh_kiosk_settings,
     session_security_warnings,
 )
 from core.spec_registry import refresh_specs
+from core.stealth import sees_hidden
+from core.stealth_floor import PROBES, floor_mask, mask_body, refresh_hidden
 from database.config import AsyncSessionLocal, get_db
 from services import catalog_tuning_service, contact_losses, telegram_service
 from services import changes as changes_service
@@ -746,6 +749,8 @@ CONSTRAINT_MESSAGES = {
     "uq_stage_events_client_id": "Це сканування вже записано",
     "fk_scan_refusals_workplace": "Такого столу немає - відмову не записано",
     "fk_scan_refusals_worker": "Такої людини немає - відмову не записано",
+    # «Ж-15c»: the person a line of the action journal is about.
+    "fk_admin_action_logs_subject_worker": ("Рядок журналу посилається на людину, якої вже немає."),
     "fk_scan_refusals_unit": "Такого виробу немає - відмову не записано",
     # «З-11», the instructions. The five CHECK sentences are the plan's; the
     # foreign keys are what a race with a deleted post, card or instruction
@@ -1489,6 +1494,39 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
     status = 422 if name.startswith("ck_") else 409
     logger.warning(f"[БД] Порушення обмеження {name or '?'}: {exc.orig}")
     return JSONResponse(status_code=status, content={"detail": detail})
+
+
+@app.middleware("http")
+async def mask_hidden_doers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # «Ж-15c»: the floor on the wire (core/stealth_floor.py says what it masks
+    # and what it leaves). Declared first so it sits innermost: it reads the
+    # bytes a route answered, before anything outside could compress them.
+    if request.url.path in PROBES:
+        return await call_next(request)
+    # Before the route, while this request holds no connection of the pool yet.
+    await refresh_hidden()
+    response = await call_next(request)
+    kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if kind != "application/json":
+        return response
+    reader: RequestReader | None = getattr(request.state, "reader", None)
+    if sees_hidden(reader):
+        return response
+    mask = await floor_mask(reader)
+    if mask.idle:
+        return response
+    chunks = [chunk async for chunk in cast(StreamingResponse, response).body_iterator]
+    body = b"".join(chunk.encode() if isinstance(chunk, str) else bytes(chunk) for chunk in chunks)
+    masked = mask_body(body, mask, status=response.status_code, path=request.url.path)
+    answer = Response(content=masked, status_code=response.status_code)
+    # The route's own headers in their order, every `Set-Cookie` among them.
+    answer.raw_headers = [
+        (key, str(len(masked)).encode() if key == b"content-length" else value)
+        for key, value in response.raw_headers
+    ]
+    return answer
 
 
 @app.middleware("http")

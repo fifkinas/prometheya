@@ -19,10 +19,10 @@ somebody in management typed about a named employee, and `stealth_set_by_id`
 names who typed it. Every foreman was reading management's private notes about
 their colleagues and about themselves.
 
-The four stealth **flags** deliberately stay. `HRTab.tsx` filters its calendar
-on `is_hidden`, so taking it away would put a deliberately hidden person back
-on her screen — and a boolean saying somebody is hidden is not the disclosure
-that the reason, the author and the deadline are.
+The four stealth **flags** stayed for every reader until 24.12.2026, because
+`HRTab.tsx` filters its calendar on `is_hidden`. «Ж-15c» took the rows
+themselves away below the stealth gate: whoever holds VIEW_ALL_LOGS and may not
+read a hidden name gets no row to filter. The flags travel on the rows that do.
 
 In both cases the keys are ABSENT rather than zeroed or nulled: a zero is a
 rate the frontend would draw, and a null reason reads as «hidden, with no
@@ -92,9 +92,9 @@ async def test_management_below_full_authority_is_below_the_line_too(
 # --- the stealth paperwork (audit H-3) -------------------------------------
 
 
-async def test_a_foreman_does_not_read_why_somebody_was_hidden(client, make_worker, auth_cookie):
-    """«Бригадир» holds VIEW_ALL_LOGS, so this whole roster reaches him. The
-    reason and its author must not."""
+async def test_a_foreman_does_not_read_that_somebody_is_hidden(client, make_worker, auth_cookie):
+    """«Бригадир» holds VIEW_ALL_LOGS, so this whole roster reaches him. A hidden
+    person's row must not, nor the paperwork on anybody's («Ж-15c»)."""
     foreman = await make_worker(role="sub_admin")
     await make_worker(
         role="worker",
@@ -102,35 +102,36 @@ async def test_a_foreman_does_not_read_why_somebody_was_hidden(client, make_work
         is_hidden=True,
         stealth_reason="Конфлікт з бригадою",
     )
+    # The paperwork outlives the switch: a card shown again keeps its reason.
+    await make_worker(
+        role="worker", full_name="Повернений Петро", stealth_reason="Конфлікт з бригадою"
+    )
 
     res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(foreman))
 
     assert res.status_code == 200
     rows = res.json()["data"]
-    hidden = next(r for r in rows if r["full_name"] == "Прихований Павло")
-    for field in STEALTH_PAPERS:
-        assert field not in hidden, f"{field} не має покидати сервер для бригадира"
+    names = {row["full_name"] for row in rows}
+    assert "Прихований Павло" not in names and "Повернений Петро" in names
     # Nowhere in the payload, not merely absent from the one row that has one.
     assert not any(field in row for row in rows for field in STEALTH_PAPERS)
 
 
-async def test_the_hr_calendar_still_learns_who_is_hidden(client, make_worker, auth_cookie):
-    """The flag stays, and it has to: HRTab filters the calendar on `is_hidden`,
-    so gating it would put a deliberately hidden person back on her screen."""
-    hr = await make_worker(role="hr")
+async def test_a_reader_at_the_gate_learns_who_is_hidden(client, make_worker, auth_cookie):
+    """The flags stay on the rows that travel: the lists filter on `is_hidden`,
+    so without it a deliberately hidden person would be back on the calendar."""
+    lead = await make_worker(role="shift_lead")
     await make_worker(
         role="worker", full_name="Прихований Павло", is_hidden=True, stealth_reason="причина"
     )
 
-    res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(hr))
+    res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(lead))
 
     assert res.status_code == 200
     hidden = next(r for r in res.json()["data"] if r["full_name"] == "Прихований Павло")
     assert hidden["is_hidden"] is True
     for field in STEALTH_FLAGS:
         assert field in hidden
-    for field in STEALTH_PAPERS:
-        assert field not in hidden
 
 
 async def test_a_director_still_reads_the_whole_file(client, make_worker, auth_cookie):

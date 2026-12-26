@@ -23,7 +23,10 @@ reads the folder, and no password is written anywhere in this repository.
    password goes into his own password manager on the spot: a lost password is
    a lost key.
 3. The second copy of the `.jks` on a stick that leaves the laptop's bag.
-4. A release:
+4. A release, in his own PowerShell window (the password is asked at the prompt, and the app's own
+   terminal may show it). Java is on no `PATH` here, so first, in the same window:
+   `$env:JAVA_HOME = "D:\android-tools\jdk-17"`; without it `apksigner` ends with «JAVA_HOME is not
+   set». Then
    `D:\android-tools\build-tools\<версія>\apksigner sign --ks D:\prometheya-keys\prometheya-kiosk.jks --ks-key-alias kiosk --out D:\prometheya-release\prometheya-kiosk.apk D:\prometheya-release\prometheya-kiosk-unsigned.apk`,
    then `apksigner verify --print-certs D:\prometheya-release\prometheya-kiosk.apk`.
    The session puts the unsigned file into `D:\prometheya-release\` before and takes the signed
@@ -34,6 +37,11 @@ reads the folder, and no password is written anywhere in this repository.
    `scripts/station-tablet/check_release.py` refuses any APK signed by another
    key before it is committed. The same script writes `version.json` (the
    version code from `aapt2 dump badging`; the hash of the signed file).
+
+**Every release has a higher number.** Raise `versionCode` (and `versionName`) in
+`kiosk-android/app/build.gradle.kts` before the unsigned build: a tablet takes only a
+higher one, so `check_release.py` refuses a changed APK that carries the committed number
+or a lower one.
 
 The session's half of a release, after step 4:
 

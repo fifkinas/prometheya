@@ -73,7 +73,7 @@ from core.route import (
 from core.schemas import post_label
 from core.serials import ALL_ZERO_SERIAL, BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
-from core.stealth import is_masked_for, mask_person
+from core.stealth import is_masked_for, is_unknown_to, mask_person, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -424,6 +424,8 @@ TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Ві�
 # What the wall says when the table changed hands between the page it drew
 # and the button somebody pressed on it.
 TABLE_CHANGED_HANDS = "За столом тепер {name}. Оновіть сторінку і надрукуйте знову."
+# «Ж-15c»: the same when the newcomer is masked for the wall, which has no reader.
+TABLE_CHANGED_HANDS_NAMELESS = "За столом тепер інша людина. Оновіть сторінку і надрукуйте знову."
 TABLE_FREED = "Стіл уже нікому не закріплений. Оновіть сторінку і надрукуйте знову."
 
 # The pick by order («У-4», 02.10.2026). `both` until the owner says
@@ -681,8 +683,13 @@ def bound_worker_dict(
     login (`station_pin.authenticate`) and is issued in sequence, and a kiosk
     or a colleague's phone has no use for it. A phone recognises its own seat
     by `worker_id` against the `worker_pk` its `/auth/check` answered.
+
+    `seat_id` is the sitting itself, the binding's own number («Ж-15c»): a
+    screen compares two answers by it and names by it whom it drew
+    (`expected_seat_id`), so none of them needs the person's id for that.
     """
     return {
+        "seat_id": binding.id,
         "worker_id": worker.id,
         "full_name": worker.full_name,
         "post_label": post_label(worker.specialization) or None,
@@ -1246,32 +1253,37 @@ async def _photo_version(db: AsyncSession, worker_id: int) -> int | None:
     return int(version) if version is not None else None
 
 
+def _sitter_for(
+    viewer: Worker | None, binding: WorkplaceBinding, worker: Worker, photo_version: int | None
+) -> dict[str, Any]:
+    """The BoundWorker as `viewer` reads him -- None for a station screen, which has no person.
+
+    A hidden or archived holder reaches him through `core.stealth.mask_person`
+    («И-6j»): «приховано», no post, no photo, `worker_id` kept.
+    """
+    if is_masked_for(viewer, worker):
+        return {
+            "seat_id": binding.id,
+            **mask_person(viewer, worker),
+            "bound_at": _iso(binding.bound_at),
+        }
+    return bound_worker_dict(binding, worker, photo_version)
+
+
 async def _bound_worker(
-    db: AsyncSession,
-    binding: WorkplaceBinding | None,
-    viewer: Worker | None,
-    *,
-    unmasked: bool = False,
+    db: AsyncSession, binding: WorkplaceBinding | None, viewer: Worker | None
 ) -> dict[str, Any] | None:
     """The BoundWorker for an open binding, or None when nobody is behind it.
 
     A binding whose worker card was deleted (SET NULL) names nobody; the table
-    reads as free.
-
-    `viewer` is who reads it -- None for the station screen, which has no
-    person behind it -- and a hidden or archived holder reaches him through
-    `core.stealth.mask_person` («И-6j»): «приховано», no post, no photo,
-    `worker_id` kept. `unmasked` is the panel's own seat, which names every
-    occupant in its table list already.
+    reads as free. Named or masked for `viewer` by `_sitter_for`.
     """
     if binding is None or binding.worker_id is None:
         return None
     worker = await db.get(Worker, binding.worker_id)
     if worker is None:
         return None
-    if not unmasked and is_masked_for(viewer, worker):
-        return {**mask_person(viewer, worker), "bound_at": _iso(binding.bound_at)}
-    return bound_worker_dict(binding, worker, await _photo_version(db, worker.id))
+    return _sitter_for(viewer, binding, worker, await _photo_version(db, worker.id))
 
 
 async def _credited_worker(db: AsyncSession, workplace_id: int) -> Worker | None:
@@ -1280,6 +1292,43 @@ async def _credited_worker(db: AsyncSession, workplace_id: int) -> Worker | None
     if binding is None or binding.worker_id is None:
         return None
     return await db.get(Worker, binding.worker_id)
+
+
+async def _is_somebody_else(
+    db: AsyncSession,
+    workplace_id: int,
+    sitter_id: int,
+    expected_worker_id: int | None,
+    expected_seat_id: int | None,
+) -> bool:
+    """Whether the person at this table is not the one the page was shown.
+
+    A page names whom it drew by the sitting («Ж-15c»: `expected_seat_id`, the
+    `seat_id` of the answer it drew from), and a page from before that by the
+    person's id. The sitting is turned into its person here and only here, so
+    the rule is the old one: the same person who sat down again since is not
+    somebody else, and None asserts nothing. A sitting at another table, one
+    that never was, or one whose card is deleted is nobody at this table.
+    """
+    if expected_worker_id is not None and sitter_id != expected_worker_id:
+        return True
+    if expected_seat_id is None:
+        return False
+    seat = await db.get(WorkplaceBinding, expected_seat_id)
+    return seat is None or seat.workplace_id != workplace_id or seat.worker_id != sitter_id
+
+
+def _sitting_of(
+    binding: WorkplaceBinding | None, worker_id: int | None, scanned_at: datetime
+) -> int | None:
+    """The open sitting a scan belongs to: its sitter's, made since he sat down («Ж-15c»).
+
+    None for a free table, for somebody else's scan and for one older than the
+    sitting -- the screen then draws no person's pack («Р-27r»).
+    """
+    if binding is None or worker_id is None or binding.worker_id != worker_id:
+        return None
+    return binding.id if scanned_at >= binding.bound_at else None
 
 
 def _release(binding: WorkplaceBinding, reason: str, at: datetime) -> None:
@@ -1323,10 +1372,16 @@ async def _end_station_sessions(db: AsyncSession, seats: Iterable[tuple[int | No
         )
 
 
-def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
+def _journal(
+    db: AsyncSession, actor: Worker, description: str, *, about: int | None = None
+) -> None:
+    """One line of the plant's journal; `about` is the person it concerns («Ж-15c»)."""
     db.add(
         AdminActionLog(
-            admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=description
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=description,
+            subject_worker_id=about,
         )
     )
 
@@ -1835,6 +1890,7 @@ async def create_units(
     expected_worker_id: int | None = None,
     order_id: int | None = None,
     follow: bool = False,
+    expected_seat_id: int | None = None,
 ) -> dict[str, Any]:
     """Mint `quantity` serials at an assembly table and print one label each.
 
@@ -1863,10 +1919,12 @@ async def create_units(
     comparison below is what turns the race — somebody displaced them while the
     labels were being drawn — into a sentence instead of a wrong credit.
 
-    `expected_worker_id` is the wall's half of the same race («О-9»,
+    `expected_seat_id` is the wall's half of the same race («О-9»,
     19.09.2026): the station screen has no session of its own, so it says whom
     it drew, and a table that changed hands since is answered rather than
-    credited to the newcomer. Like `BindBody.expected_occupant_id`, None
+    credited to the newcomer -- without a name when the newcomer is masked for
+    the wall («Ж-15c»). It names the sitting; `expected_worker_id` is the
+    person's id a page from before that sends. Like `BindBody`'s two, None
     asserts nothing — a wall that drew a free table and found somebody bound by
     the time the button was pressed still mints for them, which is the harmless
     direction of the race.
@@ -1961,10 +2019,15 @@ async def create_units(
     maker = await _credited_worker(db, workplace.id)
     if actor is not None and (maker is None or maker.id != actor.id):
         raise ConflictError(TABLE_TAKEN)
-    if expected_worker_id is not None and (maker is None or maker.id != expected_worker_id):
-        if maker is None:
+    if maker is None:
+        if expected_worker_id is not None or expected_seat_id is not None:
             raise ConflictError(TABLE_FREED)
-        raise ConflictError(TABLE_CHANGED_HANDS.format(name=maker.full_name))
+    elif await _is_somebody_else(db, workplace.id, maker.id, expected_worker_id, expected_seat_id):
+        raise ConflictError(
+            TABLE_CHANGED_HANDS_NAMELESS
+            if is_masked_for(None, maker)
+            else TABLE_CHANGED_HANDS.format(name=maker.full_name)
+        )
     printer = await _printer_for_table(db, workplace)
     if follow:
         printer = await unit_labels.refuse_unless_printable(db, printer)
@@ -2691,6 +2754,7 @@ async def discard_my_labels(
         worker,
         f"Викинуто невикористані етикетки за {day.strftime('%d.%m.%Y')}: "
         f"{len(units)} ({_split_text(rows)})",
+        about=worker.id,
     )
     await db.commit()
     await _notify(["production"], "printed")
@@ -2720,8 +2784,14 @@ async def discard_labels(
     `expected` is the number the confirm showed. The rows are locked, counted
     again inside the transaction, and a disagreement refuses the whole sweep —
     a screen that has gone stale must not decide how much paper is binned.
+
+    A hidden person below the stealth gate is a person with no labels («Ж-15c»):
+    a refusal that counted them, or a sweep, would say whose number it is. The
+    sweep of everybody takes them, as the page's own total counts them.
     """
     start_day, end_day = _range_days(start_day, end_day)
+    if isinstance(worker_id, int) and is_unknown_to(actor, await db.get(Worker, worker_id)):
+        raise ConflictError(DISCARD_NOTHING)
     start = start_of_day_kyiv(start_day)
     end = start_of_day_kyiv(end_day + timedelta(days=1))
     units = list(
@@ -2752,6 +2822,7 @@ async def discard_labels(
         actor,
         f"Викинуто невикористані етикетки за {start_day.strftime('%d.%m.%Y')}"
         f"-{end_day.strftime('%d.%m.%Y')}: {len(units)} ({_split_text(rows)})",
+        about=worker_id if isinstance(worker_id, int) else None,
     )
     await db.commit()
     await _notify(["production"], "printed")
@@ -3263,26 +3334,43 @@ async def delete_test_unit(
 
 
 async def _scan_result(
-    db: AsyncSession, unit: BatteryUnit, event: StageEvent, worker: Worker | None, code: str
+    db: AsyncSession,
+    unit: BatteryUnit,
+    event: StageEvent,
+    worker: Worker | None,
+    code: str,
+    reader: Worker | None = None,
 ) -> dict[str, Any]:
+    """What a recorded scan answers, named or masked for `reader` («Ж-15c»).
+
+    A scan at a table is read by whoever stands in front of its screen, so it
+    has no reader and a hidden person is credited as «приховано»; in his own
+    cabinet he reads his own name.
+    """
+    name = mask_person(reader, worker)["full_name"] if worker is not None else None
     battery = await db.get(BatteryConfig, unit.battery_id)
     assert battery is not None  # noqa: S101 — the unit's FK is RESTRICT
     battery_name = battery.name
+    seat = (
+        await _open_binding_at(db, event.workplace_id) if event.workplace_id is not None else None
+    )
     return {
         "unit": unit_view(unit, battery_name),
         # The card after every scan («У-4»): the screen and the phone draw the
         # model of what was just scanned, so a pack of another article on the
         # rack is seen at the scan rather than at testing.
         "battery": (await battery_cards(db, [battery]))[battery.id],
-        "event": _event_dict(
-            event, unit.serial, battery_name, worker.full_name if worker else None, code
-        ),
+        "event": _event_dict(event, unit.serial, battery_name, name, code),
         "credited": (
-            {"worker_id": worker.id, "full_name": worker.full_name} if worker is not None else None
+            {
+                "seat_id": _sitting_of(seat, worker.id, event.scanned_at),
+                "worker_id": worker.id,
+                "full_name": name,
+            }
+            if worker is not None
+            else None
         ),
-        "message": f"Зараховано: {worker.full_name}."
-        if worker is not None
-        else UNATTRIBUTED_MESSAGE,
+        "message": f"Зараховано: {name}." if worker is not None else UNATTRIBUTED_MESSAGE,
     }
 
 
@@ -3409,6 +3497,7 @@ async def _credit_note(
                         now=holder.full_name if holder is not None else NOBODY_AT_TABLE,
                     )
                     + tail,
+                    subject_worker_id=worker.id,
                 )
             )
             return
@@ -3425,6 +3514,7 @@ async def _credit_note(
                 name=worker.full_name if worker is not None else NOBODY_AT_TABLE,
                 sent=to_kyiv(clock.arrived).strftime("%H:%M"),
             ),
+            subject_worker_id=worker.id if worker is not None else None,
         )
     )
 
@@ -3773,6 +3863,7 @@ async def _floor_defect(
     serial: str,
     defect_reason: str | None,
     defect_stage: str | None,
+    reader: Worker | None = None,
 ) -> dict[str, Any]:
     """Write the defect a work table found, the station's and the phone's one body.
 
@@ -3787,7 +3878,8 @@ async def _floor_defect(
     own, as `_next_stage` reads them -- and only a stage the pack has reached on
     its current pass: otherwise a table could charge the welder or the assembler
     for a pack it never had, a `ready` one included, which is the testing
-    bench's («П-3»).
+    bench's («П-3»). `reader` is `_scan_result`'s: the person on his own phone,
+    nobody at a table.
     """
     kind = await _effective_kind(db, workplace, holder)
     if kind == "testing":
@@ -3834,7 +3926,7 @@ async def _floor_defect(
     unit.defect_reason = reason
     unit.defect_stage = stage
     await db.flush()
-    result = await _scan_result(db, unit, event, holder, workplace.code)
+    result = await _scan_result(db, unit, event, holder, workplace.code, reader)
     done = FLOOR_DEFECT_DONE.format(
         serial=unit.serial, reason=reason or FLOOR_DEFECT_NO_REASON, stage=stage
     )
@@ -3873,7 +3965,9 @@ async def my_table_defect(
 ) -> dict[str, Any]:
     """The same «Брак» from the holder's phone: the binding is the table and the holder."""
     _, workplace = await _my_table(db, worker)
-    return await _floor_defect(db, workplace, worker, serial, defect_reason, defect_stage)
+    return await _floor_defect(
+        db, workplace, worker, serial, defect_reason, defect_stage, reader=worker
+    )
 
 
 # =============================================================================
@@ -4273,6 +4367,8 @@ async def recredit_event(
 
     before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
     before_name = before.full_name if before is not None else None
+    # The timeline reads «приховано» for this scan, and so does the answer («Ж-15c»).
+    from_name = (await stealth_mask(db, actor)).name(event.worker_id, before_name)
 
     db.add(
         StageEventCorrection(
@@ -4301,6 +4397,7 @@ async def recredit_event(
         f"Зараховано іншому: виріб {unit.serial} («{battery_name}»), "
         f"етап «{STAGE_WORDS[event.stage]}» {to_kyiv(event.scanned_at):%d.%m.%Y %H:%M} - "
         f"з {before_name or 'нікого'} на {person.full_name}, причина: {text}",
+        about=person.id,
     )
     await db.flush()
     await db.commit()
@@ -4310,7 +4407,7 @@ async def recredit_event(
         "event_id": event.id,
         "serial": unit.serial,
         "stage": event.stage,
-        "from_worker_name": before_name,
+        "from_worker_name": from_name,
         "to_worker_name": person.full_name,
     }
 
@@ -4455,7 +4552,12 @@ async def recredit_unattributed(
             )
             event.worker_id = person.id
             event.specialization_code = person.specialization
-        _journal(db, actor, _run_journal_line(workplace, passed, verdicts, units, person, text))
+        _journal(
+            db,
+            actor,
+            _run_journal_line(workplace, passed, verdicts, units, person, text),
+            about=person.id,
+        )
         await db.flush()
         await db.commit()
         await _notify(["production"], "recredit")
@@ -4517,6 +4619,7 @@ async def bind_worker(
     displace: bool = False,
     expected_occupant_id: int | None = None,
     *,
+    expected_seat_id: int | None = None,
     seated_by: Worker | None = None,
 ) -> dict[str, Any]:
     """Put a worker at a table -- from his phone, or by a foreman (`seated_by`).
@@ -4527,10 +4630,12 @@ async def bind_worker(
       nothing is written — the phone names the occupant before it offers to
       take the table;
     - `displace`: the occupant is released `displaced` — unless the phone said
-      whom it showed (`expected_occupant_id`) and somebody else sits there by
-      now; then `occupied` again, with the person actually there. Only the
-      server can close the gap between the phone's last read and this write,
-      and a worker must never remove someone he was not shown (11.09.2026);
+      whom it showed (`expected_seat_id`, the sitting it drew; or
+      `expected_occupant_id`, the person's id a page from before «Ж-15c»
+      sends) and somebody else sits there by now; then `occupied` again, with
+      the person actually there. Only the server can close the gap between the
+      phone's last read and this write, and a worker must never remove someone
+      he was not shown (11.09.2026);
     - he holds another table: that one is released `moved`, and the answer
       carries which, so the phone can say it.
 
@@ -4567,19 +4672,23 @@ async def bind_worker(
     if seated_by is None:
         await _assert_plan_admits(db, worker, workplace, occupant)
 
-    somebody_else = (
+    if (
         occupant is not None
         and occupant.worker_id is not None
-        and expected_occupant_id is not None
-        and occupant.worker_id != expected_occupant_id
-    )
-    if occupant is not None and occupant.worker_id is not None and (not displace or somebody_else):
+        and (
+            not displace
+            or await _is_somebody_else(
+                db, workplace.id, occupant.worker_id, expected_occupant_id, expected_seat_id
+            )
+        )
+    ):
         return {
             "result": "occupied",
             "binding": None,
             "workplace": here,
-            # Masked for the phone; the panel's seat names him as its list does.
-            "occupant": await _bound_worker(db, occupant, worker, unmasked=seated_by is not None),
+            # For whoever reads this answer: the actor at the panel, else the
+            # person sitting down.
+            "occupant": await _bound_worker(db, occupant, seated_by or worker),
             "moved_from": None,
         }
 
@@ -4623,7 +4732,7 @@ async def bind_worker(
             line += f", звільнивши місце «{displaced_name}»"
         if moved_from is not None:
             line += f"; стіл «{moved_from['label_uk']}» звільнено"
-        _journal(db, seated_by, line)
+        _journal(db, seated_by, line, about=worker.id)
     await db.flush()
     bound = bound_worker_dict(binding, worker, await _photo_version(db, worker.id))
     await db.commit()
@@ -4669,6 +4778,7 @@ async def seat_worker(
     worker_id: int,
     displace: bool = False,
     expected_occupant_id: int | None = None,
+    expected_seat_id: int | None = None,
 ) -> dict[str, Any]:
     """A foreman puts somebody at a table from the panel («Р-18», 20.09.2026).
 
@@ -4694,6 +4804,7 @@ async def seat_worker(
         workplace_code,
         displace,
         expected_occupant_id,
+        expected_seat_id=expected_seat_id,
         seated_by=actor if actor.id != worker.id else None,
     )
 
@@ -4723,7 +4834,7 @@ async def release_table(db: AsyncSession, actor: Worker, workplace_code: str) ->
     _release(binding, "left", now_kyiv())
     await _end_station_sessions(db, [(binding.worker_id, workplace.code)])
     who = f"«{person.full_name}»" if person is not None else "картку видалено"
-    _journal(db, actor, f"Звільнив стіл «{workplace.label_uk}»: {who}")
+    _journal(db, actor, f"Звільнив стіл «{workplace.label_uk}»: {who}", about=binding.worker_id)
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "binding")
@@ -5084,6 +5195,22 @@ async def _table_last_battery(db: AsyncSession, workplace: Workplace) -> dict[st
     }
 
 
+def _last_scan_view(
+    scan: dict[str, Any], binding: WorkplaceBinding | None, scanner: Worker | None
+) -> dict[str, Any]:
+    """The table's last scan as its own screen reads it, with the sitting it is of.
+
+    The wall has no person behind it, so a hidden scanner is «приховано» here
+    as he is in the scan's own answer («Ж-15c»).
+    """
+    at = datetime.fromisoformat(scan["scanned_at"])
+    return {
+        **scan,
+        "worker_name": mask_person(None, scanner)["full_name"] if scanner is not None else None,
+        "seat_id": _sitting_of(binding, scan["worker_id"], at),
+    }
+
+
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     """Everything one station's screen shows, in one read.
 
@@ -5091,7 +5218,9 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     counts and `last_scan` are this table's, today in Kyiv. A reprint is a
     label, not a scan: it is in neither (review of 11.09.2026 — the tile and
     the counts disagreed). An inactive table is returned, not refused — its
-    screen says it is switched off.
+    screen says it is switched off. `last_scan.seat_id` is the open sitting's
+    when the scan is of it, else null («Ж-15c»): the screen shows a pack only
+    to the person who scanned it since they sat down («Р-27r»).
 
     The first figure counts LABELS MINTED, not packs built, and since the
     owner's reading of 19.09.2026 it is named for what it counts («П-0»): a
@@ -5132,6 +5261,8 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         limit=1,
         newest_first=True,
     )
+    scanned_by = last[0]["worker_id"] if last else None
+    scanner = await db.get(Worker, scanned_by) if scanned_by is not None else None
     battery = await current_battery(db)
     # The stage this table records RIGHT NOW, which for a kind-less bench is the
     # trade of whoever is standing at it -- the same answer `record_scan` will
@@ -5198,7 +5329,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
             # «ЗВ-3»: the packing table's own count.
             "packed": int(counted.get("packed", 0)),
         },
-        "last_scan": last[0] if last else None,
+        "last_scan": _last_scan_view(last[0], binding, scanner) if last else None,
         # «Т-2b»: a command from «Пристрої» waits for a tablet at this table.
         # The page refetches this view on every push of its topic and beats
         # at once when this is true, so the command does not wait a minute.
@@ -5620,6 +5751,7 @@ async def tables_for(
     # himself or a supervisor («И-6j»).
     held = {
         binding.workplace_id: {
+            "seat_id": binding.id,
             "worker_id": holder.id,
             "full_name": mask_person(worker, holder)["full_name"],
             "bound_at": _iso(binding.bound_at),
@@ -5780,8 +5912,12 @@ def clean_workplace(code: str, station_kind: str | None, label_uk: str) -> dict[
     }
 
 
-async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
-    """Every table in the scheme's order (`core.table_order`), with its holder and its printer."""
+async def list_workplaces(db: AsyncSession, reader: Worker) -> list[dict[str, Any]]:
+    """Every table in the scheme's order (`core.table_order`), with its holder and its printer.
+
+    The holder is masked for `reader` as everywhere else («Ж-15c»): the panel
+    opens at a rank below the stealth gate.
+    """
     workplaces = await table_order.ordered(
         db, (await db.execute(select(Workplace))).scalars().all()
     )
@@ -5794,7 +5930,7 @@ async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
         )
     ).all()
     held = {
-        binding.workplace_id: bound_worker_dict(binding, worker, version)
+        binding.workplace_id: _sitter_for(reader, binding, worker, version)
         for binding, worker, version in rows
     }
     # The printer is named, not only pointed at: the panel's select has to draw

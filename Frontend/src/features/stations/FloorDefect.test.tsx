@@ -44,6 +44,7 @@ function defectResult(
 // «Р-27n» D6: «Брак» shows only while someone is seated, so these tables seat a made-up person.
 const SEATED = {
     binding: {
+        seat_id: 1007,
         worker_id: 7,
         full_name: 'Коваленко Олег',
         post_label: 'Зварник',
@@ -327,6 +328,7 @@ describe('«Брак» on the holder’s phone («КЯ-1»)', () => {
                 <BoundCard
                     workplace={{ ...view.workplace, station_kind: kind }}
                     binding={{
+                        seat_id: 1051,
                         worker_id: 51,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',

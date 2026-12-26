@@ -252,6 +252,7 @@ export function workplaces(day: string): WorkplaceWithBinding[] {
             allowed_posts: null,
             binding: seat
                 ? {
+                      seat_id: 1000 + seat[1],
                       worker_id: seat[1],
                       full_name: nameOf(seat[1]),
                       post_label: null,

@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import per_hour
+from core.stealth import copied_name
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -232,8 +233,17 @@ def hours_text(hours: Decimal) -> str:
     return f"{hours.quantize(Decimal('0.01')).normalize():f}".replace(".", ",")
 
 
-def _journal(db: AsyncSession, actor: Worker, text: str) -> None:
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=text))
+def _journal(
+    db: AsyncSession, actor: Worker, text: str, *, subject_worker_id: int | None = None
+) -> None:
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=text,
+            subject_worker_id=subject_worker_id,
+        )
+    )
 
 
 def _clean_label(label: str) -> str:
@@ -624,7 +634,7 @@ async def worker_rate(db: AsyncSession, worker_id: int) -> dict:
                 "amount": in_force.amount,
                 "valid_from": in_force.valid_from.isoformat(),
                 "note": in_force.note,
-                "set_by_name": in_force.set_by_name,
+                "set_by_name": copied_name(in_force.set_by_name, in_force.set_by_id),
                 "set_at": in_force.set_at.isoformat() if in_force.set_at else None,
             }
             if in_force is not None and in_force.amount is not None
@@ -641,7 +651,7 @@ async def worker_rate(db: AsyncSession, worker_id: int) -> dict:
                 "amount": entry.amount,
                 "valid_from": entry.valid_from.isoformat(),
                 "note": entry.note,
-                "set_by_name": entry.set_by_name,
+                "set_by_name": copied_name(entry.set_by_name, entry.set_by_id),
                 "set_at": entry.set_at.isoformat() if entry.set_at else None,
             }
             for entry in own
@@ -670,7 +680,7 @@ async def _personal_entries(db: AsyncSession, worker_id: int) -> list[WorkerPayR
 
 
 def _record_personal(db: AsyncSession, worker: Worker, actor: Worker, text: str) -> None:
-    _journal(db, actor, text)
+    _journal(db, actor, text, subject_worker_id=worker.id)
     # «payout»: the line names money, and that code is the one the journal's
     # reader withholds from a caller without EXPORT_SALARY.
     worker_journal.record(

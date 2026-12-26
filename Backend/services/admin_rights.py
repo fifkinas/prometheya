@@ -65,6 +65,7 @@ from core.schemas import post_label
 from core.security import held_back_by_hard_pairs, permissions_for
 from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
+from core.stealth import is_unknown_to
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import sign_in_standing, telegram_binding, worker_journal
@@ -430,9 +431,10 @@ async def has_custom_rights(db: AsyncSession, worker: Worker) -> bool:
     return (await post_base_plan(db, worker)).anything_to_give_back
 
 
-async def _load_worker(db: AsyncSession, worker_id: int) -> Worker:
+async def _load_worker(db: AsyncSession, worker_id: int, viewer: Worker) -> Worker:
+    """The person, or the refusal: a hidden card is nobody below the stealth gate («Ж-15c»)."""
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
-    if worker is None:
+    if worker is None or is_unknown_to(viewer, worker):
         raise NotFoundError("Співробітника не знайдено")
     return worker
 
@@ -444,7 +446,7 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
     (`editable`, `refusal`, `locked`, `viewer_permissions`), so the panel can
     disable a checkbox instead of letting the save come back 403.
     """
-    worker = await _load_worker(db, worker_id)
+    worker = await _load_worker(db, worker_id, viewer)
 
     role = get_role(worker.system_role)
     base = list(role.permissions) if role else []
@@ -591,7 +593,7 @@ async def set_worker_permission(
     except ValueError:
         raise ValidationError(f"Невідоме право: {permission_code}")
 
-    worker = await _load_worker(db, worker_id)
+    worker = await _load_worker(db, worker_id, current_user)
 
     # The same order as update_worker_role: the self rule first, then the
     # ladder. Your own rights are the one thing the ladder must never answer
@@ -676,6 +678,7 @@ async def set_worker_permission(
             admin_name=current_user.full_name,
             action_type="Доступ",
             description=decided,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -894,6 +897,7 @@ async def apply_post_rights(
             admin_name=actor_name,
             action_type="Ролі",
             description=plant_line,
+            subject_worker_id=worker.id,
         )
     )
     # A second line beside the caller's own «Профіль»/«Посади» one, and not a
@@ -951,7 +955,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     hand-granted right; dropping only hand-REVOKED rights gives back and ends
     nothing, the same line `set_worker_permission` draws.
     """
-    worker = await _load_worker(db, worker_id)
+    worker = await _load_worker(db, worker_id, actor)
     if worker.id == actor.id:
         raise ForbiddenError("Власні права може змінити лише інший керівник")
     assert_can_manage(actor, worker)
@@ -990,7 +994,10 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             quiet_line = f"Повернуто права посади '{worker.full_name}': {quiet_note}"
             db.add(
                 AdminActionLog(
-                    admin_name=actor.full_name, action_type="Доступ", description=quiet_line
+                    admin_name=actor.full_name,
+                    action_type="Доступ",
+                    description=quiet_line,
+                    subject_worker_id=worker.id,
                 )
             )
             worker_journal.record(
@@ -1046,6 +1053,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             admin_name=actor.full_name,
             action_type="Ролі" if plan.moves_bundle else "Доступ",
             description=line,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(

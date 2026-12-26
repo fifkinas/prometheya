@@ -20,6 +20,7 @@ from sqlalchemy.future import select
 
 from core.role_registry import role_label
 from core.schemas import post_label
+from core.stealth import NO_MASK, StealthMask
 from core.timesheet import MergeRule, consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -46,12 +47,15 @@ MAX_EXPORT_ROWS = 200_000
 DEFAULT_EXPORT_DAYS = 90
 
 
-async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -> pd.DataFrame:
+async def get_logs_dataframe(
+    db: AsyncSession, start_date=None, end_date=None, *, mask: StealthMask = NO_MASK
+) -> pd.DataFrame:
     """
     Print operation log over a period.
 
     The period is effectively mandatory: if none is passed we take the last
-    DEFAULT_EXPORT_DAYS days rather than all history.
+    DEFAULT_EXPORT_DAYS days rather than all history. Whom `mask` hides reads
+    «приховано» with no number («Ж-15c»); the labels are counted as they were.
     """
     if end_date is None:
         end_date = today_kyiv()
@@ -102,8 +106,10 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
                 # printer is the only name this row will ever have. Reading
                 # «Видалений/Невідомий» there would send the director looking
                 # for a worker who never existed.
-                "Код співробітника": worker.unique_code if worker else (log.trainee_code or "???"),
-                "Співробітник": worker.full_name
+                "Код співробітника": "-"
+                if mask.hides(log.worker_id)
+                else (worker.unique_code if worker else (log.trainee_code or "???")),
+                "Співробітник": mask.name(worker.id, worker.full_name)
                 if worker
                 else (f"Стажер {log.trainee_code}" if log.trainee_code else "Видалений/Невідомий"),
                 "Час": local_time,
@@ -114,7 +120,9 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
     return pd.DataFrame(data)
 
 
-async def get_workers_dataframe(db: AsyncSession, *, office: bool = False) -> pd.DataFrame:
+async def get_workers_dataframe(
+    db: AsyncSession, *, office: bool = False, mask: StealthMask = NO_MASK
+) -> pd.DataFrame:
     """The «Працівники» sheet: everybody the office still has a card for.
 
     `on_the_books`, not the whole table. This sheet used to print every row
@@ -134,6 +142,9 @@ async def get_workers_dataframe(db: AsyncSession, *, office: bool = False) -> pd
     that forgets it the other way round would have leaked the plant's contacts
     to whoever it serves. Keyword-only for the same reason: no positional
     caller can hand it a truthy value by accident.
+
+    `mask` («Ж-15c»): the sheet is the plant's list of people, not a timesheet,
+    so whom it hides has no line at all, as in the roster on the screen.
     """
     # The partner from Dnipro («У-1») is not on the plant's roster sheet.
     res = await db.execute(select(Worker).where(on_the_books(), on_the_staff()))
@@ -149,35 +160,42 @@ async def get_workers_dataframe(db: AsyncSession, *, office: bool = False) -> pd
             "Спеціалізація": post_label(w.specialization) if w.specialization else "-",
         }
         for w in res.scalars().all()
+        if not mask.hides(w.id)
     ]
     return pd.DataFrame(data)
 
 
-async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
+async def get_stats_dataframe(db: AsyncSession, mask: StealthMask = NO_MASK) -> pd.DataFrame:
     """
     Print totals by person and role.
 
     Aggregated in SQL, not in pandas. This used to read ALL of print_logs --
     a row per label for the plant's entire history -- and only then run a
     groupby. Now the database returns as many rows as there are
-    worker+role pairs, regardless of how big the log is.
+    worker+role pairs, regardless of how big the log is. The people `mask`
+    hides are «приховано», one line a role, their labels added up («Ж-15c»).
     """
-    # Grouping by the column itself rather than by coalesce(...): Postgres matches the
-    # GROUP BY expression against the SELECT expression character by character, and
-    # SQLAlchemy substitutes DIFFERENT parameters for two identical coalesce calls --
-    # so the database refuses with a GroupingError. NULLs group together without
-    # coalesce anyway, so the label for deleted workers is applied on the Python side.
+    # Grouping by the columns themselves rather than by coalesce(...) or `id IN (...)`:
+    # Postgres matches the GROUP BY expression against the SELECT expression character by
+    # character, and SQLAlchemy substitutes DIFFERENT parameters for two identical
+    # expressions -- so the database refuses with a GroupingError. NULLs group together
+    # anyway, so deleted and hidden people get their word on the Python side.
     res = await db.execute(
         select(
+            Worker.id,
             Worker.full_name,
             PrintLog.role,
             func.sum(PrintLog.amount).label("amount"),
         )
         .outerjoin(Worker, PrintLog.worker_id == Worker.id)
-        .group_by(Worker.full_name, PrintLog.role)
-        .order_by(func.sum(PrintLog.amount).desc())
+        .group_by(Worker.id, Worker.full_name, PrintLog.role)
     )
-    rows = res.all()
+    # Added up again under the name shown: two hidden people of one role are one line.
+    totals: dict[tuple[str | None, str | None], int] = {}
+    for worker_id, full_name, role, amount in res.all():
+        shown = (mask.word if mask.hides(worker_id) else full_name, role)
+        totals[shown] = totals.get(shown, 0) + int(amount or 0)
+    rows = sorted(totals.items(), key=lambda line: -line[1])
     if not rows:
         return pd.DataFrame(columns=["Співробітник", "Роль", "Всього надруковано (шт)"])
 
@@ -186,15 +204,19 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
             {
                 "Співробітник": full_name or "Видалений/Невідомий",
                 "Роль": post_label(role),
-                "Всього надруковано (шт)": int(amount or 0),
+                "Всього надруковано (шт)": amount,
             }
-            for full_name, role, amount in rows
+            for (full_name, role), amount in rows
         ]
     )
 
 
 async def _gather_consolidated_attendance(
-    db: AsyncSession, shifts, work_date: date, rule: MergeRule | None = None
+    db: AsyncSession,
+    shifts,
+    work_date: date,
+    rule: MergeRule | None = None,
+    mask: StealthMask = NO_MASK,
 ) -> dict:
     """One merged attendance record per worker across the day's shifts.
 
@@ -225,7 +247,12 @@ async def _gather_consolidated_attendance(
             Worker.id.in_({s.foreman_id for s in shifts if s.foreman_id})
         )
     )
-    foreman_names = dict(f_res.tuples().all())
+    # The people of a timesheet are named whole; who wrote the note is a doer
+    # like any other, so `mask` stands over him alone («Ж-15b», «Ж-15c»).
+    foreman_names = {
+        foreman_id: mask.author(name, foreman_id) or "Невідомо"
+        for foreman_id, name in f_res.tuples().all()
+    }
     shift_foreman_map = {
         # «Х-10»: the management correction has no foreman, and says what it is.
         s.id: (
@@ -372,11 +399,14 @@ async def _day_shifts(db: AsyncSession, target_date: date, include_drafts: bool)
 
 
 async def get_attendance_rows(
-    db: AsyncSession, target_date: date, include_drafts: bool = False
+    db: AsyncSession,
+    target_date: date,
+    include_drafts: bool = False,
+    mask: StealthMask = NO_MASK,
 ) -> list[dict]:
     """The merged «Явка» sheet rows for one day (the same merge as the exports)."""
     shifts = await _day_shifts(db, target_date, include_drafts)
-    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date, mask=mask)
     return _attendance_sheet_rows(consolidated_att)
 
 
@@ -389,10 +419,13 @@ async def get_output_rows(
 
 
 async def get_daily_shift_data(
-    db: AsyncSession, target_date: date, rule: MergeRule | None = None
+    db: AsyncSession,
+    target_date: date,
+    rule: MergeRule | None = None,
+    mask: StealthMask = NO_MASK,
 ) -> tuple[list, list]:
     shifts = await _day_shifts(db, target_date, include_drafts=False)
 
-    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date, rule)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date, rule, mask)
     output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])
     return _attendance_sheet_rows(consolidated_att), output_rows

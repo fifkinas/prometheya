@@ -26,6 +26,7 @@ happens inside `asyncio.to_thread`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -33,15 +34,16 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import NotFoundError, ValidationError
+from core.errors import ConflictError, NotFoundError, ValidationError
 from core.image_formats import CLIENT_IMAGE_FORMATS
 from core.logger import logger
 from core.permissions import Permission
 from core.security import permissions_for
+from core.stealth import is_unknown_to
 from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
 from services.employment_dates import on_the_books
@@ -522,6 +524,10 @@ async def _load_target(db: AsyncSession, worker_id: int, current_user: Worker) -
     # it for the people the lists show; an archived card, which neither the
     # roster nor the photo-only list has, stays behind the ladder.
     if not (listed and Permission.EDIT_ANY_PHOTO in permissions_for(current_user)):
+        # «Ж-15c»: without the right a hidden person is nobody below the gate,
+        # and before the ladder, whose 403 would say that somebody is there.
+        if is_unknown_to(current_user, worker):
+            raise NotFoundError("Співробітника не знайдено")
         assert_can_manage(current_user, worker)
     return worker
 
@@ -589,6 +595,7 @@ async def save_worker_photo(
             action_type="Фото",
             description=f"Оновлено фото працівника '{worker.full_name}'"
             + ("" if processed.bg_removed else " (фон не прибрано - збережено як є)"),
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
@@ -602,8 +609,18 @@ async def save_worker_photo(
     }
 
 
+# Somebody changed the photograph between the frame the window was drawn on and
+# the save of the window («Ж-16d»).
+PHOTO_CHANGED = "Фото вже замінили або видалили. Відкрийте картку ще раз."
+
+
 async def set_photo_crop(
-    db: AsyncSession, worker_id: int, box: CropBox, current_user: Worker
+    db: AsyncSession,
+    worker_id: int,
+    box: CropBox,
+    current_user: Worker,
+    *,
+    version: int | None = None,
 ) -> dict:
     """Re-cut somebody's photograph at the window a human chose.
 
@@ -614,12 +631,19 @@ async def set_photo_crop(
     A photograph stored before the source frame was kept has no `original`, and
     the refusal says so in the words HR needs — the repair is to upload the
     picture again, not to try a different window.
+
+    The squares are cut outside the transaction's reach, on a thread, and
+    somebody may replace or remove the photograph meanwhile («Ж-16d»). So they
+    land in one conditional UPDATE: only on the very bytes they were cut from,
+    and, when the page says which `version` the window was drawn on, only on
+    that one. Otherwise 409, with nothing written. No lock: whoever commits
+    first wins, and the second is told.
     """
     worker = await _load_target(db, worker_id, current_user)
 
-    res = await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == worker.id))
-    photo = res.scalar_one_or_none()
-    if not photo:
+    res = await db.execute(select(WorkerPhoto.original).where(WorkerPhoto.worker_id == worker.id))
+    photo = res.one_or_none()
+    if photo is None:
         raise NotFoundError("Фото не знайдено")
     source = photo.original
     if source is None:
@@ -630,26 +654,46 @@ async def set_photo_crop(
 
     full, thumb, clamped = await asyncio.to_thread(recrop_photo, source, box)
 
-    photo.full = full
-    photo.thumb = thumb
-    photo.crop_x = clamped.x
-    photo.crop_y = clamped.y
-    photo.crop_size = clamped.size
-    # Same reason as the upsert above: an unchanged version is a photograph
-    # every browser in the plant keeps showing the old crop of, for a month.
-    photo.version = photo.version + 1
-    photo.updated_at = func.now()
+    same_photo = [
+        WorkerPhoto.worker_id == worker.id,
+        func.sha256(WorkerPhoto.original) == hashlib.sha256(source).digest(),
+    ]
+    if version is not None:
+        same_photo.append(WorkerPhoto.version == version)
+    now_at = (
+        await db.execute(
+            update(WorkerPhoto)
+            .where(*same_photo)
+            .values(
+                full=full,
+                thumb=thumb,
+                crop_x=clamped.x,
+                crop_y=clamped.y,
+                crop_size=clamped.size,
+                # Same reason as the upsert above: an unchanged version is a
+                # photograph every browser in the plant keeps showing the old
+                # crop of, for a month.
+                version=WorkerPhoto.version + 1,
+                updated_at=func.now(),
+            )
+            .returning(WorkerPhoto.version)
+            .execution_options(synchronize_session=False)
+        )
+    ).scalar_one_or_none()
+    if now_at is None:
+        raise ConflictError(PHOTO_CHANGED, code="photo_changed")
 
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Фото",
             description=f"Змінено кадрування фото працівника '{worker.full_name}'",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()
     return {
-        "version": photo.version,
+        "version": now_at,
         "crop": {"x": clamped.x, "y": clamped.y, "size": clamped.size},
     }
 
@@ -703,6 +747,7 @@ async def delete_worker_photo(db: AsyncSession, worker_id: int, current_user: Wo
             admin_name=current_user.full_name,
             action_type="Фото",
             description=f"Видалено фото працівника '{worker.full_name}'",
+            subject_worker_id=worker.id,
         )
     )
     await db.commit()

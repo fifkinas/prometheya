@@ -37,6 +37,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import EMPLOYMENT_KIND_LABELS
+from core.stealth import NO_MASK, StealthMask
 from services import employment_history, period_daybook
 from services.admin_reports import get_attendance_rows
 from services.employment_history import Entry, KindOnDay
@@ -177,10 +178,14 @@ def _totals(filed: list[tuple[date, dict, str]], kinds: tuple[str, ...]) -> list
 
 
 async def day_file(
-    db: AsyncSession, target_date: date, mode: str, kinds: tuple[str, ...]
+    db: AsyncSession,
+    target_date: date,
+    mode: str,
+    kinds: tuple[str, ...],
+    mask: StealthMask = NO_MASK,
 ) -> io.BytesIO:
     """The day's «Явка» of the chosen lists — the plain file's builder, two keywords on."""
-    rows = await get_attendance_rows(db, target_date, include_drafts=(mode == "preview"))
+    rows = await get_attendance_rows(db, target_date, include_drafts=(mode == "preview"), mask=mask)
     held = await employment_history.kinds_on(
         db, (int(row.get(ROW_WORKER_ID) or 0) for row in rows), [target_date]
     )
@@ -203,10 +208,14 @@ async def day_file(
 
 
 async def period_file(
-    db: AsyncSession, start: date, end: date, kinds: tuple[str, ...]
+    db: AsyncSession,
+    start: date,
+    end: date,
+    kinds: tuple[str, ...],
+    mask: StealthMask = NO_MASK,
 ) -> io.BytesIO:
     """The period's «Явка» of the chosen lists, each row filed by its own day."""
-    book = await period_daybook.collect(db, start, end)
+    book = await period_daybook.collect(db, start, end, mask)
     if len(book.empty_days) == (end - start).days + 1:
         raise HTTPException(
             status_code=404,

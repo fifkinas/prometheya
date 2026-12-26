@@ -83,13 +83,13 @@ export const authKeys = {
     myBadge: () => ['auth', 'my-badge'] as const,
     /**
      * The same question asked from a station's own browser («Т-2a»). The route
-     * still answers for the cookie's owner; the table and the person the
+     * still answers for the cookie's owner; the table and the sitting the
      * station draws are in the key only so a cabinet read for somebody who has
      * left this table is never shown to the next one. Under `myTable`, so
      * every invalidation of the cabinet's table reaches it too.
      */
-    myTableAtStation: (code: string, seatedWorkerId: number | null) =>
-        ['auth', 'my-table', code, seatedWorkerId] as const,
+    myTableAtStation: (code: string, seatId: number | null) =>
+        ['auth', 'my-table', code, seatId] as const,
     /** Every table as this person may take it, and the hall plan (GET /auth/profile/tables, «П-10»). */
     myTables: () => ['auth', 'my-tables'] as const,
     /**
@@ -103,14 +103,14 @@ export const authKeys = {
     myProduction: (day: string) => ['auth', 'my-production', day] as const,
     /**
      * The same day read on a station's shared screen («Т-2a»). The route still
-     * answers for the cookie's owner; the person the station draws is in the key
+     * answers for the cookie's owner; the sitting the station draws is in the key
      * only because no logout clears the cache between two people at one table,
      * so the last one's scans are never drawn for the next one, neither before
      * the refetch lands nor after it fails. Under `myProduction`, so every
      * invalidation of the day reaches it too.
      */
-    myProductionAtStation: (day: string, seatedWorkerId: number) =>
-        ['auth', 'my-production', day, seatedWorkerId] as const,
+    myProductionAtStation: (day: string, seatId: number) =>
+        ['auth', 'my-production', day, seatId] as const,
     /** «КЯ-15»: the caller's own days with scans in a range — «Мій день»'s ‹ and ›. */
     myScanDays: (from: string, to: string) => ['auth', 'my-scan-days', from, to] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
@@ -668,13 +668,13 @@ export const productionKeys = {
     tableRun: (code: string) => ['production', 'table-run', code] as const,
     /**
      * «Р-27w-1»: a page of «Мій день» at a table (GET /production/station/{code}/day).
-     * The seated person is part of the key: a table is shared, and a page
-     * cached under one person is never another's. `stationDayAll` is the
+     * The sitting is part of the key: a table is shared, and a page cached
+     * under one person is never another's. `stationDayAll` is the
      * prefix a scan or a print refreshes, and a seat change removes.
      */
     stationDayAll: (code: string) => ['production', 'station-day', code] as const,
-    stationDay: (code: string, personId: number | null, before: string | null, limit: number) =>
-        ['production', 'station-day', code, personId ?? 0, before ?? '', limit] as const,
+    stationDay: (code: string, seatId: number | null, before: string | null, limit: number) =>
+        ['production', 'station-day', code, seatId ?? 0, before ?? '', limit] as const,
     /** «ДР-2»: the phone's twin (GET /production/my-table/run). */
     myTableRun: () => ['production', 'my-table', 'run'] as const,
     /**

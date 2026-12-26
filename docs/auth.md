@@ -22,7 +22,7 @@ A station draws **one** rotating code, bound to its table: `{action:'get_table_q
 - **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, up to the code's absolute life of 11 min («A code has an absolute life» below), and a claimed table code moves from its screen's index to the claimed one, so the 30-second redraw cannot evict it (cap 5 of its own).
 - **The first claim redraws the screen.** The first `/auth/check` that claims it sends `{type:'qr_claimed', session_id}` to the station, which draws the next code at once — the person behind in the queue is never shown a code a phone already has open.
 - **One device owns it.** `QrSessionStore.take(sid, owner)`: `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран столу не показує код? Увійдіть паролем для столу чи бейджем або покличте бригадира.» (`auth_service.SCREEN_GONE`, «СК-55» E1): that screen is dark or deaf and draws no fresh code, so the sentence names the ways in that need none. Only `CODE_USED` keeps «відскануйте новий код з екрана», because there the screen has already drawn the next code; `tests/test_sign_in_words.py` holds both.
-- **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_occupant_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього столу».
+- **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_seat_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього столу».
 - **Without one** `POST /auth/login {session_id, contact_info}` sets the cookie AND seats in one transaction (`bind_worker` commits both); a seat it cannot make (occupied, «present today», a table's own rule) leaves the login whole and says why in `seat`.
 - **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». A plain code — bound to no table, drawn only by the wall kiosk's `get_qr` until «СК-9b» — is still spent while one lives (15 min at most), and its frame says `seated: false, workplace_code: null`.
 - **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset, as on the plant today, or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. The table password (`/auth/station-login`) and both badges, printed and «Мій бейдж» (`/auth/station-badge`), do not ask it: they call `bind_worker` straight, because each is typed or shown at the station itself. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
@@ -35,7 +35,7 @@ Every phone login spends a live QR session (`require_qr_session`), and until «�
 
 - **No new endpoint, no new Redis shape.** The station holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`) and asks for its table's code on that socket, on every open, every `refresh_ms`, and at once after `qr_claimed` or `auth_success`. The station's side is `docs/stations.md`.
 - **The limits are a screen's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate stand in front of `get_table_qr`. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
-- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
+- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` and, since «Ж-15c», `worker_id: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
 - **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on screen` for a socket with no station topic — read from the socket's own topics (`ConnectionManager.screen_kind`). It was once to be the proof «СК-9b» waited for; plan P-102 replaced that with the browser spec `Frontend/e2e/table-login.spec.ts` («СК-44») and the first real login read from `worker_sessions.proved_station_code` / `proved_at`, which survive a redeploy where a container log does not.
 
 ## One door: `/auth/identify`
@@ -1041,7 +1041,7 @@ locker types a payroll number and 4-6 digits on the station itself. The
 columns and their repair are `docs/database.md`, «The table PIN».
 
 **`POST /api/v1/auth/station-login`** `{payroll_number, pin, workplace_code,
-displace?, expected_occupant_id?}`:
+displace?, expected_seat_id?}`:
 
 - Behind the STATION gate (`station_gate`, the production router's: factory
   LAN, then the kiosk cookie, locked while no kiosk password is set) and
@@ -1160,7 +1160,7 @@ rather than bcrypt: this is 83 bits of randomness, not a human secret, and the
 scan must answer in milliseconds.
 
 **`POST /api/v1/auth/station-badge`** `{code, workplace_code, displace?,
-expected_occupant_id?}`:
+expected_seat_id?}`:
 
 - Behind the STATION gate and `RateLimit("station_badge", 30, 600)` per
   address. There is no per-badge counter: with 83 bits there is nothing to
@@ -1171,7 +1171,7 @@ expected_occupant_id?}`:
   which an archived owner would never get).
 - Then exactly what the PIN route does after its check: `bind_worker`,
   `occupied` as an answer with the person named, `displace` with the
-  occupant's id, the «Стіл {code}» session of 12 hours with
+  sitting shown, the «Стіл {code}» session of 12 hours with
   `worker_sessions.station_code` set, ended with the seat
   (`_end_station_sessions`), and a password-and-Telegram post seated but not
   signed in. The person's journal gets «Увійшов бейджем на столі «{label}»».
@@ -2031,6 +2031,8 @@ never deleted»). `tests/test_worker_archive.py` (the «Ш-3» section).
 
 Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.
 
+**The rows, since «Ж-15c» (24.12.2026).** A hidden person's row does not leave the server for a reader below the stealth gate (`get_leaderboard_data` asks `core.stealth.stealth_mask`; no `viewer` = nobody hidden is answered). Until then every row travelled and the browser hid the hidden ones, so the names were in the JSON of every `VIEW_ALL_LOGS` holder. A hidden reader keeps their own row. The flags below stay on the rows that do travel: the screens of a reader at the gate filter on them.
+
 The split is narrower than «gate the stealth fields», and deliberately so. The three **flags** (`is_hidden`, `is_hidden_from_status`, `show_in_status_when_hidden`; the fourth, «поза рейтингом» `is_hidden_from_rating`, left the payload with «M2-31» — its one reader was the TV board) stay ungated because `HRTab.tsx` filters the calendar on `is_hidden`: taking it away would silently put hidden people back onto HR's screen. Only the **paperwork** — why, by whom, when, until when — moves behind `full_authority`. All seven fields are already `.optional()` in `admin.api.ts`, so absence is a shape the client already handles. `get_leaderboard_data(db, full_authority=False)` defaults to the safe side, so a future caller that forgets the argument leaks nothing. `tests/test_leaderboard_rates.py`.
 
 ### Whose card a viewer may open («Р-27», pass 3, 08.11.2026)
@@ -2666,6 +2668,10 @@ journal's, asked from the same place (`JournalSubjects`):
   person with no lines answers, byte for byte, and so is an unknown id
   (`history_clause`, in the one query all three run).
 - **The author.** A hidden author of a visible person's line reads «приховано».
+- **The words.** A hidden person named in a line's `details` («у бригадира: …») reads
+  «приховано» too (`StealthMask.scrub`), here, on the card, in «Люди › Журнал» and on
+  one's own page: found by reading every GET route on a copy of the plant's data,
+  25.12.2026.
 - **One's own** history is read whole whatever the flag, one's own name in it
   included; another hidden author there stays masked (`history_actor`).
 
@@ -2683,7 +2689,7 @@ replacement inside a longer name) or `mask_authors`:
 | `POST /foreman/shift/{id}/conflict-notice` | 404 «Працівника не знайдено» for a hidden person, as for an unknown id; a hidden foreman is «приховано» in the answer |
 | `GET /stats/{code}` | 404 as for an unknown number: the shape is counters and cannot be emptied |
 | `GET /people/{id}/profile`, `/people/me/profile` | «приховано» for a hidden foreman of the day |
-| `GET /director/payments`, `/payments/worker/{id}`, `/auth/profile/pay` | «приховано» for a hidden marker (`marked_by`); the people are not narrowed |
+| `GET /director/payments`, `/payments/worker/{id}`, `/auth/profile/pay` | «приховано» for a hidden marker (`marked_by`) and, since «Ж-15c», for whoever voided a receipt or set a rate; the people are not narrowed |
 
 **Pay is not narrowed by person, on purpose:** `export_salary` is its own gate,
 and an officer who pays the plant must be able to pay a hidden person. The
@@ -2719,9 +2725,8 @@ The downgrade takes it off every bundle and out of both personal arrays.
   the books; an archived one stays behind it. The upload, the source frame, the
   crop and the removal all come through it, and each change is a «Фото» line of
   the general journal as before. «Люди › Журнал» holds no photograph lines, for
-  anybody. The general journal (`view_action_logs`) masks no names, so a group
-  leader, below the stealth gate, reads there whose photograph was changed, a
-  hidden person's too, as he reads every other line of it.
+  anybody. The general journal (`view_action_logs`) answers a reader below the
+  stealth gate without a hidden person's lines, these included («Ж-15c» below).
 - `GET /admin/people/photo-only` (`services/photo_only.py`) answers a holder with
   the people her roster hides: `id`, `full_name`, `post_label`, `photo_version`,
   in the one order of people, and no fifth key. Who is hidden comes from
@@ -2761,6 +2766,238 @@ holds the key and stays refused: the ladder keeps the director's card from him.
 terminals («ХК-4»), one changed under this right must not reach the door without
 the approval that item defines: a face at the door is a key to the building.
 Nothing marks such a photograph yet: `worker_photos` keeps no author.
+
+### The action journal, the roster and the pay answers («Ж-15c», 24.12.2026)
+
+Three doors of the same kind stood open beside the ones above. **What the decision of
+24.12.2026 (plan `p237` 8.14) adds and is not built yet is named at the end.**
+
+**The journal.** `services/director_journal.visible_to(db, reader)` is the one WHERE
+of every read of `admin_action_logs`: the page, the count and the workbook by period.
+For a reader below the gate (`sees_hidden` false) it adds
+`core.stealth.journal_clauses`, so nothing is masked and nothing leaves a hole in a
+page: a line is absent when
+
+- its **`subject_worker_id`** is a hidden person (the column of `c3e8a5d1f794`,
+  below); a line about nobody passes, or
+- its author (`admin_name`) is a hidden person's **full name**, or
+- its words hold that name, in any case. A name of one word («Іван») is looked for in
+  the quotes the lines use, «'Іван'» or ««Іван»», or it would take «Іванов» out too, or
+- its words hold a hidden person's **payroll number** as the lines write it beside a
+  name, «(№12)». A bare «№12» is a payout or a correction, and stays.
+
+The net of words is permanent: the lines from before the column have nothing else, and
+a line about two people names the second one in words alone. A visible person whose name
+begins with a hidden one («Мельник Вікторія» beside «Мельник Віктор») keeps their lines:
+such names are taken out of a line before it is searched (`_longer_names`).
+
+A reader at the gate reads everything, as before. **The reader's own acts are no
+exception**: a line they wrote about a hidden person would hand back the name that the
+act itself answered with «приховано». The reader is never on their own hidden list, so
+a hidden reader keeps their own acts and the lines about them.
+
+`first_at`, the day «Весь час» starts from, is the journal's own for every reader: a
+date says nothing about a person. An answer's `id` is `line_key`, a keyed digest of the
+row's number, the same for everybody: the page keys its rows by it, and the gaps of the
+sequence no longer count the lines left out.
+
+- **`subject_worker_id` is written by whoever writes the line.** Nullable, no
+  backfill, `ON DELETE SET NULL`; a merge of two cards moves it to the kept one.
+  `tests/test_journal_line_subjects.py` reads the source: a line written where a
+  person is at hand passes it, or stands on the test's list with a reason. Two people
+  in one line: view-as = the one viewed as; a shift's line = whose shift it is; a
+  merge = the card that stays; a pack credited to somebody else = who gets it.
+- **Every new read asks.** `tests/test_hidden_people_journal.py` reads `services/`,
+  `api/` and `core/`: a `select` over the journal that does not apply the WHERE fails
+  the build unless it is on the list. On it: the badge sheet's number (a COUNT that
+  must not shrink), the last release line, the power watch's Telegram message.
+
+**The roster** leaves the rows out on the server («What the roster answers with»).
+
+**The pay answers.** `core.stealth.authors_for(db, reader, answer)` replaces a hidden
+author by «приховано» under every doer's key (`*_by`, `*_by_name` and `DOER_KEYS`) in the month, the period, one
+person's payments, one's own pay tab, the pay rates, the premiums and their receipts
+and the built workbooks; the premium sheet of the salary workbook and the refusals
+that say who was first («вже скасовано … - …») go through the same mask. So do the
+workers' asks (who read, handed over and answered one, on «Оплати», on the author's own
+phone and in «Запит уже закрито») and the confirmation an exported day asks for. A name
+the row copied carries its author's id to the mask (`core.stealth.copied_name`), so a
+hidden author renamed since is masked too. **The people who are paid are not
+narrowed**, as above.
+
+**Accepted.** A namesake of a hidden person is left out too. Whoever is shown again is
+back in the journal, the old lines included. An earlier name of a hidden person renamed
+since still shows in a line that carries no subject; so do the words about a card that
+was deleted or merged away, a one-word name with no quotes around it, and the former
+name of whoever pressed the day's export or answered an ask (those rows copied a name
+and no id).
+
+#### What a hidden person may look like: six kinds, and nothing else
+
+The rule of 24.12.2026 (plan `p237-hr-wishes-and-scans.md` 8.14). A new read below the gate
+is one of these; a place that fits none is a question for the design, not a guess.
+
+| Kind | Below the gate |
+|---|---|
+| (a) a list of people, or a route about ONE person | the row is absent; the route answers what it answers for an id nobody has, a filter by the hidden id included |
+| (b) a figure somebody made (output, scrap, labels, scans) | the figure stays in the total; the person is «приховано» with no id, number, post or photo, and several hidden people may be one row |
+| (c) who did it (marked, printed, reset, answered) | «приховано» |
+| (d) who sits at a table | «приховано» |
+| (e) a line of the general journal | absent, above |
+| (f) named on purpose | «Оплати» and the salary files for a holder of `export_salary`, and the timesheet sheets («Явка», «Виробіток») with the people whole and a comment's hidden author masked |
+
+Kinds (a) and (b) are built where the answer is built: `stealth_mask(db, reader)` once a
+request, then `.hides(id)`, `.person(id, name)` or `.name(id, name)`. The predicate is always
+the mask's, never `is_masked_for`: that one lets a person read himself, which a list for
+others must not depend on. Two consequences worth knowing:
+
+- a workbook that groups by the name adds the hidden people up under one «приховано», so
+  the plant's total does not move (`admin_reports`, `director_analytics`, `defect_service`);
+- a filter by a hidden id answers as the filter by an id nobody has, not with an error and
+  not with masked rows: either would say that somebody is there (`production_reads`).
+
+**An ask to the office** is drawn for a reader by ONE function
+(`services/worker_requests._office_view`): the list, «прочитано», the hand-over and the
+answer. The kinds about pay name the asker to a holder of `export_salary`, as «Оплати»
+does; every other kind of a hidden person reads «приховано» for whoever answers it.
+
+**Hik-Connect** (`/director/hik/*`) opens from rank 5: a portal has people by name and
+photograph, the hidden ones too, and matching them is the whole of its use. Whoever
+holds the right below that rank has no such screen any more; the refusal is «Hik-Connect відкривають лише керівник зміни,
+директор і програміст.», and the panel's card follows the rank.
+
+#### The floor on the wire: whoever acted
+
+About sixty keys in forty services say who did a thing, and a mask per route loses to the
+next new key. `main.mask_hidden_doers` closes the class once, on the bytes a route has
+already answered (`core/stealth_floor.py`, whose docstring is the contract):
+
+- in any JSON answer, the value of a doer's key that IS a hidden full name reads
+  «приховано». The keys: whatever ends in `_by` or `_by_name`, and `DOER_KEYS` (`actor`,
+  `admin`, `author`, `by`, `foreman` …). **A new field that says who acted gets such a
+  name, and is then masked with nothing else to do**;
+- in a refusal (400 and up) the hidden names inside `detail` are replaced as whole words;
+- the reader's own name is never masked from him; the paths that name the person paid
+  (`names_the_paid`) keep their refusals.
+
+**A name is compared one-spaced, never as it is stored.** A card typed with a space after
+the name is copied into old rows with it or without it, so an exact comparison misses one
+of the two: on a copy of the plant's data of 25.12.2026 a hidden person had 372 lines of
+the journal left in sight that way. In Python the comparison goes through
+`stealth.one_spaced` (and a text is searched for `stealth.to_look_for`), in SQL through
+`btrim` on both sides. `tests/test_stealth_names.py`.
+
+**A text stored while the person was visible is masked at the reading, never at the
+writing.** Somebody can be hidden after the line was written, so a mask chosen at the
+write protects only those hidden already. The two texts of this kind that said more than a
+name, both found 26.12.2026: the title of an offboarding's Google step carries the address
+(`offboarding.title_for` says it for the list and for both morning messages), and a line on
+one person's card that names another writes the payroll number beside the name («№ 014
+«…»»), which `StealthMask.scrub` takes out together with the name. **A new stored text that
+carries an address, a phone or a number of a person needs such a function**; the walk's
+plant holds both cases and looks for the address too.
+
+Not in its reach, so masked where they are built: an id, a payroll number, «Прізвище І.», a
+workbook, a WebSocket frame, text in a data field (a page may save it back), and the name
+a renamed person had before, copied in an old row with no id beside it.
+
+The list of the hidden people is one per process, five seconds old at most, dropped by
+every write that changes it (`forget_hidden`: hiding, showing, renaming, creating,
+merging, the nightly expiry). **It is read before the route runs**, one read at a time:
+read after it, every request of a full pool would wait for a second connection while it
+held its first (30 at once stood still until the pool's timeout, measured in the review of
+24.12.2026). When the read fails or takes longer than 1.5 s, nobody is assumed visible:
+every doer in that answer reads «приховано» until a read succeeds. `/` and `/health` skip
+it, so a hung database does not fail a deploy's check.
+
+The reader comes from `request.state`, where `get_current_user` leaves `RequestReader`
+(who, rank, full name) and nothing else: the hook asks the database for nobody.
+
+**Accepted.** A hidden person whose card holds one word («Іван») takes that word out of
+other people's refusals too.
+
+#### A route about one person answers as an id nobody has
+
+`GONE` is one answer, not two that look alike: the status, the sentence and what was
+written are those of an id nobody has. In a service that is
+`(await stealth_mask(db, reader)).hides(worker_id)` or `is_unknown_to(reader, worker)`,
+raising what the missing row raises, **before** any other test of the row: «already
+closed» or «not your people» said first tells that he exists. Never `is_masked_for` there:
+it hides an archived person too, and the archive is not a secret. The same holds for a
+write that names a person in its body, and for a write keyed by a row that is his alone (a
+mark, an output row, a phone, a request of a new phone). A row that stays on a worklist
+masked (an ask, a holder of an access, a step of a checklist) is worked with as anybody's
+and reads «приховано».
+
+#### The walk: every route has a line
+
+Two test files hold the rule for the whole application, and **a new route fails them until
+it has a line with a reason** - that line is where the author decides how a hidden person
+looks in it. Both run over one plant (`tests/stealth_walk_seed.py`) where a hidden worker
+and a hidden director left a trace in every place that keeps one.
+
+- `tests/test_stealth_walk.py`: every GET route, one verdict each. The whole answer is
+  searched (JSON, every cell of a workbook, a file's name) for the two of them: id, number,
+  name, surname, phone, e-mail. `above` (rank 5) is the control: an answer without them proves
+  something only when `above` finds them in the same answer.
+- `tests/test_stealth_walk_writes.py`: every other route that names a person in its
+  address, query or body, found by the field's name (`names_a_person`). The write is sent
+  about him, about nobody and about somebody visible, each undone after; the answers and
+  the tables that moved are compared. `ROW_WRITES` is the one list kept by hand, because no
+  field name says that a row belongs to one person: **a new write by the id of such a row is
+  added there.**
+
+Two readers below the gate: `below` holds every right of rank 4, so only the person is left
+to refuse; `below_plain` holds the shipped bundle, for the leak that exists only without a
+right. The verdicts are the six kinds: `PEOPLE`, `NOBODY`, `GONE`, `NAMED_PAY`,
+`NAMED_WHOLE`, `REFUSED` (a whole door from rank 5) and the few with a reason of their own.
+`UNTIL_STEP_B` names the hall routes that still carry a masked sitter's id beside
+`seat_id`; the next deploy empties it. `GET /workers/{id}/photo` stands on `OWNER`: whether
+a face may be read by a guessed number is the owner's question, open since 24.12.2026.
+
+### A sitting has its own key («Ж-15c», 24.12.2026)
+
+The person's id beside a «приховано» named a hidden sitter to anybody who could read
+that id elsewhere, and nulling it alone would not do: the table's screens ran on it, and
+a null id already meant «the table is free». So a sitting is named by itself (plan
+`p237` 8.14, decision 2), and the id leaves in the deploy after this one.
+
+- **`seat_id`** is the number of the open row of `workplace_bindings`. It is new at every
+  sitting and is no person's number. It stands in every answer that says who sits at a
+  table: the bind answers (`binding`, `occupant`), the station's `binding`, the phone's
+  table and table list, the panel's table list, «Мій день» (beside `person_id`). A free
+  table has none.
+- **A scan carries it when it is of this sitting**: `last_scan.seat_id` of the station and
+  `credited.seat_id` of the scan's answer are the open sitting's when the scan is its
+  sitter's and not older than `bound_at`, else null (`production_service._sitting_of`).
+- **`expected_seat_id`** says whom the page drew, on six doors: `/production/bind` with and
+  without a table's code, the panel's seat, `/auth/station-login`, `/auth/station-badge`
+  and the wall's label run. The server alone turns it into the person
+  (`_is_somebody_else`), so the rules are the old ones: the same person who sat down again
+  is still whom the page showed, null asserts nothing, and a sitting at another table or
+  one that never was is «the table changed».
+- **The browser keys and compares by `seat_id` alone**: the sitting on screen
+  (`features/stations/sitting.ts`), the open cabinet, the caches of the cabinet and of «Мій
+  день», «somebody else sat down meanwhile», and what a displacing request names. The
+  person's id answers two questions only, «is it me» on a phone and «which photo», and both
+  take null for «not me» and «no photo» (`workerPhotoUrl`). A held table is one whose
+  occupant is not null, never one whose occupant has an id. `src/test/seat-key.test.ts`
+  keeps it: the person's id stands in the sources of the station, the phone's table and the
+  phone only in the files it lists, each with a count and a reason. A masked sitter opens
+  nobody's card.
+- **The old fields** `expected_occupant_id` and `expected_worker_id` (the person's id) are
+  accepted for pages not yet reloaded. They go not before 08.01.2027, as a row of their
+  own.
+- **Whoever reads the answer is the one it is masked for** (24.12.2026). The panel's table
+  list takes its reader; the «occupied» answer is read by the actor at the panel
+  (`seated_by`), else by the person sitting down; a scan at a table has no reader, so it
+  says «Зараховано: приховано.» with a masked event and `credited`, and the table's
+  `last_scan` follows it; the same defect sent from the person's own cabinet names him to
+  himself. The `auth_success` frame leaves `worker_id`, the payroll number, empty whenever
+  it leaves the name empty. The journal's lines keep the real name. The person's own id
+  stays beside the word until the deploy after this one.
+- A label run that meets a newcomer masked for the wall says «За столом тепер інша людина.
+  Оновіть сторінку і надрукуйте знову.», without a name.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

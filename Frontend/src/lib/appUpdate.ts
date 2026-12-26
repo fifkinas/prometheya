@@ -19,7 +19,8 @@ import { onTransfersIdle, transfersHold } from '@/lib/transfers';
  * 31.10.2026 nothing on screen mentions an update at all — no line, no
  * banner, no button (the owner: «оставить 60 секунд»); a dialog left open
  * simply holds the build back until it is closed. Since 14.12.2026 («Ю-7c»)
- * a file transfer in flight holds it back too, on a hidden tab as well.
+ * a file transfer in flight holds it back too, on a hidden tab as well, and
+ * since 24.12.2026 («АУ-1») so does any write in flight.
  *
  * Registered by hand with `workbox-window` instead of the plugin's
  * `virtual:pwa-register`: the plugin's client reloads every tab on
@@ -51,6 +52,11 @@ export interface ReloadSafety {
     unattended: boolean;
     idleMs: number;
     openDialogs: number;
+    /**
+     * Writes open or paused right now. They live in this page's memory only,
+     * so one holds the reload on a hidden tab as well («АУ-1»): until
+     * 24.12.2026 a hidden station took a new build with scans still unsent.
+     */
     mutating: number;
     typing: boolean;
     /**
@@ -73,9 +79,10 @@ export interface ReloadSafety {
 export function isSafeToReload(s: ReloadSafety): boolean {
     if (!s.outboxEmpty) return false;
     if (s.transferring) return false;
+    if (s.mutating > 0) return false;
     if (s.hidden) return true;
     const idleNeeded = s.unattended ? UPDATE_IDLE_UNATTENDED_MS : UPDATE_IDLE_MS;
-    return s.idleMs >= idleNeeded && s.openDialogs === 0 && s.mutating === 0 && !s.typing;
+    return s.idleMs >= idleNeeded && s.openDialogs === 0 && !s.typing;
 }
 
 /** How often a server's new build may set off a check for this tab's next one. */

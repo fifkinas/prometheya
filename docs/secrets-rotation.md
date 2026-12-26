@@ -36,7 +36,8 @@ Two rules follow from that shape:
   every station's kiosk cookie** (`create_kiosk_token`, a year long), every station-PIN seat
   session, every «перегляд очима» token (`create_view_as_token`) and every «Вхід з дому» cookie
   (`core/home_session.py` keys on HMAC of this secret; the worker signs in from home again
-  after the floor proof, СК-45). The stored kiosk password
+  after the floor proof, СК-45). The keys of the journal's lines (`services/director_journal`) change
+  too, which a page notices only as rows drawn afresh. The stored kiosk password
   itself survives (its fingerprint lives in the database, not in the key), so each tablet and
   station asks for the same password again.
 - **Order:**

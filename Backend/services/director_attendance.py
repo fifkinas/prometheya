@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.role_registry import management_roles
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -462,6 +463,7 @@ async def override_day_attendance(
                 f"Перезаписав явку: {worker.full_name} за "
                 f"{work_date.strftime('%d.%m.%Y')} - {desc} ({where}; змін: {len(shift_ids)})"
             ),
+            subject_worker_id=worker_id,
         )
     )
     try:
@@ -502,8 +504,8 @@ async def get_worker_attendance_history(
     history reaches only a reader who sees hidden people, so below the gate
     this answers exactly what a person with no lines answers, in the same one
     query; a hidden author reads «приховано» there; and one's own lines are
-    one's own to read whatever the flag. What a line's `details` says about
-    another foreman's mark is not rewritten, as in the journal beside it.
+    one's own to read whatever the flag. A hidden person named in a line's
+    `details` («у бригадира: …») reads «приховано», as in the journal beside it.
     """
     which: ColumnElement[bool] = (
         AttendanceHistory.work_date == day
@@ -521,13 +523,14 @@ async def get_worker_attendance_history(
     rows = await db.execute(
         query.order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id)).limit(limit)
     )
+    mask = await stealth_mask(db, subjects.reader)
     return [
         {
             "id": h.id,
             "work_date": h.work_date.isoformat(),
             "actor_name": subjects.history_actor(h.actor_name, hidden),
             "action": h.action,
-            "details": h.details,
+            "details": mask.scrub(h.details),
             "created_at": to_kyiv(h.created_at).isoformat() if h.created_at else None,
         }
         for h, hidden in rows.all()
@@ -578,6 +581,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
             admin_name=director.full_name,
             action_type="Редагування",
             description=f"Перезаписав табель (відмітка #{att.id}): присутній={data.is_present}, {new_hours} год {new_minutes} хв",
+            subject_worker_id=att.worker_id,
         )
     )
 
@@ -673,6 +677,7 @@ async def reset_worker_attendance(
                 f"Скинув явку: {worker.full_name} за {work_date.strftime('%d.%m.%Y')} "
                 f"(видалено відміток: {removed})"
             ),
+            subject_worker_id=worker_id,
         )
     )
     try:

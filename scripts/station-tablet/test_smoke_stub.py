@@ -11,7 +11,9 @@ routes are exercised against a stub on a free local port.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
+import io
 import json
 import re
 import sys
@@ -420,6 +422,71 @@ class Routes(unittest.TestCase):
         paths = [r["path"] for r in self.state.snapshot()["requests"]]
         self.assertIn("/panel", paths)
 
+    def test_a_site_that_is_down_answers_nobody_but_the_harness(self):
+        self.client.get("/station")
+        self.client.post("/smoke/control", {"down": True})
+        beat = f"{smoke_stub.PREFIX}/w1_0/tablet"
+        for ask in (
+            lambda: self.client.get("/station/w1_0"),
+            lambda: self.client.post("/smoke/info", {"call": "hello", "path": "/"}),
+            lambda: self.client.post(beat, beat_body()),
+        ):
+            with self.assertRaises(OSError):
+                ask()
+        status, raw, _ = self.client.get("/smoke/state")
+        state = json.loads(raw)
+        self.assertEqual((status, state["down"], state["beats"]), (200, True, []))
+        self.assertEqual(
+            [(u["method"], u["path"], u.get("call")) for u in state["unanswered"]],
+            [
+                ("GET", "/station/w1_0", None),
+                ("POST", "/smoke/info", "hello"),
+                ("POST", beat, None),
+            ],
+        )
+        self.client.post("/smoke/control", {"down": False})
+        self.assertEqual(self.client.post(beat, beat_body())[0], 200)
+
+    def test_a_digit_the_page_took_is_read_while_the_site_is_down(self):
+        self.client.post("/smoke/control", {"down": True})
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot())[0])
+        with self.assertRaises(OSError):
+            self.client.post("/smoke/key", {})
+        self.assertTrue(smoke_stub.typed_reading(self.state.snapshot())[0])
+        self.assertFalse(smoke_stub.typed_reading(self.state.snapshot(), 1)[0])
+        self.assertIn('post("/smoke/key"', smoke_stub.PAGE)
+
+    def test_the_pin_reaches_the_shell_as_the_sites_record(self):
+        self.client.post("/smoke/control", {"pin": "482913"})
+        record = self.state.pin
+        self.assertEqual(set(record), {"salt", "hash", "iterations"})
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", b"482913", bytes.fromhex(record["salt"]), record["iterations"]
+        )
+        self.assertEqual(record["hash"], digest.hex())
+        core = "kiosk-android/core/src/main/kotlin/ua/net/svarog/kiosk/core/PinDoor.kt"
+        floor = re.search(
+            r"MIN_ITERATIONS = ([\d_]+)", (ROOT / core).read_text(encoding="utf-8")
+        )
+        self.assertGreaterEqual(record["iterations"], int(floor[1].replace("_", "")))
+        self.client.post("/smoke/control", {"pin": None})
+        self.assertIsNone(self.state.pin)
+
+    def test_the_browser_may_keep_the_station_page_only_when_told(self):
+        def cache(path: str) -> list[str]:
+            return self.client.get(path)[2].get_all("Cache-Control")
+
+        self.assertEqual(cache("/station"), ["no-store"])
+        self.client.post("/smoke/control", {"keep_page": True})
+        self.assertEqual(cache("/station"), ["max-age=86400"])
+        self.assertEqual(cache("/station/w1_0"), ["no-store"])
+        self.assertEqual(cache("/smoke/state"), ["no-store"])
+        self.assertEqual(self.state.snapshot()["kept_pages"], 1)
+        # Why the smoke plays it: the plant's worker answers `/station` without the site.
+        config = (ROOT / "Frontend" / "vite.config.ts").read_text(encoding="utf-8")
+        denied = config.split("navigateFallbackDenylist: [", 1)[1].split("]", 1)[0]
+        self.assertNotIn("station", denied)
+
     def test_the_page_script_is_well_formed(self):
         page = smoke_stub.PAGE % {"prefix": smoke_stub.PREFIX}
         self.assertNotIn("%(", page)
@@ -514,6 +581,22 @@ class Readings(unittest.TestCase):
         no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
         self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
 
+    def test_kept_and_offline_readings(self):
+        self.assertFalse(smoke_stub.kept_reading(_state())[0])
+        self.assertTrue(smoke_stub.kept_reading(_state(kept_pages=1))[0])
+
+        hello = {"method": "POST", "path": "/smoke/info", "call": "hello"}
+        beat = {"method": "POST", "path": f"{smoke_stub.PREFIX}/w1_0/tablet"}
+        page = {"method": "GET", "path": "/station/w1_0"}
+        for unanswered, holds in (
+            ([hello, beat], True),
+            ([beat, {**hello, "call": "info"}], False),
+            ([hello, beat, page], False),
+            ([], False),
+        ):
+            reading = smoke_stub.offline_reading(_state(unanswered=unanswered))
+            self.assertEqual(reading[0], holds, reading[1])
+
     def test_the_middle_of_a_button_in_a_window_dump(self):
         window = (
             '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
@@ -541,6 +624,127 @@ class Readings(unittest.TestCase):
         self.assertIn("FATAL EXCEPTION", found[0])
         self.assertIn("ANR in ua.net.svarog.kiosk (", found[1])
         self.assertEqual(smoke_stub.crashes("ua.net.svarog.kiosk", lines[:2]), [])
+
+    def test_a_crash_is_told_whole_with_the_words_before_it(self):
+        lines = [
+            "12-10 10:00:00.800  500  520 I ActivityManager: Force stopping ua.net.svarog.kiosk appid=10101: pkg removed",
+            "12-10 10:00:00.900  902  902 I PrometheyaKiosk: start after BOOT_COMPLETED",
+            "12-10 10:00:00.950  500  520 I ActivityManager: somebody else's line",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: Process: ua.net.svarog.kiosk, PID: 902",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: java.lang.IllegalStateException: why",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: \tat ua.net.svarog.kiosk.Where",
+            "12-10 10:00:01.100  902  902 I Process : Sending signal. PID: 902 SIG: 9",
+        ]
+        self.assertEqual(
+            smoke_stub.crash_story("ua.net.svarog.kiosk", lines),
+            [*lines[:2], *lines[3:7]],
+        )
+
+    def test_a_crash_story_keeps_the_cause_among_frames_and_repeats(self):
+        # The shape of run 34: Android asks for HOME again and again while the package is
+        # replaced, then starts a process with the old APK's path.
+        ours = "ua.net.svarog.kiosk"
+        replaced = f"12-10 10:00:00.100  500  520 I PackageManager: Update package {ours} code path from /old to /new"
+        refused = [
+            f"12-10 10:00:00.{200 + i}  500  520 E ActivityManager: Failure starting process {ours}"
+            for i in range(40)
+        ]
+        cause = "12-10 10:00:01.000  902  902 E ResourcesManager: failed to add asset path '/old/base.apk'"
+        frames = [
+            "12-10 10:00:01.000  902  902 E ResourcesManager: \tat android.app.Where"
+        ] * 40
+        crash = [
+            "12-10 10:00:01.100  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            f"12-10 10:00:01.100  902  902 E AndroidRuntime: Process: {ours}, PID: 902",
+            "12-10 10:00:01.100  902  902 E AndroidRuntime: \tat android.app.ActivityThread",
+        ]
+        self.assertEqual(
+            smoke_stub.crash_story(ours, [replaced, *refused, cause, *frames, *crash]),
+            [replaced, refused[-1], cause, *crash],
+        )
+
+    OURS = "ua.net.svarog.kiosk"
+
+    def race_log(self) -> list[str]:
+        """The race as run 34 showed it, with made-up paths and numbers."""
+        root = "12-10 10:00:"
+        return [
+            f"{root}00.100  500  520 I PackageManager: Update package {self.OURS} code path from /data/app/old to /data/app/new; Retain data and using new",
+            f"{root}00.700  500  520 I ActivityManager: Start proc 902:{self.OURS}/u0a101 for top-activity",
+            f"{root}00.800  902  902 W System  : ClassLoader referenced unknown path: /data/app/old/base.apk",
+            f"{root}00.801  902  902 E ResourcesManager: failed to add asset path '/data/app/old/base.apk'",
+            f"{root}00.900  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            f"{root}00.900  902  902 E AndroidRuntime: Process: {self.OURS}, PID: 902",
+            f"{root}00.900  902  902 E AndroidRuntime: java.lang.NullPointerException: Attempt to invoke virtual method 'android.content.res.Configuration android.content.res.Resources.getConfiguration()' on a null object reference",
+            f"{root}00.900  902  902 E AndroidRuntime: \tat android.app.ActivityThread.handleBindApplication(ActivityThread.java:6880)",
+            f"{root}00.900  902  902 E AndroidRuntime: \tat java.lang.reflect.Method.invoke(Native Method)",
+            f"{root}00.950  500  520 I ActivityManager: Start proc 903:{self.OURS}/u0a101 for broadcast",
+            f"{root}01.000  903  903 D nativeloader: Configuring clns-6 for other apk /data/app/new/base.apk.",
+            f"{root}02.400  500  520 I ActivityTaskManager: Displayed {self.OURS}/.KioskActivity for user 0: +1s",
+        ]
+
+    def test_androids_own_race_is_let_through_and_said(self):
+        allowed, detail = smoke_stub.replaced_home_race(self.OURS, self.race_log())
+        self.assertTrue(allowed, detail)
+        self.assertIn("SEEN: Android's own race", detail)
+        self.assertIn("a new process 0.050 s later", detail)
+        self.assertIn("on the glass 1.5 s later", detail)
+        # The crash buffer repeats the same crash: it is still one.
+        log = self.race_log()
+        self.assertTrue(smoke_stub.replaced_home_race(self.OURS, log + log[4:9])[0])
+
+    def test_anything_but_the_whole_race_stays_red(self):
+        log = self.race_log()
+        # Each line of the signature and of the return is needed.
+        for i in (0, 2, 3, 6, 7, 9, 10, 11):
+            allowed, detail = smoke_stub.replaced_home_race(
+                self.OURS, log[:i] + log[i + 1 :]
+            )
+            self.assertFalse(allowed, log[i])
+            self.assertNotIn("SEEN", detail)
+        changed = {
+            "a class of ours in the stack": (
+                8,
+                "java.lang.reflect.Method.invoke",
+                f"{self.OURS}.KioskApp.onCreate",
+            ),
+            "another missing file": (3, "/data/app/old/", "/data/app/other/"),
+            "an update of another path": (
+                0,
+                "from /data/app/old ",
+                "from /data/app/elder ",
+            ),
+            "another null": (
+                6,
+                "Resources.getConfiguration()",
+                "Resources.getAssets()",
+            ),
+            "another exception": (6, "NullPointerException", "IllegalStateException"),
+            "the old version again": (10, "/data/app/new/", "/data/app/old/"),
+            "back after five seconds": (11, "10:00:02.400", "10:00:06.000"),
+        }
+        for what, (i, old, new) in changed.items():
+            self.assertIn(old, log[i], what)
+            other = [*log[:i], log[i].replace(old, new), *log[i + 1 :]]
+            self.assertFalse(smoke_stub.replaced_home_race(self.OURS, other)[0], what)
+        # Twice in a run, or beside a crash of our own, is not «once».
+        again = [line.replace("10:00:", "10:09:") for line in log]
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, log + again)[0])
+        own = "12-10 10:05:00.000  904  904 E AndroidRuntime: "
+        crash = [own + "FATAL EXCEPTION: main", f"{own}Process: {self.OURS}, PID: 904"]
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, log + crash)[0])
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, crash)[0])
+
+    def test_the_race_command_answers_by_its_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "logcat.txt"
+            for lines, code in ((self.race_log(), 0), (self.race_log()[1:], 1)):
+                log.write_text("\n".join(lines), encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        smoke_stub.main(["race", self.OURS, str(log)]), code
+                    )
 
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
         wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]

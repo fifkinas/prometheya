@@ -24,28 +24,26 @@ import type { StationFeedback } from './LastScanFeedback';
  * the TABLE survives: a label run that is printing, the printer line, the
  * lock.
  *
- * A sitting is the binding itself — the person and the moment they sat — so A
- * who leaves and sits back down is a new sitting too.
+ * A sitting is the binding itself, by its own number («Ж-15c»: `seat_id`), so
+ * A who leaves and sits back down is a new sitting too, and two hidden people
+ * who follow one another are two sittings although neither has an id here.
  */
 export function sittingKey(view: Pick<StationView, 'binding'>): string {
     const { binding } = view;
-    return binding ? `${binding.worker_id}@${binding.bound_at}` : '';
+    return binding ? String(binding.seat_id) : '';
 }
 
 /**
  * The table's last recorded scan, only while it belongs to the sitting on
- * screen: made by the person sitting now, during this sitting. A free table
- * shows its login code and no person's pack; a table somebody has just taken
- * starts empty rather than with the previous person's name under a pack.
+ * screen: made by the person sitting now, during this sitting, which is the
+ * server's to say (`last_scan.seat_id`). A free table shows its login code and
+ * no person's pack; a table somebody has just taken starts empty rather than
+ * with the previous person's name under a pack.
  */
 export function scanOfSitting(view: Pick<StationView, 'binding' | 'last_scan'>): ScanEvent | null {
     const { binding, last_scan: scan } = view;
     if (!binding || !scan) return null;
-    if (scan.worker_id !== binding.worker_id) return null;
-    const scanned = Date.parse(scan.scanned_at);
-    const sat = Date.parse(binding.bound_at);
-    if (Number.isNaN(scanned) || Number.isNaN(sat)) return null;
-    return scanned >= sat ? scan : null;
+    return scan.seat_id === binding.seat_id ? scan : null;
 }
 
 /**

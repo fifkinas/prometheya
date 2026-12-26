@@ -1,7 +1,7 @@
 """Every device's contact by day, every silence, every start of the backend («ЗС-1a»)
 
 Revision ID: c6e1a9f4d273
-Revises: b9d5f3a1c7e2
+Revises: c3e8a5d1f794
 Create Date: 2026-12-24
 
 The plan is P-250. A silence was noted per TABLE, over two minutes, for 72
@@ -49,7 +49,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "c6e1a9f4d273"
-down_revision: str | Sequence[str] | None = "b9d5f3a1c7e2"
+down_revision: str | Sequence[str] | None = "c3e8a5d1f794"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

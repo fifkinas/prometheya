@@ -31,7 +31,9 @@ That is the whole procedure. It:
    mode 0600 in a fresh temporary directory, and starts
    `prometheya_staging_postgres` (Postgres 15, its own volume, **no host
    port**) with that file as its `POSTGRES_PASSWORD_FILE`;
-2. `pg_dump`s the live database out of `prometheya_postgres` — the same flags
+2. `pg_dump`s the live database inside `prometheya_postgres`, as the user and
+   on the database the container's own environment names, over its socket: the
+   script neither reads nor passes the live password. The flags are the ones
    the nightly backup uses, and pg_dump takes no lock that blocks a writer, so
    the shift keeps working;
 3. restores the dump into the copy with `ON_ERROR_STOP=1`;
@@ -43,7 +45,7 @@ That is the whole procedure. It:
 
 Exit code 0 means the migration ran and no table lost rows. It exits 1 if the
 migration failed, and also if it succeeded while a table came out smaller than
-it went in — see below.
+it went in or was dropped with rows in it - see below.
 
 **Teardown is the default** («M2-21b», 10.12.2026). `--keep` leaves the
 stack, its volume and the password file standing, so a second `alembic`
@@ -106,10 +108,22 @@ A line marked `LOST` is the reason this exists:
    LOST  work_logs: 900 -> 871
 ```
 
+So is a `dropped` line with rows in it («И-19», finding A8-7; until then a table
+dropped with all its rows ended in exit 0). Its rows join the same total:
+
+```
+   dropped    old_marks (900 rows)
+```
+
+A dropped table that was empty is printed and loses nothing. A renamed table is
+seen as one dropped and one new, so it exits 1 as well; the `new tables` line
+above names its other half.
+
 That may be exactly right — repair-then-constrain sometimes has to delete what
 it cannot fix — but it is a decision, and the point of the rehearsal is that it
 gets made before the deploy instead of discovered after it. The script exits 1
-so a script that wraps it cannot ignore the line.
+so a script that wraps it cannot ignore the line, and it has no switch that
+silences it: exit 1 means a person reads the line and decides.
 
 ## What the stack deliberately does not contain
 
@@ -145,9 +159,14 @@ being true, because none of them fail visibly:
   one-shot migrate container as `STAGING_PASSWORD` in the environment of that
   one `docker compose run`. It is never printed or logged. The data behind it
   is exactly as sensitive as production's, because it *is* production's.
+  The **live** password is not here at all («И-19», finding A14-14): until then
+  the script read it from `Backend/.env` and passed it as `-e PGPASSWORD=…` on
+  the host's command line; now the dump runs inside the live container, whose
+  socket asks for none.
   `tests/test_staging_stack.py` pins all of it: a new password every run, the
   file's 0600, no `ports:` and no `-p`, the password on no command line, the
-  teardown after a success and after a failure.
+  teardown after a success and after a failure, and the live password neither
+  read nor passed.
 
 ### The load test's door onto the LAN (28.10.2026)
 

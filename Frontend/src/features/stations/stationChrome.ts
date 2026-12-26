@@ -53,8 +53,9 @@ export interface ChromeState {
     setLoginOpen: (open: boolean) => void;
     qrOpen: boolean;
     setQrOpen: (open: boolean) => void;
+    /** The sitting whose cabinet is open (`seat_id`). */
     cabinetFor: number | null;
-    setCabinetFor: (id: number | null) => void;
+    setCabinetFor: (seatId: number | null) => void;
 }
 
 export interface StationChromeOptions {
@@ -99,7 +100,7 @@ export function useStationChrome({
     // «З-5b»: the way in for a person whose phone is in a locker.
     const [loginOpen, setLoginOpen] = useState(false);
     const [qrOpen, setQrOpen] = useState(false);
-    // «Т-2a»: whose cabinet is open. Held as the person's id, not a flag, so a
+    // «Т-2a»: whose cabinet is open. Held as the sitting's id, not a flag, so a
     // seat change closes it by itself - the next person never inherits the
     // previous one's panel.
     const [cabinetFor, setCabinetFor] = useState<number | null>(null);
@@ -129,9 +130,9 @@ export function useStationChrome({
         qrTileShown,
         homing,
         offerQr: !qrTileShown && !(loginQr?.locked ?? false),
-        cabinetOpen: bound !== null && cabinetFor === bound.worker_id,
+        cabinetOpen: bound !== null && cabinetFor === bound.seat_id,
         openCabinet: () => {
-            if (bound) setCabinetFor(bound.worker_id);
+            if (bound) setCabinetFor(bound.seat_id);
         },
         closeCabinet: () => setCabinetFor(null),
         openLogin: () => {

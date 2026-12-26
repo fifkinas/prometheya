@@ -36,7 +36,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
-from core.stealth import HIDDEN_NAME, sees_hidden
+from core.stealth import HIDDEN_NAME, is_unknown_to, sees_hidden
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import AdminActionLog, SharedAccess, SharedAccessHolder, Worker
 from services import worker_journal, workspace_admin
@@ -178,7 +178,12 @@ def journal(
     same event said on that person's own card, where their name is the header.
     """
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=plant)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=plant,
+            subject_worker_id=about.id if about is not None else None,
+        )
     )
     if about is not None:
         worker_journal.record(
@@ -479,8 +484,13 @@ async def update_access(
     )
     text = _clean(fields["notes"], NOTES_MAX, NOTES_TOO_LONG) if "notes" in fields else access.notes
     owner: Worker | None = None
-    if "owner_worker_id" in fields and fields["owner_worker_id"] != access.owner_worker_id:
-        owner = await _person(db, fields["owner_worker_id"], viewer=actor)
+    if "owner_worker_id" in fields:
+        wanted = fields["owner_worker_id"]
+        # A hidden owner's own id is asked about too («Ж-15c»): compared first,
+        # it was «nothing changed» where an id nobody has is refused, and that
+        # difference says whose access it is.
+        if wanted != access.owner_worker_id or is_unknown_to(actor, await db.get(Worker, wanted)):
+            owner = await _person(db, wanted, viewer=actor)
 
     said: list[str] = []
     changed: list[str] = []

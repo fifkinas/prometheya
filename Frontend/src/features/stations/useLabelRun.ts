@@ -127,6 +127,7 @@ export function useLabelRun(
             ? answered.value
             : null;
     const press = useMutation({
+        networkMode: 'always',
         mutationFn: ({ action, answer: sent }: { action: RunAction; answer: boolean | null }) => {
             const id = runId ?? 0;
             if (action === 'stop') return transport.stop(id);

@@ -21,7 +21,8 @@ export const PersonProfileSchema = z.object({
         tab_no: z.string().nullable(),
         posts: z.array(z.string()),
         table: z.object({ label: z.string(), since: z.string() }).nullable(),
-        foreman: z.object({ id: z.number(), full_name: z.string() }).nullable(),
+        /** `id` is null beside «приховано»: a foreman hidden from the reader («Ж-15c»). */
+        foreman: z.object({ id: z.number().nullable(), full_name: z.string() }).nullable(),
         is_self: z.boolean(),
     }),
     /** Whether a code may be shown: the viewer's own phone badge only. */

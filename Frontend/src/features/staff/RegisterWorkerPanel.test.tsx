@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -580,9 +580,31 @@ describe('RegisterWorkerPanel and the photograph', () => {
         // The uncropped frame at the stored version — re-cropping needs the
         // pixels outside the part that was kept. By src, not by role: the
         // editor's pictures are aria-hidden on purpose.
-        expect(
-            document.querySelector('img[src="/api/v1/admin/workers/77/photo/source?v=3"]'),
-        ).not.toBeNull();
+        const frame = document.querySelector<HTMLImageElement>(
+            'img[src="/api/v1/admin/workers/77/photo/source?v=3"]',
+        );
+        expect(frame).not.toBeNull();
+
+        // «Ж-16d»: somebody replaced the photograph from the person's card. The
+        // sentence stands in the editor, which stays open.
+        Object.defineProperty(frame, 'naturalWidth', { value: 400 });
+        Object.defineProperty(frame, 'naturalHeight', { value: 400 });
+        fireEvent.load(frame!);
+        const changed = 'Фото вже замінили або видалили. Відкрийте картку ще раз.';
+        vi.mocked(adminApi.recropWorkerPhoto).mockRejectedValueOnce(
+            new ApiError(409, { detail: changed, code: 'photo_changed' }),
+        );
+        await user.click(screen.getByRole('button', { name: 'Зберегти кадр' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(changed);
+        expect(screen.getByText('Кадрування фото')).toBeVisible();
+        expect(adminApi.recropWorkerPhoto).toHaveBeenCalledWith(77, { x: 10, y: 20, size: 300 }, 3);
+
+        // The row knows the old version alone, so it offers no second try that
+        // the server would refuse for ever: the new picture is on the card.
+        await user.click(screen.getByRole('button', { name: 'Скасувати' }));
+        await waitFor(() => expect(screen.queryByText('Кадрування фото')).not.toBeInTheDocument());
+        expect(screen.queryByRole('button', { name: /Кадрування/ })).not.toBeInTheDocument();
     });
 
     it('draws no «Кадрування» while the upload is still failed', async () => {

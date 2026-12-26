@@ -49,7 +49,7 @@ Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher t
 
 **Every job arrives over HTTP since «СК-9b» (11.11.2026).** The wall kiosk queued its runs straight from its socket — `{action:'print'}` under a print grant its unlock issued, with the socket inside the job so the drain task could answer on it. That path and the grants are gone, and the socket prints nothing (`tests/test_websocket_endpoint.py::test_the_socket_prints_nothing`). What is left of it is `_notify` and the job's optional `websocket` key, the **observer socket**: no caller hands a job one any more — each HTTP route answers through its response or a `result` future — so in production `_notify` returns at once. It stays because `tests/test_printer_service.py` reads a job's outcome through it.
 
-**No retries, ever.** The printer may already have produced some of the labels, and a retry would print duplicates carrying the same numbers. A failure is surfaced to the person who pressed the button, who decides whether to print again.
+**No retries, ever.** The printer may already have produced some of the labels, and a retry would print duplicates carrying the same numbers. A failure is surfaced to the person who pressed the button, who decides whether to print again. The browser keeps the same rule since «АУ-1» (24.12.2026): every mutation that prints names `networkMode: 'always'`, so a press made with the device offline is refused at once and is not held back to print by itself when the link returns (`docs/frontend.md`, «A write that was refused is never reported as done»).
 
 ## Finding a printer
 

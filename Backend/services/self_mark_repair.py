@@ -151,6 +151,8 @@ async def apply_repair(db: AsyncSession, shift_id: int) -> ShiftRepair:
                 f"Ремонт ДФ-1: зміна #{shift_id} закрита з однією відміткою, "
                 f"знято {report.removed} типових рядків"
             ),
+            # Whose own mark the shift was opened by.
+            subject_worker_id=shift.foreman_id,
         )
     )
     await db.commit()

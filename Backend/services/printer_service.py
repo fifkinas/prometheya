@@ -38,6 +38,7 @@ from core.printer_registry import (
     printer_for_kind,
 )
 from core.security import Permission, permissions_for
+from core.stealth import is_unknown_to
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -1178,11 +1179,18 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
             raise HTTPException(status_code=403, detail=NO_TRADE_FOR_OTHERS)
         if reach.kind == "trade":
             await _assert_target_on_roster(db, current_user, target_code)
-        # `plant` falls through with no on_the_floor_today filter of its own,
-        # and deliberately so: the control panel's leaderboard lists hidden and
-        # not-yet-started people with a print button on each card, and a filter
-        # here would put a 404 under a button its reader is looking at. What
-        # that branch could always do, it still can.
+        # `plant` has no on_the_floor_today filter: the panel's roster lists the
+        # people who have not started yet with a print button on each card, and a
+        # filter would put a 404 under it. Hidden people are on that roster for a
+        # supervisor alone («Ж-15c»), so for anybody below him a hidden number is
+        # one nobody holds, before a row is written or a label queued.
+        elif is_unknown_to(
+            current_user,
+            (
+                await db.execute(select(Worker).where(Worker.unique_code == target_code))
+            ).scalar_one_or_none(),
+        ):
+            raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
 
     worker, new_log = await create_print_log(
         db, target_code, request.role, request.amount, printed_by_id=current_user.id

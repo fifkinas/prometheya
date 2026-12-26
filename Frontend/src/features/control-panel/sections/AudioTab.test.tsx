@@ -1105,7 +1105,73 @@ describe('an announcement for one day («ОГ-2»)', () => {
 
         expect(audioApi.editSlot).toHaveBeenCalledWith(
             10,
-            expect.objectContaining({ time: '16:30', play_on: null }),
+            expect.objectContaining({ time: '16:30', play_on: null, enabled: true }),
+        );
+    });
+
+    /** Opens the slot of 10:20 as it is saved, and gives its form back. */
+    async function editSlot(saved: Partial<AnnouncementSlot>) {
+        vi.mocked(audioApi.getSlots).mockResolvedValue([{ ...SLOTS[0]!, ...saved }]);
+        renderTab();
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const dialog = screen.getByRole('dialog');
+        const press = (name: string) => user.click(within(dialog).getByRole('button', { name }));
+        return { user, dialog, press };
+    }
+
+    it.each([false, true])(
+        'taken to one day and back to every day, a slot is as it was (on: %s)',
+        async (enabled) => {
+            const { dialog, press } = await editSlot({ play_on: null, enabled });
+            const on = within(dialog).getByRole('switch', { name: /Увімкнено/ });
+
+            await press('Один раз');
+            expect(on).toBeChecked();
+            // A second press on the same half must not take the day's own
+            // switch for somebody's.
+            await press('Один раз');
+            await press('Щодня');
+            await press('Зберегти');
+
+            // Saved «on», a slot that was off would sound every day.
+            expect(audioApi.editSlot).toHaveBeenCalledWith(
+                10,
+                expect.objectContaining({ play_on: null, enabled }),
+            );
+        },
+    );
+
+    it('a played day given a new date and then every day stays off', async () => {
+        const { user, dialog, press } = await editSlot({ play_on: '2026-12-23', enabled: false });
+        const day = within(dialog).getByLabelText('Дата оголошення');
+        await user.clear(day);
+        await user.type(day, '31.12.2026');
+        await user.tab();
+        expect(within(dialog).getByRole('switch', { name: /Увімкнено/ })).toBeChecked();
+
+        await press('Щодня');
+        await press('Зберегти');
+
+        expect(audioApi.editSlot).toHaveBeenCalledWith(
+            10,
+            expect.objectContaining({ play_on: null, enabled: false }),
+        );
+    });
+
+    it('a switch somebody pressed on one day is kept on the way back', async () => {
+        const { user, dialog, press } = await editSlot({ play_on: null, enabled: false });
+        const on = within(dialog).getByRole('switch', { name: /Увімкнено/ });
+        await press('Один раз');
+        await user.click(on);
+        await user.click(on);
+
+        await press('Щодня');
+        await press('Зберегти');
+
+        expect(audioApi.editSlot).toHaveBeenCalledWith(
+            10,
+            expect.objectContaining({ play_on: null, enabled: true }),
         );
     });
 });

@@ -123,9 +123,15 @@ export type Workplace = z.infer<typeof WorkplaceSchema>;
  *
  * Never the payroll number («И-6h»): it is half of the table-PIN login and is
  * issued in sequence. A phone recognises its own seat by `worker_id`.
+ *
+ * `seat_id` is the sitting itself («Ж-15c»), new every time anybody sits
+ * down. Every comparison, React key and cache key about a seat uses it, and a
+ * displacing request names it: `worker_id` is null for a person this reader
+ * sees as «приховано», so it answers only «is it me» and the photo.
  */
 export const BoundWorkerSchema = z.object({
-    worker_id: z.number().int(),
+    seat_id: z.number().int(),
+    worker_id: z.number().int().nullable(),
     full_name: z.string(),
     post_label: z.string().nullable(),
     photo_version: z.number().int().nullable(),
@@ -344,6 +350,11 @@ export const ScanEventSchema = z.object({
     pass_no: z.number().int(),
     worker_id: z.number().int().nullable(),
     worker_name: z.string().nullable(),
+    /**
+     * The station's `last_scan` only («Ж-15c»): the open sitting when this scan
+     * is of it, null when it is somebody else's or from before they sat down.
+     */
+    seat_id: z.number().int().nullable().optional(),
     workplace_code: z.string().nullable(),
     scanned_at: z.string(),
     source: ScanSourceSchema,
@@ -472,6 +483,8 @@ export type StationDayRow = z.infer<typeof StationDayRowSchema>;
 
 /** GET /production/station/{code}/day: a page of the seated person's day. */
 export const StationDayFeedSchema = z.object({
+    /** The sitting the page is of: the station's own `binding.seat_id`. */
+    seat_id: z.number().int().nullable(),
     person_id: z.number().int().nullable(),
     rows: z.array(StationDayRowSchema),
     has_more: z.boolean(),
@@ -724,7 +737,9 @@ export const ScanResultSchema = z.object({
     event: ScanEventSchema,
     credited: z
         .object({
-            worker_id: z.number().int(),
+            /** The open sitting when the scan is of it («Ж-15c»). */
+            seat_id: z.number().int().nullable(),
+            worker_id: z.number().int().nullable(),
             full_name: z.string(),
         })
         .nullable(),
@@ -1985,12 +2000,12 @@ export interface CreateUnitsBody {
     battery_id?: number;
     quantity: number;
     /**
-     * Whom this screen last drew as holding the table. The wall has no session
+     * The sitting this screen last drew at the table. The wall has no session
      * of its own, so it says what it showed, and a table that changed hands
      * since is answered rather than credited to the newcomer («О-9»). Omitted
-     * asserts nothing, the way `expected_occupant_id` does on a bind.
+     * asserts nothing, the way it does on a bind.
      */
-    expected_worker_id?: number;
+    expected_seat_id?: number;
     /** The order the run is picked by («У-4»); omitted on «За виробом». */
     order_id?: number;
     /**
@@ -2131,9 +2146,10 @@ export const PrintedByBatterySchema = z.object({
 });
 
 /** One person's share. A label minted at a free table belongs to nobody and is
-    counted in `unattributed` instead, never spread over these rows. */
+    counted in `unattributed` instead, never spread over these rows. The people
+    hidden from the reader are one row, «приховано», with no id («Ж-15c»). */
 export const PrintedByWorkerSchema = z.object({
-    worker_id: z.number().int(),
+    worker_id: z.number().int().nullable(),
     worker_name: z.string(),
     count: z.number().int(),
 });
@@ -2507,27 +2523,25 @@ export const productionApi = {
     /**
      * Take a table from a phone. `displace` is sent only when the worker has
      * already been shown who holds it and chose to take it anyway, and then
-     * with the id of the person shown: somebody else at the table by the time
-     * the request lands comes back `occupied` instead of being released.
+     * with the sitting shown: somebody else at the table by the time the
+     * request lands comes back `occupied` instead of being released.
      */
     bind: async (
         workplaceCode: string,
         displace?: boolean,
-        expectedOccupantId?: number,
+        expectedSeatId?: number,
     ): Promise<BindResult> => {
         const res = await api.post<Envelope>(`${BASE}/bind`, {
             workplace_code: workplaceCode,
             ...(displace === undefined ? {} : { displace }),
-            ...(expectedOccupantId === undefined
-                ? {}
-                : { expected_occupant_id: expectedOccupantId }),
+            ...(expectedSeatId === undefined ? {} : { expected_seat_id: expectedSeatId }),
         });
         return validate(BindResultSchema, res.data, 'production/bind');
     },
 
     /**
      * «Пересісти сюди» after a table's code answered `occupied` («СК-23»): the
-     * same code, by the same device, within its claim window, with the person
+     * same code, by the same device, within its claim window, with the sitting
      * shown. A refusal comes back as the HTTP error — a 409 for a used code,
      * a 403 for «Вас сьогодні не відмічено…» — whose sentence the screen
      * says in place.
@@ -2536,7 +2550,7 @@ export const productionApi = {
         workplace_code: string;
         session_id: string;
         displace: boolean;
-        expected_occupant_id?: number;
+        expected_seat_id?: number;
         geo?: unknown;
     }): Promise<Seat> => {
         const res = await api.post<Envelope>(`${BASE}/bind`, body);
@@ -2558,22 +2572,20 @@ export const productionApi = {
     /**
      * A foreman puts somebody at a table («Р-18»). The phone's own answer comes
      * back: `occupied` names whoever sits there, and the second call carries
-     * `displace` with that person's id, exactly as the phone does.
+     * `displace` with that sitting, exactly as the phone does.
      */
     seat: async (
         workplaceCode: string,
         workerId: number,
         displace?: boolean,
-        expectedOccupantId?: number,
+        expectedSeatId?: number,
     ): Promise<BindResult> => {
         const res = await api.post<Envelope>(
             `${BASE}/workplaces/${encodeURIComponent(workplaceCode)}/seat`,
             {
                 worker_id: workerId,
                 ...(displace === undefined ? {} : { displace }),
-                ...(expectedOccupantId === undefined
-                    ? {}
-                    : { expected_occupant_id: expectedOccupantId }),
+                ...(expectedSeatId === undefined ? {} : { expected_seat_id: expectedSeatId }),
             },
         );
         return validate(BindResultSchema, res.data, 'production/seat');

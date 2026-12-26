@@ -267,6 +267,7 @@ async def write_binding(
                 admin_name=worker.full_name,
                 action_type="Паролі",
                 description=f"{bound_line} (№{worker.unique_code})",
+                subject_worker_id=worker.id,
             )
         )
         worker_journal.record(

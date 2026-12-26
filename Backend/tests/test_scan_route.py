@@ -144,13 +144,17 @@ async def test_an_unticked_welding_scan_still_writes_its_event_and_credit(db, ma
     order = await an_order(db, welding=False, soldering=False)
     welder = await make_worker("worker", specialization="welder")
     welding = await a_table(db, "welding")
-    await production.bind_worker(db, welder, welding.code)
+    seat = (await production.bind_worker(db, welder, welding.code))["binding"]
     unit = await a_unit(db, await a_card(db), "assembled", order.id)
 
     result = await production.record_scan(db, unit.serial, welding.code)
 
     assert result["unit"]["current_stage"] == "welded"
-    assert result["credited"] == {"worker_id": welder.id, "full_name": welder.full_name}
+    assert result["credited"] == {
+        "seat_id": seat["seat_id"],
+        "worker_id": welder.id,
+        "full_name": welder.full_name,
+    }
     [event] = await events_of(db, unit)
     assert event.stage == "welded" and event.worker_id == welder.id
 

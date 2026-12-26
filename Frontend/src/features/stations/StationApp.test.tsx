@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError, NOT_SENT_OFFLINE } from '@/api/client';
 import { productionApi, type StationView } from '@/api/production.api';
 import type { ChannelListener } from '@/hooks/useStationChannel';
 import StationApp from './StationApp';
@@ -231,6 +231,18 @@ describe('StationApp on a tablet', () => {
         expect(screen.getByText('Планшет сам спробує ще раз за хвилину.')).toBeInTheDocument();
     });
 
+    it('asks nobody to repeat what the tablet repeats by itself («АУ-1»)', async () => {
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockRejectedValue(
+            new NetworkError(NOT_SENT_OFFLINE),
+        );
+        renderAt('/station');
+
+        const said = await screen.findByRole('alert');
+        expect(said).toHaveTextContent("Немає зв'язку із сервером");
+        expect(said).not.toHaveTextContent('Спробуйте ще раз');
+        expect(screen.getByText('Планшет сам спробує ще раз за хвилину.')).toBeInTheDocument();
+    });
+
     it('keeps an old start URL working as it did, without asking the server', async () => {
         const home = vi.spyOn(productionApi, 'tabletHomeBeat');
         vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
@@ -313,6 +325,7 @@ describe('StationApp', () => {
                 {
                     effective_kind: 'welding',
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -357,6 +370,7 @@ describe('StationApp', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -462,6 +476,7 @@ describe('StationApp', () => {
                 {},
                 {
                     binding: {
+                        seat_id: 1007,
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
                         post_label: 'Зварник',
@@ -550,6 +565,7 @@ describe('StationApp', () => {
                 {
                     effective_kind: null,
                     binding: {
+                        seat_id: 1009,
                         worker_id: 9,
                         full_name: 'Пакувальник Петро',
                         post_label: 'Пакувальник',
@@ -649,6 +665,7 @@ describe('StationApp', () => {
         vi.spyOn(productionApi, 'getStation').mockImplementation(
             stationByCode({
                 binding: {
+                    seat_id: 1007,
                     worker_id: 7,
                     full_name: 'Коваленко Олег',
                     post_label: 'Зварник',
@@ -1090,6 +1107,7 @@ describe('StationApp: the free table shows who is planned, large («Р-27n»)', 
                 {
                     plan: plan([PLANNED]),
                     binding: {
+                        seat_id: 1041,
                         worker_id: 41,
                         full_name: 'Тестенко Петро',
                         post_label: 'Зварник',

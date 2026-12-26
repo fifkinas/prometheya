@@ -444,7 +444,7 @@ describe('TableTab', () => {
 
     it('never draws the last person’s scans for the next one on a table screen', async () => {
         const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        const seatedAt = (seatedWorkerId: number) => (
+        const seatedAt = (seatId: number) => (
             <QueryClientProvider client={queryClient}>
                 <TableTab
                     table={table({
@@ -467,18 +467,18 @@ describe('TableTab', () => {
                     })}
                     onReleased={vi.fn()}
                     atStation
-                    seatedWorkerId={seatedWorkerId}
+                    seatId={seatId}
                 />
             </QueryClientProvider>
         );
-        const first = render(seatedAt(51));
+        const first = render(seatedAt(1051));
         expect(await screen.findByText('№ 41')).toBeInTheDocument();
         first.unmount();
 
         // No logout runs between two people at one table, so the first person's
         // answer is still in the cache when the second person's read fails.
         vi.mocked(authApi.getMyProduction).mockRejectedValue(new ApiError(502, null));
-        render(seatedAt(52));
+        render(seatedAt(1052));
 
         expect(
             await screen.findByRole('button', { name: 'Завантажити ще раз' }),

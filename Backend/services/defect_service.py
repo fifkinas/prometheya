@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.output import consolidate_output, defect_rate
 from core.schemas import post_label
+from core.stealth import NO_MASK, StealthMask
 from core.timeutils import today_kyiv
 from database.models import (
     AdminActionLog,
@@ -192,13 +193,18 @@ def _ranked(bucket: dict, label: str) -> list[dict]:
     return rows
 
 
-async def get_quality_analytics(db: AsyncSession, date_from: date, date_to: date) -> dict:
+async def get_quality_analytics(
+    db: AsyncSession, date_from: date, date_to: date, mask: StealthMask = NO_MASK
+) -> dict:
     """Scrap over a period, broken down four ways.
 
     Merged per (day, worker, item, task) before anything is added up. The day is
     part of the key because the merge answers what the foremen between them say
     was made on ONE date -- two dates are two separate answers and must add up,
     while two foremen on one date are one answer and must not.
+
+    The people `mask` hides are one row of `by_worker`, «приховано», their
+    figures added after the merge («Ж-15c»).
     """
     res = await db.execute(
         select(
@@ -251,6 +257,7 @@ async def get_quality_analytics(db: AsyncSession, date_from: date, date_to: date
                 "amount": amount,
                 "is_defect": is_defect,
                 "worker_key": worker_key,
+                "worker_id": wid,
                 "worker_name": name or "Видалений працівник",
                 "specialization": post_label(spec or role) or "-",
                 "battery_name": battery or "Невідомо",
@@ -275,7 +282,8 @@ async def get_quality_analytics(db: AsyncSession, date_from: date, date_to: date
     for key, merged in consolidate_output(rows).items():
         total_good += merged["net"]
         total_defect += merged["defect"]
-        _bump(by_worker, merged["worker_name"], merged["net"], merged["defect"])
+        person = mask.word if mask.hides(merged["worker_id"]) else merged["worker_name"]
+        _bump(by_worker, person, merged["net"], merged["defect"])
         _bump(by_battery, merged["battery_name"], merged["net"], merged["defect"])
 
         # Only the winning shift's rows, so the causes add up to exactly the

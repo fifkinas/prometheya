@@ -50,11 +50,11 @@ interface TableTabProps {
      */
     atStation?: boolean;
     /**
-     * Who the station draws in this seat. A phone is one person's and logging
-     * out clears its cache; a table's screen passes from hand to hand with no
-     * logout, so today's scans are cached under the person there.
+     * The sitting the station draws in this seat. A phone is one person's and
+     * logging out clears its cache; a table's screen passes from hand to hand
+     * with no logout, so today's scans are cached under the sitting there.
      */
-    seatedWorkerId?: number;
+    seatId?: number;
 }
 
 /**
@@ -78,7 +78,7 @@ interface TableTabProps {
  * started at the wall shows here too, and while it is open the card takes
  * the print form's place — the table decides it before it starts another.
  */
-export function TableTab({ table, onReleased, atStation = false, seatedWorkerId }: TableTabProps) {
+export function TableTab({ table, onReleased, atStation = false, seatId }: TableTabProps) {
     const queryClient = useQueryClient();
     const binding = table.binding;
     const workplace = binding?.workplace ?? null;
@@ -109,9 +109,9 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     // governs «Огляд», where the same scans are listed by date.
     const today = useQuery({
         queryKey:
-            seatedWorkerId === undefined
+            seatId === undefined
                 ? authKeys.myProduction(todayKyivISO())
-                : authKeys.myProductionAtStation(todayKyivISO(), seatedWorkerId),
+                : authKeys.myProductionAtStation(todayKyivISO(), seatId),
         queryFn: () => authApi.getMyProduction(todayKyivISO()),
         enabled: !isAssembly,
         staleTime: 30_000,
@@ -200,6 +200,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     };
 
     const create = useMutation({
+        networkMode: 'always',
         mutationFn: (vars: { batteryId: number; quantity: number }) =>
             productionApi.createMyTableUnits(vars.batteryId, vars.quantity),
         onSuccess: (result) => {
@@ -226,6 +227,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     // never came out has nothing to reprint, and k reprint rows would tell the
     // person they printed something twice when they printed it once.
     const finish = useMutation({
+        networkMode: 'always',
         mutationFn: (runId: number) => productionApi.finishMyTableRun(runId),
         onSuccess: (result) => {
             setOwed(result.unprinted);
@@ -238,6 +240,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
 
     const [reprinted, setReprinted] = useState<Record<string, string>>({});
     const reprint = useMutation({
+        networkMode: 'always',
         mutationFn: (serial: string) => productionApi.reprintMyTableUnit(serial),
         onSuccess: (result) =>
             setReprinted((prev) => ({

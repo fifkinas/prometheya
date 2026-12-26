@@ -10,7 +10,8 @@ import { pinStateLine } from './words';
 
 /**
  * «Сервісний PIN планшетів» (P-154 D5): the PIN that opens a tablet's offline
- * door — seven taps on the «Немає зв'язку» card — to the shell's own Wi-Fi card.
+ * door (seven taps in the screen's top left corner, over any page, or on the
+ * «Немає зв'язку» card's version line) to the shell's own Wi-Fi card.
  *
  * In the page, never in a modal, and MANAGE_SYSTEM only, as the server's route
  * is. The page never sees the record: the state line says when and by whom.
@@ -105,6 +106,10 @@ export default function TabletPinBlock() {
                     </p>
                 )}
             </form>
+            <p className="m-0 text-sm text-ink-muted">
+                Цей PIN вводять на самому планшеті, у віконці «Службовий PIN»: його відкривають сім
+                швидких дотиків у лівому верхньому куті екрана (оболонка від версії 1.1.0).
+            </p>
             <p className="m-0 text-sm text-ink-muted">
                 Планшет, який у цей час не на зв'язку, відкриватиметься попереднім PIN, доки не
                 вийде на зв'язок - запам'ятайте обидва.

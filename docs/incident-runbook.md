@@ -17,6 +17,7 @@ How each credential turns is `docs/secrets-rotation.md`; how a dump is opened is
 | The watchdog stops hearing the server | `HEARTBEAT_URL`, `docs/monitoring.md` | power, network, or the box — scenario D if the box answers nothing |
 | «🔴 ЧАСТИНА СИСТЕМИ НЕ ВІДПОВІДАЄ» | `services/heartbeat.py` | `docs/monitoring.md`'s table first; an incident only if the cause is not a crash |
 | A deploy you did not start | GitHub → Actions → Deploy | a push to `main` is code running on the plant — scenario B |
+| `[PRESTART] state=unknown-revision` or `state=stamp-lost` in `docker logs prometheya_backend`, or «повернувся попередній робочий образ» after a deploy that carried a migration | `Backend/prestart.sh`, `.github/workflows/deploy.yml` | did a deploy or its rollback just run? Then `docs/ci.md`, «A rollback after a migration», not an incident. Nobody deployed: somebody changed the image or `alembic_version` by hand, scenario B |
 | A session you do not recognise in «Мої сесії» | `GET /auth/sessions` | end it there, then change your password; scenario C if it is a management account |
 
 ## Who holds which credential

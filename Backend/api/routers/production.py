@@ -441,8 +441,10 @@ class UnitsBody(BaseModel):
     workplace_code: str
     battery_id: int | None = None
     quantity: int
-    # Whom the station screen drew as holding this table. A table that changed
-    # hands since is answered, not credited to the newcomer («О-9»).
+    # The sitting the station screen drew at this table. A table that changed
+    # hands since is answered, not credited to the newcomer («О-9»). The person's
+    # id is what a page from before «Ж-15c» sends; it goes not before 08.01.2027.
+    expected_seat_id: int | None = None
     expected_worker_id: int | None = None
     # The pick by order («У-4»): the run's units carry it. Absent = «За виробом».
     order_id: int | None = None
@@ -568,8 +570,11 @@ class MyUnitsBody(BaseModel):
 class BindBody(BaseModel):
     workplace_code: str
     displace: bool = False
-    # The occupant the phone showed before «Пересісти сюди». With displace, a
+    # The sitting the phone showed before «Пересісти сюди». With displace, a
     # different person at the table by now is answered `occupied`, not released.
+    # The person's id is what a page from before «Ж-15c» sends; on every door it
+    # goes not before 08.01.2027.
+    expected_seat_id: int | None = None
     expected_occupant_id: int | None = None
     # «СК-23»: the table's code this device took with its scan. With it the
     # code is the proof (taken by this device, at a live screen, for this
@@ -584,6 +589,7 @@ class SeatBody(BaseModel):
 
     worker_id: int
     displace: bool = False
+    expected_seat_id: int | None = None
     expected_occupant_id: int | None = None
 
 
@@ -809,7 +815,7 @@ class TabletBeat(BaseModel):
     outbox: int = 0
     storage_persisted: bool | None = None
     # «Т-17a»: what the shell says of its battery and of its Wi-Fi access point.
-    # Taken in any shape and kept nowhere before «Т-17b»; `ap` moves one log line.
+    # Taken in any shape and kept nowhere before «Т-17b»: a change of either is one log line.
     battery_status: Any | None = None
     ap: Any | None = None
 
@@ -871,7 +877,7 @@ async def tablet_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
-    tablet_shell.note_access_point(data.device_id, data.ap)
+    tablet_shell.note_access_point(data.device_id, data.ap, data.battery_status)
     # After the row: `record_beat` has proved the table exists («Т-6a»).
     await station_touches.add_touches(code, data.touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -914,7 +920,7 @@ async def tablet_home_beat(
         storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
-    tablet_shell.note_access_point(data.device_id, data.ap)
+    tablet_shell.note_access_point(data.device_id, data.ap, data.battery_status)
     await contact_losses.record(db, beat)
     return _ok(result)
 
@@ -1111,7 +1117,7 @@ async def get_station_day(
 
     Newest first, `limit` rows (1..20, clamped) strictly older than `before`.
     Only a kiosk cookie bound to THIS table may ask, as for the person's photo;
-    nobody seated is `person_id: null` and no rows. Read-only.
+    nobody seated is `seat_id: null` and no rows. Read-only.
     """
     return _ok(
         await station_day_feed.day_feed(
@@ -1210,6 +1216,7 @@ async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> d
             expected_worker_id=body.expected_worker_id,
             order_id=body.order_id,
             follow=body.follow,
+            expected_seat_id=body.expected_seat_id,
         )
     )
 
@@ -1376,6 +1383,7 @@ async def bind(
             code,
             displace=body.displace,
             expected_occupant_id=body.expected_occupant_id,
+            expected_seat_id=body.expected_seat_id,
             raise_refusal=True,
         )
         if seat is None:
@@ -1390,7 +1398,12 @@ async def bind(
             raise HTTPException(status_code=403, detail=NOT_PRESENT_REFUSAL)
         presence = found.by
     seat = await production.bind_worker(
-        db, user, body.workplace_code, body.displace, body.expected_occupant_id
+        db,
+        user,
+        body.workplace_code,
+        body.displace,
+        body.expected_occupant_id,
+        expected_seat_id=body.expected_seat_id,
     )
     return _ok({**seat, "presence": presence})
 
@@ -1585,8 +1598,10 @@ async def panel_close_run(
 
 
 @router.get("/workplaces", dependencies=[Depends(_view)])
-async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
-    return _ok(await production.list_workplaces(db))
+async def get_workplaces(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
+) -> dict:
+    return _ok(await production.list_workplaces(db, user))
 
 
 @router.get("/workplaces/devices", dependencies=[Depends(_table_devices)])
@@ -1803,7 +1818,13 @@ async def seat_worker(
     """
     return _ok(
         await production.seat_worker(
-            db, user, code, body.worker_id, body.displace, body.expected_occupant_id
+            db,
+            user,
+            code,
+            body.worker_id,
+            body.displace,
+            body.expected_occupant_id,
+            body.expected_seat_id,
         )
     )
 

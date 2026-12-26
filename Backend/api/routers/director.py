@@ -37,7 +37,7 @@ from core.security import (
     permissions_for,
     viewing_as_of,
 )
-from core.stealth import mask_authors, stealth_mask
+from core.stealth import authors_for, is_unknown_to, stealth_mask
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Attendance, Shift, Worker
@@ -518,7 +518,9 @@ async def get_live_shifts_status(
             )
     else:
         target_date = None
-    data = await director_service.get_live_shifts_status(db, target_date)
+    data = await director_service.get_live_shifts_status(
+        db, target_date, await stealth_mask(db, current_user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -775,7 +777,7 @@ async def get_print_analytics(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    data = await director_service.get_print_analytics(db)
+    data = await director_service.get_print_analytics(db, await stealth_mask(db, current_user))
     return {"status": "success", **data}
 
 
@@ -799,7 +801,9 @@ async def get_worker_output(
     Same right as the phase chart beside it: this is the same output data, cut
     per person instead of per phase.
     """
-    data = await director_service.get_worker_output(db, target_date or today_kyiv())
+    data = await director_service.get_worker_output(
+        db, target_date or today_kyiv(), await stealth_mask(db, current_user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -853,7 +857,8 @@ async def get_quality_analytics(
         raise HTTPException(status_code=422, detail="Початок періоду пізніше за кінець")
     if (end - start).days > 366:
         raise HTTPException(status_code=422, detail="Період не може перевищувати рік")
-    data = await defect_service.get_quality_analytics(db, start, end)
+    mask = await stealth_mask(db, current_user)
+    data = await defect_service.get_quality_analytics(db, start, end, mask)
     return {"status": "success", "data": data}
 
 
@@ -1096,7 +1101,9 @@ async def export_period_day_book(
     day with none is listed under the attendance sheet. No run row: not money.
     """
     _bounded_period(start_date, end_date)
-    book = await period_daybook.collect(db, start_date, end_date)
+    book = await period_daybook.collect(
+        db, start_date, end_date, await stealth_mask(db, current_user)
+    )
     if len(book.empty_days) == (end_date - start_date).days + 1:
         raise HTTPException(
             status_code=404,
@@ -1124,7 +1131,7 @@ async def list_salary_runs(
     asking whoever pressed the button (audit H-2).
     """
     data = await director_service.list_salary_runs(db, limit)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 class PayRateCreate(BaseModel):
@@ -1276,7 +1283,10 @@ async def export_attendance_only(
 ):
     """The merged «Явка» sheet alone -- same merge rule as the evening export."""
     att_rows = await admin_service.get_attendance_rows(
-        db, target_date, include_drafts=(mode == "preview")
+        db,
+        target_date,
+        include_drafts=(mode == "preview"),
+        mask=await stealth_mask(db, current_user),
     )
     # Empty log_data skips the «Виробіток» sheet entirely (excel_service
     # builds sheets only for non-empty frames) -- attendance-only by design.
@@ -1329,10 +1339,15 @@ EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL = (
 )
 
 
-def _log_employment_download(db: AsyncSession, actor: Worker, description: str) -> None:
+def _log_employment_download(
+    db: AsyncSession, actor: Worker, description: str, *, subject_worker_id: int | None = None
+) -> None:
     db.add(
         AdminActionLog(
-            admin_name=actor.full_name, action_type="Вивантаження", description=description
+            admin_name=actor.full_name,
+            action_type="Вивантаження",
+            description=description,
+            subject_worker_id=subject_worker_id,
         )
     )
 
@@ -1358,7 +1373,9 @@ async def export_attendance_by_employment(
     if viewing_as_of(request) is not None:
         raise HTTPException(status_code=403, detail=EMPLOYMENT_DAY_VIEW_AS_REFUSAL)
     kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.day_file(db, target_date, mode, kinds)
+    buffer = await employment_exports.day_file(
+        db, target_date, mode, kinds, await stealth_mask(db, current_user)
+    )
     _log_employment_download(
         db,
         current_user,
@@ -1393,7 +1410,9 @@ async def export_day_book_by_employment(
         raise HTTPException(status_code=403, detail=EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL)
     _bounded_period(start_date, end_date)
     kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.period_file(db, start_date, end_date, kinds)
+    buffer = await employment_exports.period_file(
+        db, start_date, end_date, kinds, await stealth_mask(db, current_user)
+    )
     _log_employment_download(
         db,
         current_user,
@@ -1697,6 +1716,10 @@ async def override_attendance(
     ).one_or_none()
     correction = None
     if row is not None:
+        if (await stealth_mask(db, current_user)).hides(row.worker_id):
+            # «Ж-15c»: a hidden person's mark is a mark nobody has, in the words
+            # `director_service.override_attendance` gives that one.
+            raise HTTPException(status_code=404, detail="Відмітку не знайдено")
         refuse_own_hours(current_user, row.worker_id)
         correction = await exported_day.pass_exported_day(
             db,
@@ -1722,9 +1745,17 @@ async def _worker_or_none(db: AsyncSession, worker_id: int | None) -> Worker | N
     return (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
 
 
-async def _worker_or_404(db: AsyncSession, worker_id: int) -> Worker:
+async def _worker_or_404(
+    db: AsyncSession, worker_id: int, reader: Worker, *, paid_by_name: bool = False
+) -> Worker:
+    """The person a day is written for; a hidden one is nobody below the stealth gate («Ж-15c»).
+
+    `paid_by_name`: the write «Оплати» offers. That screen names everybody it
+    pays to a holder of EXPORT_SALARY, so to him the person is known.
+    """
     worker = await _worker_or_none(db, worker_id)
-    if worker is None:
+    names_the_paid = paid_by_name and Permission.EXPORT_SALARY in permissions_for(reader)
+    if worker is None or (not names_the_paid and is_unknown_to(reader, worker)):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     return worker
 
@@ -1745,7 +1776,7 @@ async def override_day_attendance(
     re-opened the argument the director had just settled. A person no shift
     holds gets the mark in the actor's own shift («Х-8», 07.10.2026)."""
     refuse_own_hours(current_user, payload.worker_id)
-    worker = await _worker_or_404(db, payload.worker_id)
+    worker = await _worker_or_404(db, payload.worker_id, current_user, paid_by_name=True)
     if payload.target_date > today_kyiv():
         raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
     correction = await exported_day.pass_exported_day(
@@ -1818,7 +1849,7 @@ async def reset_worker_attendance(
 ):
     """«Скинути явку» for one person: every foreman sees them unmarked again."""
     refuse_own_hours(current_user, payload.worker_id)
-    worker = await _worker_or_404(db, payload.worker_id)
+    worker = await _worker_or_404(db, payload.worker_id, current_user)
     correction = await exported_day.pass_exported_day(
         db,
         payload.target_date,
@@ -2639,13 +2670,11 @@ async def payments_month(
                 detail="Період задають двома датами - «від» і «до».",
             )
         grid = await payments.period_grid(db, start, end)
-        mask = await stealth_mask(db, current_user)
-        return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
+        return {"status": "success", "data": await authors_for(db, current_user, grid)}
     if month is None:
         raise HTTPException(status_code=422, detail="Оберіть місяць або період.")
     grid = await payments.month_grid(db, month)
-    mask = await stealth_mask(db, current_user)
-    return {"status": "success", "data": mask_authors(grid, mask, payments.MARKER_KEYS)}
+    return {"status": "success", "data": await authors_for(db, current_user, grid)}
 
 
 class PayoutSettingsRequest(BaseModel):
@@ -2684,10 +2713,10 @@ async def payments_worker(
     Archived people answer this route exactly like anybody else. Settling
     somebody who has left is the main thing it is for.
     """
-    data = mask_authors(
+    data = await authors_for(
+        db,
+        current_user,
         await payments.worker_payments(db, worker_id, month, shipped_facts=True),
-        await stealth_mask(db, current_user),
-        payments.MARKER_KEYS,
     )
     # «M2-21a»: the panel draws no control the routes below would refuse.
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
@@ -2782,7 +2811,8 @@ async def premiums_people(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """«Оплати → Премії»: everybody's open period, and the settings."""
-    return {"status": "success", "data": await premium.people(db, end)}
+    data = await authors_for(db, current_user, await premium.people(db, end))
+    return {"status": "success", "data": data}
 
 
 @router.get("/premiums/settings")
@@ -2816,7 +2846,7 @@ async def premiums_worker(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """One person's open period day by day, what it pays, and their receipts."""
-    data = await premium.person(db, worker_id, end)
+    data = await authors_for(db, current_user, await premium.person(db, worker_id, end))
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
     return {"status": "success", "data": data}
 
@@ -2849,7 +2879,7 @@ async def premiums_void(
 ):
     """Annuls the person's latest receipt with its reason; its days return to the period."""
     data = await premium.void(db, payout_id, payload.reason, current_user)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.get("/premiums/receipts")
@@ -2859,7 +2889,8 @@ async def premiums_receipts(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
-    return {"status": "success", "data": await premium.receipts(db, start_date, end_date)}
+    data = await authors_for(db, current_user, await premium.receipts(db, start_date, end_date))
+    return {"status": "success", "data": data}
 
 
 class WorkerRequestVerdict(BaseModel):
@@ -2893,7 +2924,7 @@ async def list_worker_requests(
     ask on top, and a short answered tail. `kinds` names the parts this reader
     holds, so the panel draws only their tabs."""
     kinds = _request_kinds(current_user)
-    data = await worker_requests.list_requests(db, kinds)
+    data = await worker_requests.list_requests(db, current_user, kinds)
     return {"status": "success", "data": {**data, "kinds": list(kinds)}}
 
 

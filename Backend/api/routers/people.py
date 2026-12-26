@@ -32,7 +32,8 @@ class TableOut(BaseModel):
 
 
 class ForemanOut(BaseModel):
-    id: int
+    # None beside «приховано»: a hidden foreman below the stealth gate («Ж-15c»).
+    id: int | None
     full_name: str
 
 

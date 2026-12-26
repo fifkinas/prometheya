@@ -34,13 +34,14 @@ vi.mock('@/features/catalog-media/ModelViewer', () => ({
 }));
 
 const A: BoundWorker = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Тестовенко Андрій',
     post_label: 'Збиральник',
     photo_version: null,
     bound_at: '2026-12-17T06:02:00+00:00',
 };
-const B: BoundWorker = { ...A, worker_id: 52, full_name: 'Пробна Ганна' };
+const B: BoundWorker = { ...A, seat_id: 1052, worker_id: 52, full_name: 'Пробна Ганна' };
 
 function view(binding: BoundWorker | null): StationView {
     return makeStationView(
@@ -51,6 +52,7 @@ function view(binding: BoundWorker | null): StationView {
 
 function feedOf(person: BoundWorker, first: string): StationDayFeed {
     return {
+        seat_id: person.seat_id,
         person_id: person.worker_id,
         has_more: false,
         rows: [

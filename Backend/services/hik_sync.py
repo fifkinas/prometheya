@@ -475,7 +475,14 @@ class _Run:
 
 def _journal(run: _Run, worker_id: int | None, sentence: str) -> None:
     """The pair every act writes: the management journal and the person's own."""
-    run.db.add(AdminActionLog(admin_name=ACTOR, action_type=JOURNAL_ACTION, description=sentence))
+    run.db.add(
+        AdminActionLog(
+            admin_name=ACTOR,
+            action_type=JOURNAL_ACTION,
+            description=sentence,
+            subject_worker_id=worker_id,
+        )
+    )
     if worker_id is not None:
         worker_journal.record(
             run.db, worker_id=worker_id, actor_name=ACTOR, action_type="other", details=sentence
@@ -1769,7 +1776,12 @@ async def link(db: AsyncSession, row_id: int, worker_id: int, actor: Worker) -> 
     row.updated_at = now
     sentence = f"Hik-Connect: зв'язано {worker.full_name} ↔ {_label(row)}"
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=sentence)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=sentence,
+            subject_worker_id=worker_id,
+        )
     )
     worker_journal.record(
         db, worker_id=worker_id, actor_name=actor.full_name, action_type="other", details=sentence

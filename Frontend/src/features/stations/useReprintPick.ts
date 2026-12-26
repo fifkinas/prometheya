@@ -61,6 +61,7 @@ export function useReprintPick(
     // Another run on screen is another choice: the old one never travels.
     const mine = state.runId === runId ? state : null;
     const press = useMutation({
+        networkMode: 'always',
         mutationFn: (vars: { runId: number; range: ReprintRange }) =>
             send(vars.runId, vars.range.first, vars.range.last),
         onSuccess: (view) => {

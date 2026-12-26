@@ -201,6 +201,7 @@ async def _collapse(db: AsyncSession, shift: Shift, writer: Worker, writer_ids: 
                     f"Ремонт ДФ-1 (наживо, при відмітці): зміна #{shift.id} закрита з "
                     f"однією відміткою, знято {removed} типових рядків"
                 ),
+                subject_worker_id=writer.id,
             )
         )
     return removed
@@ -329,7 +330,14 @@ async def management_row(db: AsyncSession, person_id: int, work_date: date) -> O
     return OwnRow(row=found[0], shift=found[1]) if found else None
 
 
-def _journal_move(db: AsyncSession, actor_name: str, person_name: str, draft: Shift) -> None:
+def _journal_move(
+    db: AsyncSession,
+    actor_name: str,
+    person_name: str,
+    draft: Shift,
+    *,
+    subject_worker_id: int | None = None,
+) -> None:
     db.add(
         AdminActionLog(
             admin_name=actor_name,
@@ -338,6 +346,7 @@ def _journal_move(db: AsyncSession, actor_name: str, person_name: str, draft: Sh
                 f"Власну відмітку {person_name} за {draft.date.strftime('%d.%m.%Y')} "
                 f"перенесено з чернетки #{draft.id} у корекцію керівництва"
             ),
+            subject_worker_id=subject_worker_id,
         )
     )
 
@@ -360,7 +369,7 @@ async def take_own_rows_out(db: AsyncSession, person: Worker, shift: Shift, acto
     )
     removed = len(res.scalars().all())
     if removed:
-        _journal_move(db, actor_name, person.full_name, shift)
+        _journal_move(db, actor_name, person.full_name, shift, subject_worker_id=person.id)
     return removed
 
 
@@ -441,7 +450,7 @@ async def move_own_row_on_reopen(
         .where(Attendance.id == own_id)
         .execution_options(synchronize_session=False)
     )
-    _journal_move(db, actor_name, holder.full_name, shift)
+    _journal_move(db, actor_name, holder.full_name, shift, subject_worker_id=holder.id)
     return True
 
 
@@ -522,6 +531,7 @@ async def drop_untouched_prefills(
                     f"Здача зміни #{shift.id} керівником: у звіт пішли лише вирішені рядки, "
                     f"знято {removed} типових рядків"
                 ),
+                subject_worker_id=holder_id,
             )
         )
     return removed

@@ -169,6 +169,7 @@ async def unarchive_started() -> None:
                         admin_name="Система",
                         action_type="Архів",
                         description=released,
+                        subject_worker_id=worker_id,
                     )
                 )
                 # «Архів», not «Профіль»: the person left the archive, which is

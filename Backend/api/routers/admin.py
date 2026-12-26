@@ -41,6 +41,7 @@ from core.security import (
     session_expire_minutes,
     session_id_of,
 )
+from core.stealth import authors_for, stealth_mask
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import PayRate, Worker
@@ -1566,7 +1567,7 @@ async def get_worker_pay_rate(
     """The «Ставка» block of the person's «Оплати» tab: now, the post's, the history."""
     data = await pay_rates.worker_rate(db, worker_id)
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.post(
@@ -1585,7 +1586,7 @@ async def set_worker_pay_rate(
         db, worker_id, payload.amount, payload.valid_from, payload.note, current_user
     )
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.delete(
@@ -1602,7 +1603,7 @@ async def withdraw_worker_pay_rate(
     """«Скасувати запис» — a personal entry that has not started yet; a started one is 409."""
     data = await pay_rates.withdraw_personal(db, worker_id, valid_from, current_user)
     await db.commit()
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.post("/worker/{worker_id}/rights/apply-post-base")
@@ -1861,7 +1862,7 @@ async def get_worker_station_pin(
     `refusal`: a card the save would answer 403 is drawn without its buttons
     instead of refusing after the click.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     return {
         "status": "success",
         "data": {**station_pin.pin_state(target), "editable": can_manage(current_user, target)},
@@ -1890,7 +1891,7 @@ async def set_worker_station_pin(
     table session lasts twelve hours at most, and the person keeps whatever
     they are signed in on.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     state = await station_pin.set_pin(db, target, body.pin, actor=current_user)
     return {"status": "success", "data": {**state, "editable": True}}
@@ -1907,7 +1908,7 @@ async def get_worker_badge(
     Never the code: it exists on paper and as a hash. `editable` is the rank
     ladder answered in advance, as on the table PIN's card.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     badge = await worker_badges.open_badge(db, target.id)
     return {
         "status": "success",
@@ -1934,7 +1935,7 @@ async def issue_worker_badge(
     `badge` label kind points at, and nothing is written unless the sticker
     came out.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     state = await worker_badges.issue_badge(db, target, current_user)
     return {"status": "success", "data": {**state, "editable": True}}
@@ -1954,7 +1955,7 @@ async def revoke_worker_badge(
     A person who has none is answered with the state as it is -- nothing to
     switch off is not an error.
     """
-    target = await station_pin.load_target(db, worker_id)
+    target = await station_pin.load_target(db, worker_id, current_user)
     assert_can_manage(current_user, target)
     await worker_badges.revoke_badge(db, target, current_user, worker_badges.REASON_LOST)
     await db.commit()
@@ -2273,7 +2274,10 @@ async def list_archived_workers(
     Failed trainees are not on this list since «К-N16b» — they have their own,
     below.
     """
-    return {"status": "success", "data": await admin_service.list_archived_workers(db)}
+    return {
+        "status": "success",
+        "data": await admin_service.list_archived_workers(db, current_user),
+    }
 
 
 @router.get("/workers/failed-trainees")
@@ -2289,7 +2293,7 @@ async def list_failed_trainees(
     The same right as the archive — whoever may see who left may see who did
     not pass — and the same row shape, so one panel draws both.
     """
-    return {"status": "success", "data": await admin_service.list_failed_trainees(db)}
+    return {"status": "success", "data": await admin_service.list_failed_trainees(db, current_user)}
 
 
 @router.get("/worker/{worker_id}/archived-card")
@@ -2559,7 +2563,9 @@ async def export_logs(
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 
-    df = await admin_service.get_logs_dataframe(db, start_date, end_date)
+    df = await admin_service.get_logs_dataframe(
+        db, start_date, end_date, mask=await stealth_mask(db, current_user)
+    )
     return await create_excel_response(df, "factory_logs")
 
 
@@ -2582,7 +2588,9 @@ async def export_workers(
     The same EXPORT_SALARY line «До заповнення» draws two hundred lines above.
     """
     office = Permission.EXPORT_SALARY in permissions_for(current_user)
-    df = await admin_service.get_workers_dataframe(db, office=office)
+    df = await admin_service.get_workers_dataframe(
+        db, office=office, mask=await stealth_mask(db, current_user)
+    )
     return await create_excel_response(df, "all_staff")
 
 
@@ -2591,7 +2599,7 @@ async def export_stats(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
-    df = await admin_service.get_stats_dataframe(db)
+    df = await admin_service.get_stats_dataframe(db, await stealth_mask(db, current_user))
     return await create_excel_response(df, "factory_stats")
 
 
@@ -2601,7 +2609,9 @@ async def export_daily_shift(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
-    att_data, log_data = await admin_service.get_daily_shift_data(db, target_date)
+    att_data, log_data = await admin_service.get_daily_shift_data(
+        db, target_date, mask=await stealth_mask(db, current_user)
+    )
     spec_priority = await spec_priority_map(db)
     output_buffer = await asyncio.to_thread(
         generate_shift_report_buffer, att_data, log_data, target_date, spec_priority
@@ -2699,6 +2709,9 @@ class PhotoCropIn(BaseModel):
     x: int = Field(ge=0)
     y: int = Field(ge=0)
     size: int = Field(ge=1)
+    # The photograph the window was drawn on («Ж-16d»). Optional for the pages
+    # loaded before it was sent; required not before 08.01.2027.
+    version: int | None = Field(default=None, ge=1)
 
 
 @router.patch("/workers/{worker_id}/photo/crop")
@@ -2717,7 +2730,11 @@ async def recrop_worker_photo(
     upload is the ladder, applied inside the service on the same rule.
     """
     data = await photo_service.set_photo_crop(
-        db, worker_id, photo_service.CropBox(x=body.x, y=body.y, size=body.size), current_user
+        db,
+        worker_id,
+        photo_service.CropBox(x=body.x, y=body.y, size=body.size),
+        current_user,
+        version=body.version,
     )
     hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}

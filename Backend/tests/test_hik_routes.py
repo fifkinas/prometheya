@@ -18,6 +18,7 @@ import pytest_asyncio
 from hik_fake import FakeHikGateway
 from sqlalchemy import delete, select, text
 
+from api.routers.hik import HIK_REFUSAL
 from core import hik_codes
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
@@ -159,7 +160,7 @@ async def journal(db) -> list[tuple[str, str]]:
     )
 
 
-# ---- the door: MANAGE_SYSTEM and nothing below it ----------------------------
+# ---- the door: MANAGE_SYSTEM and the shift lead's rank ----------------------------
 
 
 @pytest.mark.parametrize("role", ["hr", "sub_admin", "worker"])
@@ -199,6 +200,19 @@ async def test_a_rank_five_post_without_manage_system_is_refused_everywhere(
         kwargs = {"json": body} if body is not None else {}
         response = await getattr(client, method)(url, headers=auth_cookie(person), **kwargs)
         assert response.status_code == 403, (method, url, response.text)
+
+
+async def test_the_right_alone_does_not_open_it_below_the_shift_lead(
+    client, make_worker, auth_cookie
+):
+    """«Ж-15c»: the answers name people hidden from every rank below 5, and a
+    personal grant of MANAGE_SYSTEM reaches a rank 4 person."""
+    granted = await make_worker("hr", granted_permissions=[Permission.MANAGE_SYSTEM.value])
+    for method, url, body in ROUTES:
+        kwargs = {"json": body} if body is not None else {}
+        response = await getattr(client, method)(url, headers=auth_cookie(granted), **kwargs)
+        assert response.status_code == 403, (method, url, response.text)
+        assert response.json()["detail"] == HIK_REFUSAL, (method, url)
 
 
 async def test_the_shift_lead_holds_the_card(client, make_worker, auth_cookie):

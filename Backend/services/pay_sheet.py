@@ -386,7 +386,14 @@ async def record(db: AsyncSession, sheet: PaySheet, actor: Worker) -> None:
             total_salary=sheet.total_amount,
         )
     )
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=sentence))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=sentence,
+            subject_worker_id=sheet.worker_id,
+        )
+    )
     await db.commit()
     logger.info(
         "[PAY SHEET] %s exported the pay sheet of worker %s for %s",

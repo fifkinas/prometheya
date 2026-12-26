@@ -26,6 +26,7 @@ export default function BatterySmallPrintForm({ battery }: { battery: PrintableB
     const dateStr = `${month}.${year}`;
 
     const printMut = useMutation({
+        networkMode: 'always',
         mutationFn: () => staffApi.printBatteryLabels(battery.id, dateStr, clampAmount(amount)),
         onSuccess: (res) => toast.success(res.message || 'Черга батарей запущена'),
         onError: (err: Error) => toast.error(err.message, 6000),
