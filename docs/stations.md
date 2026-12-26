@@ -780,7 +780,7 @@ retires cut short with the cure in place (runs 41 to 48) all ended unlocked, thr
 run red. The line «in a lock task nobody permits: leaving it» is counted by check, and must be zero until
 the first cut: a kiosk that is on never leaves its lock this way (S11 holds it on for minutes, past two of
 those looks, and on API 34 turns `enable_device_policy_engine` off under it: Android then answers «not
-permitted» for the kiosk's own lock, and the shell sets its rules again and stays locked); S10 door 1's window («Т-14f»): out of
+permitted» for the kiosk's own lock; for 65 s it stays locked and the shell sets its rules again, once); S10 door 1's window («Т-14f»): out of
 the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
 after the end all of it back, also when the shell's process was killed inside the window; the shell killed
 after the window comes back by itself, locked; `adb reboot`

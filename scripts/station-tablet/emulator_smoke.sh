@@ -608,15 +608,26 @@ s11_left_alone() {
 }
 # Android 14 answers «is this package permitted» from one of two lists, by a flag Google turns from
 # afar. Turned under a kiosk that is on, the answer is no: the shell must set its rules again and
-# keep its lock, not take itself for a stray one.
-rules_set_again() { cat "$SMOKE_OUT"/logcat-*.txt | grep 'Android does not permit it: setting the rules again' > /dev/null; }
+# keep its lock, not take itself for a stray one. Watched past two of its looks, then the flag goes back.
+rules_set_again() { cat "$SMOKE_OUT"/logcat-*.txt | grep -c 'Android does not permit it: setting the rules again'; }
 s11_told_no() {
     ((SMOKE_API == 34)) || return 0
-    adb_sh su 0 device_config put device_policy_manager enable_device_policy_engine false
-    wait_for 75 rules_set_again || bad+="told its own lock is not permitted, the shell did not set the rules again; "
-    locked_in_front || bad+="told its own lock is not permitted: lock task $(lock_state), in front: $(front_now); "
-    adb_sh su 0 device_config delete device_policy_manager enable_device_policy_engine > /dev/null
+    local flag="device_policy_manager enable_device_policy_engine" from looks=0 open=0
+    adb_sh su 0 device_config put $flag false
+    [[ "$(adb_sh su 0 device_config get $flag)" == false ]] || bad+="Android's flag did not turn; "
+    from=$SECONDS
+    while ((SECONDS - from < 65)); do
+        looks=$((looks + 1))
+        locked || open=$((open + 1))
+        sleep 2
+    done
+    ((open == 0)) || bad+="told its own lock is not permitted, the kiosk was out of the lock task in $open of $looks looks; "
+    adb_sh su 0 device_config delete $flag > /dev/null
+    [[ "$(adb_sh su 0 device_config get $flag)" == null ]] || bad+="Android's flag did not go back; "
     sleep 35
+    # Once, not at every look: each time Android 14 would keep one more copy of our HOME preference.
+    (($(rules_set_again) == 1)) || bad+="the rules were set again $(rules_set_again)x, not once; "
+    log "Android's flag turned for 65 s: locked in $((looks - open)) of $looks looks, the rules set again $(rules_set_again)x"
 }
 
 s11() {
