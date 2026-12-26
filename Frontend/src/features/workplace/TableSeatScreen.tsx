@@ -23,7 +23,7 @@ import { refusalText } from './useTakeTable';
  *   itself a moment later;
  * - **occupied** — the person at the table is named before anything is
  *   offered (the sticker page's rule), and «Пересісти сюди» re-sends the same
- *   code with that person's id, within the code's claim window, from this
+ *   code with that sitting, within the code's claim window, from this
  *   device only;
  * - **refused / used / gone** — the server's own sentence, as it came, and the
  *   way on to the cabinet. «Вас сьогодні не відмічено…» is something the
@@ -49,18 +49,18 @@ interface TableSeatScreenProps {
 export function TableSeatScreen({ seat: first, sessionId, onOpenCabinet }: TableSeatScreenProps) {
     const queryClient = useQueryClient();
     const [seat, setSeat] = useState<Seat>(first);
-    /** The occupant the dialog was opened for; a later answer naming somebody else says so. */
-    const [shownId, setShownId] = useState<number | null>(first.occupant?.worker_id ?? null);
+    /** The sitting the dialog was opened for; a later answer naming another says so. */
+    const [shownSeat, setShownSeat] = useState<number | null>(first.occupant?.seat_id ?? null);
     /** «Скасувати» on the occupied step: the person chose to stay where they are. */
     const [declined, setDeclined] = useState(false);
 
     const displace = useMutation({
-        mutationFn: async (occupantId: number) =>
+        mutationFn: async (seatId: number) =>
             productionApi.bindWithCode({
                 workplace_code: seat.workplace?.code ?? '',
                 session_id: sessionId,
                 displace: true,
-                expected_occupant_id: occupantId,
+                expected_seat_id: seatId,
                 ...positionBody(await positionFor(sessionId)),
             }),
         onSuccess: (next) => {
@@ -151,13 +151,13 @@ export function TableSeatScreen({ seat: first, sessionId, onOpenCabinet }: Table
 
                 <OccupiedDialog
                     occupant={declined ? null : occupant}
-                    occupantChanged={shownId !== null && shownId !== occupant.worker_id}
+                    occupantChanged={shownSeat !== null && shownSeat !== occupant.seat_id}
                     tableLabel={label}
                     isPending={displace.isPending}
                     error={displace.error ? refusalText(displace.error, OFFLINE) : null}
                     onDisplace={() => {
-                        setShownId(occupant.worker_id);
-                        displace.mutate(occupant.worker_id);
+                        setShownSeat(occupant.seat_id);
+                        displace.mutate(occupant.seat_id);
                     }}
                     onCancel={() => {
                         displace.reset();

@@ -437,6 +437,7 @@ async def set_first_password(
             admin_name=worker.full_name,
             action_type="Паролі",
             description=f"Встановлено перший пароль: '{worker.full_name}' (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
     # The person's own journal, so the card's «Журнал» shows the chain («СК-52»).

@@ -15,6 +15,7 @@ up to anything anybody was given.
 
 import asyncio
 import io
+from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -24,6 +25,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.money import PER_HOUR, per_hour
+from core.stealth import copied_name, stealth_mask
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
     SalaryReportRun,
@@ -522,6 +524,7 @@ async def generate_salary_report(
     personal_people = sum(1 for person in people.values() if person["personal"])
     note = await _pricing_note(db, pricing, s_date, e_date, personal_people)
     stamp = _report_stamp(note, generated_by)
+    mask = await stealth_mask(db, generated_by)
 
     output = await asyncio.to_thread(
         _generate_salary_excel,
@@ -533,7 +536,8 @@ async def generate_salary_report(
         float(total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP)),
         float(total_salary_sum),
         stamp,
-        paid_premiums,
+        # «Ж-15c»: who handed a premium over, as whoever pressed may read it.
+        [replace(receipt, paid_by=mask.author(receipt.paid_by)) for receipt in paid_premiums],
     )
 
     # Written after the workbook exists, so a run that failed to build is not
@@ -585,7 +589,7 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
             "generated_at": to_kyiv(run.generated_at).isoformat(),
             # The name as it was, not a join: the person may be archived or
             # deleted by the time somebody reads this list.
-            "generated_by": run.generated_by_name,
+            "generated_by": copied_name(run.generated_by_name, run.generated_by_id),
             "rate_high": run.rate_high,
             "rate_low": run.rate_low,
             "pricing_note": run.pricing_note,

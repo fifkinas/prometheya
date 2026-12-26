@@ -87,7 +87,7 @@ export function makeScanResult(serial: string, stage: EventStage = 'welded'): Sc
             defect_reason: null,
             defect_stage: null,
         },
-        credited: { worker_id: 51, full_name: 'Коваленко Олег' },
+        credited: { seat_id: 1051, worker_id: 51, full_name: 'Коваленко Олег' },
         message: 'Зараховано: Коваленко Олег.',
         stock_shortage: [],
     };

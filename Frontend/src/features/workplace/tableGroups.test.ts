@@ -43,7 +43,12 @@ const at = (workplaceId: number, x: number, y = 40): HallItem => ({
     payload: { workplace_id: workplaceId },
 });
 
-const OCCUPIED = { worker_id: 9, full_name: 'Хтось Інший', bound_at: '2026-09-26T05:00:00Z' };
+const OCCUPIED = {
+    seat_id: 1009,
+    worker_id: 9,
+    full_name: 'Хтось Інший',
+    bound_at: '2026-09-26T05:00:00Z',
+};
 
 describe('groupTables', () => {
     it('puts the person’s zone first and the rest in plan order', () => {

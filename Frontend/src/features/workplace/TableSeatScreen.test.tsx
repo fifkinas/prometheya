@@ -31,6 +31,7 @@ const TABLE: Workplace = {
 };
 
 const ME: BoundWorker = {
+    seat_id: 1042,
     worker_id: 42,
     full_name: 'Тест Людина',
     post_label: 'Зварник',
@@ -38,7 +39,7 @@ const ME: BoundWorker = {
     bound_at: '2026-11-01T05:12:00Z',
 };
 
-const COLLEAGUE: BoundWorker = { ...ME, worker_id: 77, full_name: 'Петренко Олена' };
+const COLLEAGUE: BoundWorker = { ...ME, seat_id: 1077, worker_id: 77, full_name: 'Петренко Олена' };
 
 function seat(over: Partial<Seat>): Seat {
     return {
@@ -159,7 +160,7 @@ describe('TableSeatScreen', () => {
         expect(screen.getByRole('heading', { name: 'Зварювання 3' })).toBeInTheDocument();
     });
 
-    it('names the occupant before offering to displace, and sends their id', async () => {
+    it('names the occupant before offering to displace, and sends their sitting', async () => {
         vi.mocked(productionApi.bindWithCode).mockResolvedValue(seat({ binding: ME }));
         renderSeat(seat({ result: 'occupied', occupant: COLLEAGUE }));
 
@@ -172,13 +173,43 @@ describe('TableSeatScreen', () => {
                 workplace_code: 'w1_3',
                 session_id: 'code-abc12345',
                 displace: true,
-                expected_occupant_id: 77,
+                expected_seat_id: 1077,
                 geo: { state: 'unavailable' },
             }),
         );
         expect(
             await screen.findByRole('heading', { name: 'Ви за столом «Зварювання 3»' }),
         ).toBeInTheDocument();
+    });
+
+    it('draws a masked occupant as somebody, with no photo, and names the sitting («Ж-15c»)', async () => {
+        const masked = (seatId: number): BoundWorker => ({
+            ...COLLEAGUE,
+            seat_id: seatId,
+            worker_id: null,
+            full_name: 'приховано',
+            photo_version: 3,
+        });
+        vi.mocked(productionApi.bindWithCode).mockResolvedValue(
+            seat({ result: 'occupied', occupant: masked(2002) }),
+        );
+        renderSeat(seat({ result: 'occupied', occupant: masked(2001) }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('приховано');
+        expect(within(dialog).queryByRole('alert')).toBeNull();
+        expect(document.querySelector('img')).toBeNull();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
+
+        await waitFor(() =>
+            expect(productionApi.bindWithCode).toHaveBeenCalledWith(
+                expect.objectContaining({ displace: true, expected_seat_id: 2001 }),
+            ),
+        );
+        // Another masked person sits there by now: the same word, another sitting.
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+            'За столом тепер інша людина.',
+        );
     });
 
     it('leaves the table to its occupant on cancel and still offers the move', async () => {

@@ -74,11 +74,11 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
     const queryClient = useQueryClient();
     const seated = view.binding;
 
-    // Keyed by the table and the person the station draws, so a cabinet read
+    // Keyed by the table and the sitting the station draws, so a cabinet read
     // for somebody who has since left this table is never shown to the next
     // one, not even for the frame before the refetch lands.
     const table = useQuery({
-        queryKey: authKeys.myTableAtStation(code, seated?.worker_id ?? null),
+        queryKey: authKeys.myTableAtStation(code, seated?.seat_id ?? null),
         queryFn: () => authApi.getMyTable(),
         // A 401 is the answer «nobody signed in on this screen», not a fault
         // worth asking again three times.
@@ -119,7 +119,7 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
             <TableTab
                 table={table.data}
                 atStation
-                seatedWorkerId={seated.worker_id}
+                seatId={seated.seat_id}
                 onReleased={() => {
                     void queryClient.invalidateQueries({
                         queryKey: productionKeys.station(code),

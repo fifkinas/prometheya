@@ -135,6 +135,7 @@ export function asCanvasTable(table: TakeableTable): WorkplaceWithBinding {
         allowed_posts: null,
         binding: table.occupant
             ? {
+                  seat_id: table.occupant.seat_id,
                   worker_id: table.occupant.worker_id,
                   full_name: table.occupant.full_name,
                   post_label: null,

@@ -15,8 +15,7 @@ describe('AvatarPicker, after an upload', () => {
     const crop = {
         sourceUrl: '/api/v1/admin/workers/7/photo/source?v=2',
         current: { x: 10, y: 20, size: 300 },
-        isSaving: false,
-        onSave: vi.fn(),
+        onSave: vi.fn().mockResolvedValue(undefined),
     };
 
     it('asks whether the automatic crop is right', () => {

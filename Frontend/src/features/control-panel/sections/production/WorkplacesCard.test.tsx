@@ -99,6 +99,7 @@ const WELD_ROW: WorkplaceWithBinding = {
     can_delete: false,
     allowed_posts: null,
     binding: {
+        seat_id: 1004,
         worker_id: 4,
         full_name: 'Коваль Марія',
         post_label: 'Зварник',
@@ -821,6 +822,7 @@ const SEATABLE: SeatablePerson[] = [
 ];
 
 const MARIA = {
+    seat_id: 1004,
     worker_id: 4,
     full_name: 'Коваль Марія',
     post_label: 'Зварник',
@@ -830,7 +832,7 @@ const MARIA = {
 
 const bound = (over: Partial<BindResult> = {}): BindResult => ({
     result: 'bound',
-    binding: { ...MARIA, worker_id: 7, full_name: 'Бойко Іван' },
+    binding: { ...MARIA, seat_id: 1007, worker_id: 7, full_name: 'Бойко Іван' },
     workplace: WELD,
     occupant: null,
     moved_from: null,
@@ -896,9 +898,33 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
         await userEvent.click(within(question).getByRole('button', { name: 'Пересадити' }));
 
         await waitFor(() =>
-            expect(productionApi.seat).toHaveBeenLastCalledWith('weld_1', 7, true, 4),
+            expect(productionApi.seat).toHaveBeenLastCalledWith('weld_1', 7, true, 1004),
         );
         expect(await screen.findByText('Бойко Іван за столом «Зварювання 1».')).toBeInTheDocument();
+    });
+
+    it('keeps a masked person’s table, seats over it and offers to release it («Ж-15c»)', async () => {
+        const hidden = { ...MARIA, seat_id: 2001, worker_id: null, full_name: 'приховано' };
+        tablesAre([row({ binding: hidden })]);
+        vi.mocked(productionApi.seat)
+            .mockResolvedValueOnce(bound({ result: 'occupied', binding: null, occupant: hidden }))
+            .mockResolvedValueOnce(bound());
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+        expect(within(card).getByText('Зараз за столом: приховано, з 08:02')).toBeInTheDocument();
+        expect(within(card).getByRole('button', { name: 'Звільнити' })).toBeInTheDocument();
+
+        await userEvent.click(within(card).getByRole('button', { name: 'Пересадити' }));
+        const dialog = await screen.findByRole('dialog', { name: /Посадити за стіл/ });
+        await userEvent.click(await within(dialog).findByText('Бойко Іван'));
+        const question = await screen.findByRole('dialog', {
+            name: 'За столом «Зварювання 1» зараз приховано',
+        });
+        await userEvent.click(within(question).getByRole('button', { name: 'Пересадити' }));
+
+        await waitFor(() =>
+            expect(productionApi.seat).toHaveBeenLastCalledWith('weld_1', 7, true, 2001),
+        );
     });
 
     it('seats at once where nobody sits, and names the table it emptied', async () => {

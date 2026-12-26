@@ -940,6 +940,7 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
             admin_name=worker.full_name,
             action_type="Паролі",
             description="Відхилив у Telegram пароль, придуманий на екрані підвищення",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -1158,7 +1159,8 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     held_id = held.row.id if held is not None else -1
 
     res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    work_logs = res_logs.scalars().all()
+    # As his attendance above: a hidden person's output does not leave here either («Ж-15c»).
+    work_logs = [log for log in res_logs.scalars().all() if not mask.hides(log.worker_id)]
 
     # Notes other foremen left on the same date — «Усі, хто відмічає» see each
     # other's comments (owner decision). A flat list keyed by worker, not a
@@ -1488,6 +1490,8 @@ async def close_shift_and_notify(
                     f"Здано зміну #{shift.id} за бригадира {on_behalf_of} "
                     f"({shift.date.strftime('%d.%m.%Y')})"
                 ),
+                # The foreman whose shift it is, not the hand that pressed.
+                subject_worker_id=shift.foreman_id,
             )
         )
 
@@ -1632,6 +1636,8 @@ async def reopen_shift(
             admin_name=current_user.full_name,
             action_type="Зміна",
             description=description,
+            # The shift's holder: himself on his own recall, or whose report it was.
+            subject_worker_id=shift.foreman_id,
         )
     )
     # «ДФ-3», D2 (4): a supervisor's own manual row leaves the shift that has
@@ -2560,6 +2566,7 @@ async def change_own_pin(
                 f"Змінив власний пароль (№{current_user.unique_code}); "
                 f"інших пристроїв завершено: {ended}"
             ),
+            subject_worker_id=current_user.id,
         )
     )
     worker_journal.record(
@@ -2794,6 +2801,7 @@ async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, acto
                 f"Знято відмітку: {name or worker_id} за {day} (було: {was}). "
                 "Людина знову «Не відмічена»"
             ),
+            subject_worker_id=worker_id,
         )
     )
     await _touch_shift_activity(db, shift_id)
@@ -2941,10 +2949,14 @@ async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
 
 
 async def remove_work_log(db: AsyncSession, log_id: int, current_user: Worker) -> None:
-    """Deletes one output entry, if the caller may edit the shift it belongs to."""
+    """Deletes one output entry, if the caller may edit the shift it belongs to.
+
+    A hidden person's entry is left out of the shift this caller reads, so by its
+    number it is an entry nobody has («Ж-15c»).
+    """
     res = await db.execute(select(WorkLog).where(WorkLog.id == log_id))
     log = res.scalar_one_or_none()
-    if not log:
+    if not log or (await stealth_mask(db, current_user)).hides(log.worker_id):
         raise HTTPException(status_code=404, detail="Запис виробітку не знайдено")
 
     # Permission to delete is decided by the owner of the SHIFT the row belongs to:

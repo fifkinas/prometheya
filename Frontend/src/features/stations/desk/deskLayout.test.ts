@@ -11,6 +11,7 @@ import { ASSEMBLY_DESK_ON, deskApplies } from './deskLayout';
  */
 
 const held: BoundWorker = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Тестовенко Андрій',
     post_label: 'Збиральник',

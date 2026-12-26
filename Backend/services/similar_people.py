@@ -288,6 +288,8 @@ async def record_distinct_pair(
             admin_name=actor.full_name,
             action_type="Реєстрація" if act == "create" else "Профіль",
             description=sentence,
+            # The card created or renamed; the words name only the similar ones.
+            subject_worker_id=worker_id,
         )
     )
     worker_journal.record(

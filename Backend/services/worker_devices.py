@@ -167,6 +167,10 @@ REASON_REPLACED = "Замінено новим телефоном"
 REASON_DENIED = "Вхід відхилено"
 REASON_STALE = "Запит застарів"
 REASON_FORGOTTEN_SELF = "Ви забули цей пристрій"
+REASON_FORGOTTEN_BY_CHIEF = "Забуто керівництвом"
+# What a chief's forget stored until «Ж-15c»: his full name followed it. Such
+# rows stay as they are and are read as the sentence above (`_phone`).
+_FORGOTTEN_BY_NAME = "Забуто: "
 SESSION_ENDED_REPLACED = "Телефон замінено новим"
 SESSION_ENDED_FORGOTTEN = "Пристрій забуто"
 
@@ -229,6 +233,7 @@ def _journal(db: AsyncSession, worker: Worker, actor_name: str, sentence: str) -
             admin_name=actor_name,
             action_type="Пристрої",
             description=f"{worker.full_name}: {sentence}",
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -646,6 +651,7 @@ async def _settle_chat(
                 admin_name=actor_name,
                 action_type=power_watch.JOURNAL_ACTION,
                 description=f"{actor_name} {_chat_gone_act(worker, where)}",
+                subject_worker_id=worker.id,
             )
         )
     return DroppedChat(chat, where, by_itself=just_revoked and acting_device_id == bound_id)
@@ -1020,6 +1026,9 @@ def _seen_subquery() -> Any:
 
 def _phone(row: WorkerDevice, seen: datetime | None) -> dict[str, object]:
     last_seen = max(row.last_seen_at, seen) if seen is not None else row.last_seen_at
+    ended = row.revoked_reason
+    if ended is not None and ended.startswith(_FORGOTTEN_BY_NAME):
+        ended = REASON_FORGOTTEN_BY_CHIEF
     return {
         "id": row.id,
         "label": row.label,
@@ -1030,7 +1039,7 @@ def _phone(row: WorkerDevice, seen: datetime | None) -> dict[str, object]:
         "trusted_at": row.trusted_at.isoformat() if row.trusted_at else None,
         "trusted_word": trusted_word(row.trusted_by),
         "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
-        "revoked_reason": row.revoked_reason,
+        "revoked_reason": ended,
     }
 
 

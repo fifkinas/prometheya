@@ -12,6 +12,7 @@ const VIEW = makeStationView(
     { code: 'asm_1', station_kind: 'assembly' },
     {
         binding: {
+            seat_id: 1051,
             worker_id: 51,
             full_name: 'Коваленко Олег',
             post_label: 'Збиральник',

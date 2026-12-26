@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, Worker
 from services import (
@@ -192,7 +193,9 @@ async def own_production(
         "latest": await _latest_card(db, day_view["events"]),
         # «КЯ-5»: the unpaid days of the last month, a short day made up on a
         # good one; None when no such day had a norm, and the phone says nothing.
-        "norm_balance": await norm_balance.own_balance(db, worker.id, day),
+        "norm_balance": await norm_balance.own_balance(
+            db, worker.id, day, await stealth_mask(db, worker)
+        ),
         # «ПР-3»: the premium's lines under the balance; money, so never on a
         # session opened at a table, and None while «Премія діє з» is empty.
         "premium": None if at_table else await premium.own_lines(db, worker),

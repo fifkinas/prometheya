@@ -13,13 +13,14 @@ import { makeQueryClient, makeStationView } from '../stationFixtures';
 import DeskDay from './DeskDay';
 
 const A: BoundWorker = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Тестовенко Андрій',
     post_label: 'Збиральник',
     photo_version: null,
     bound_at: '2026-12-17T06:02:00+00:00',
 };
-const B: BoundWorker = { ...A, worker_id: 52, full_name: 'Пробна Ганна' };
+const B: BoundWorker = { ...A, seat_id: 1052, worker_id: 52, full_name: 'Пробна Ганна' };
 
 function view(binding: BoundWorker): StationView {
     return makeStationView(
@@ -30,6 +31,7 @@ function view(binding: BoundWorker): StationView {
 
 function feedOf(person: BoundWorker, first: string, last: string): StationDayFeed {
     return {
+        seat_id: person.seat_id,
         person_id: person.worker_id,
         has_more: false,
         rows: [
@@ -91,6 +93,35 @@ describe('«Мій день» is the seated person’s alone (P-217 W8, shared t
         });
         expect(await screen.findByText('Друк № 3001-3020')).toBeInTheDocument();
         expect(screen.queryByText('Друк № 2873-2892')).toBeNull();
+    });
+
+    it('draws a masked person’s own day, and never the masked person’s before him («Ж-15c»)', async () => {
+        const masked = { ...A, worker_id: null, full_name: 'приховано' };
+        const first = { ...masked, seat_id: 1061 };
+        const second = { ...masked, seat_id: 1062 };
+        const secondAnswer = deferred<StationDayFeed>();
+        let seated = first;
+        vi.spyOn(productionApi, 'getStationDay').mockImplementation(() =>
+            seated === first
+                ? Promise.resolve(feedOf(first, '0000002873', '0000002892'))
+                : secondAnswer.promise,
+        );
+        const client = makeQueryClient();
+        const { rerender } = render(
+            <QueryClientProvider client={client}>
+                <DeskDay code="asm_1" view={view(first)} onClose={() => undefined} />
+            </QueryClientProvider>,
+        );
+        expect(await screen.findByText('Друк № 2873-2892')).toBeInTheDocument();
+
+        seated = second;
+        rerender(
+            <QueryClientProvider client={client}>
+                <DeskDay code="asm_1" view={view(second)} onClose={() => undefined} />
+            </QueryClientProvider>,
+        );
+        expect(screen.queryByText('Друк № 2873-2892')).toBeNull();
+        expect(screen.getByText('Завантажуємо день…')).toBeInTheDocument();
     });
 
     it('an answer about anybody else is never drawn', async () => {

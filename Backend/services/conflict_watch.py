@@ -428,7 +428,15 @@ async def send_conflict_notice(
         f"{_plain_mark(*mine)} проти {theirs}"
     )
 
-    db.add(AdminActionLog(admin_name=sender.full_name, action_type="Явка", description=journal))
+    db.add(
+        AdminActionLog(
+            admin_name=sender.full_name,
+            action_type="Явка",
+            description=journal,
+            # Whose day it is; the foremen beside it are told by the words.
+            subject_worker_id=worker_id,
+        )
+    )
     await db.commit()
 
     if told:

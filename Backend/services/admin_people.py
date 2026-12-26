@@ -27,6 +27,8 @@ from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.security import permissions_for
 from core.sessions import revoke_all
 from core.spec_registry import ensure_specs_fresh
+from core.stealth import is_unknown_to
+from core.stealth_floor import forget_hidden
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
 from database.models import (
@@ -318,7 +320,7 @@ async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Wo
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise NotFoundError("Співробітника не знайдено")
 
     # «Ж-15» D1: one question, asked here and by the journal before it shows a
@@ -553,20 +555,21 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # default one (today, the first day) says nothing new.
         + (f" з {kind_since:%d.%m.%Y}" if worker.employment_kind and kind_since is not None else "")
     )
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Реєстрація",
-            description=registered,
-        )
-    )
 
     try:
-        # The id the journal line is keyed by. Inside the try because a flush
+        # The id both journal lines are keyed by. Inside the try because a flush
         # can raise the very IntegrityError the commit below is guarded
         # against — a phone or an e-mail that collided with a row inserted
         # between our check and this statement.
         await db.flush()
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Реєстрація",
+                description=registered,
+                subject_worker_id=worker.id,
+            )
+        )
         # «Ж-9»: the dated row beside the column, in the same transaction, so
         # a past day's list files the person from the day the card says.
         if worker.employment_kind and worker.employment_kind_since:
@@ -858,7 +861,7 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     assert_can_manage(current_user, worker)
     runs = await _runs(db, worker)
@@ -866,7 +869,10 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
     details = f"Змінено профіль '{worker.full_name}': {sentence}"
     db.add(
         AdminActionLog(
-            admin_name=current_user.full_name, action_type="Профіль", description=details
+            admin_name=current_user.full_name,
+            action_type="Профіль",
+            description=details,
+            subject_worker_id=worker.id,
         )
     )
     worker_journal.record(
@@ -910,7 +916,7 @@ async def update_worker_profile(
         .execution_options(populate_existing=True)
     )
     worker = res.scalar_one_or_none()
-    if not worker:
+    if worker is None or is_unknown_to(current_user, worker):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     # «Оформлення» is the office's column, read behind EXPORT_SALARY on every
@@ -1373,6 +1379,7 @@ async def update_worker_profile(
                 admin_name=current_user.full_name,
                 action_type="Профіль",
                 description=f"Змінено профіль '{worker.full_name}': " + ", ".join(logged),
+                subject_worker_id=worker.id,
             )
         )
 
@@ -1414,6 +1421,7 @@ async def update_worker_profile(
         db, worker_id=worker.id, others=renamed_past, actor=current_user, act="rename"
     )
     await db.commit()
+    forget_hidden()  # hidden, shown or renamed: the next answer reads the list again
     return rights_reset
 
 

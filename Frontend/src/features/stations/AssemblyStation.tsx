@@ -583,7 +583,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                 // Whom this page drew. Somebody may have scanned themselves
                 // onto the table while the picker was open, and the run would
                 // otherwise land in their output instead of the assembler's.
-                ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
+                ...(view.binding ? { expected_seat_id: view.binding.seat_id } : {}),
                 // «ДР-2»: answer at once; the run card follows the run.
                 follow: true,
             }),
@@ -1089,7 +1089,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             case 'day':
                 content = (
                     <DeskDay
-                        key={view.binding?.worker_id ?? 0}
+                        key={view.binding?.seat_id ?? 0}
                         code={code}
                         view={view}
                         onClose={closePane}

@@ -730,11 +730,19 @@ export const adminApi = {
      * Coordinates are in the source frame's own pixels, not the editor's — the
      * editor draws the frame at whatever width fits on the screen, and sending
      * screen pixels would crop a different square on a phone than on a desktop.
+     *
+     * `version` is the photograph the window was drawn on («Ж-16d»): when
+     * somebody has replaced or removed it since, the server answers 409 and
+     * writes nothing.
      */
-    recropWorkerPhoto: async (workerId: number, crop: PhotoCrop): Promise<PhotoRecropResult> => {
+    recropWorkerPhoto: async (
+        workerId: number,
+        crop: PhotoCrop,
+        version: number,
+    ): Promise<PhotoRecropResult> => {
         const res = await api.patch<{ status: string; data: unknown }>(
             `/api/v1/admin/workers/${workerId}/photo/crop`,
-            crop,
+            { ...crop, version },
         );
         return validate(PhotoRecropResultSchema, res.data, 'admin/worker/photo/crop');
     },

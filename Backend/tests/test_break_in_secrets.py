@@ -51,6 +51,10 @@ SIGNERS = {
     # «СК-45»: the home cookie's key is HMAC(JWT_SECRET_KEY, "home-session-v1"),
     # so the house key's rotation ends every home session with it.
     "core/home_session.py": "JWT_SECRET_KEY",
+    # «Ж-15c»: a journal line's `id` on the wire, HMAC(HMAC(JWT_SECRET_KEY,
+    # "prometheya:journal-line:v1"), id). It signs nothing: a rotation renames
+    # the rows of an open page and that is all.
+    "services/director_journal.py": "JWT_SECRET_KEY",
     "core/door_events.py": "HIK_WEBHOOK_SECRET",
     "core/vault_seal.py": OWN_KEY_FILE,
     # P-197.1: the Telegram code's digest, HMAC(poll, code), never the code as typed.

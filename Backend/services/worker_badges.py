@@ -40,6 +40,7 @@ from core.badges import badge_code_from_scan, badge_hash, new_badge_code
 from core.errors import ConflictError
 from core.printer_registry import BADGE_KIND, printer_for_kind
 from core.schemas import post_label
+from core.stealth import is_unknown_to
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker, WorkerBadge
 from services import phone_badges, printer_service, worker_journal
@@ -87,7 +88,12 @@ def badge_state(badge: WorkerBadge | None) -> dict[str, Any]:
 
 def _journal(db: AsyncSession, actor: Worker, target: Worker, sentence: str) -> None:
     db.add(
-        AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=sentence)
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=sentence,
+            subject_worker_id=target.id,
+        )
     )
     worker_journal.record(
         db, worker_id=target.id, actor_name=actor.full_name, action_type="other", details=sentence
@@ -319,9 +325,14 @@ async def sheet_people(db: AsyncSession, actor: Worker) -> list[dict[str, Any]]:
     The same ladder `issue_sheet` asks, answered in advance, so the picker
     never offers a person the print would refuse. Never a code: `has_badge`
     is whether one is in force, for the confirm that says it will stop working.
+    «Ж-15c»: hidden people are not offered below the stealth gate.
     """
     people = (await db.execute(select(Worker).where(Worker.archived_at.is_(None)))).scalars().all()
-    managed = [person for person in people if can_manage(actor, person)]
+    managed = [
+        person
+        for person in people
+        if not is_unknown_to(actor, person) and can_manage(actor, person)
+    ]
     holders = set(
         (
             await db.execute(
@@ -362,6 +373,8 @@ async def issue_sheet(db: AsyncSession, actor: Worker, worker_ids: Sequence[int]
     found = {
         person.id: person
         for person in (await db.execute(select(Worker).where(Worker.id.in_(ids)))).scalars().all()
+        # A hidden person is an id nobody holds: counted as missing, never named.
+        if not is_unknown_to(actor, person)
     }
     people = [found[i] for i in ids if i in found]
     refusal = sheet_refusal(

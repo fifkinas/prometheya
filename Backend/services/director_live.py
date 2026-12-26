@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
 from core.schemas import post_label
-from core.stealth import StealthMask, mask_authors
+from core.stealth import NO_MASK, StealthMask, mask_authors
 from core.timesheet import (
     consolidate_attendance,
     locked_record,
@@ -34,7 +34,9 @@ from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
 
-async def get_live_shifts_status(db: AsyncSession, target_date: date | None = None):
+async def get_live_shifts_status(
+    db: AsyncSession, target_date: date | None = None, mask: StealthMask = NO_MASK
+):
     # None means today — what the panel's default view asks (and the /tv
     # screen did until it was retired, 11.11.2026, «Р-27b»).
     # The panel can now also ask about any past day (owner, 03.09.2026):
@@ -67,7 +69,9 @@ async def get_live_shifts_status(db: AsyncSession, target_date: date | None = No
             permission_predicate(Permission.SUBMIT_REPORTS),
             # Stealth level 2 is the single carve-out from is_hidden: hidden
             # everywhere else, but still on THIS board. `.is_(True)` on the new
-            # flag is deliberate — only an explicit True un-hides.
+            # flag is deliberate — only an explicit True un-hides. The board is
+            # a list of people, so a reader `mask` hides them from still gets
+            # no row («Ж-15c»): the carve-out is for whoever may know of them.
             or_(
                 Worker.is_hidden.isnot(True),
                 Worker.show_in_status_when_hidden.is_(True),
@@ -81,7 +85,7 @@ async def get_live_shifts_status(db: AsyncSession, target_date: date | None = No
             Worker.archived_at.is_(None),
         )
     )
-    admins = res_admins.scalars().all()
+    admins = [admin for admin in res_admins.scalars() if not mask.hides(admin.id)]
 
     res_shifts = await db.execute(select(Shift).where(Shift.date == target_date))
     shifts = res_shifts.scalars().all()

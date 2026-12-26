@@ -168,6 +168,7 @@ def _journal(db: AsyncSession, worker: Worker, line: str) -> None:
             admin_name=worker.full_name,
             action_type=JOURNAL,
             description=f"{line} (№{worker.unique_code})",
+            subject_worker_id=worker.id,
         )
     )
 

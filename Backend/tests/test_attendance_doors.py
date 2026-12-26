@@ -42,9 +42,6 @@ SQL = "a condition or a column for the callers' queries"
 MERGE = "a merge refuses a hidden card for a reader below the gate before it plans"
 
 ALLOWED: dict[tuple[str, str], str] = {
-    ("api/routers/director.py", "override_attendance"): (
-        "looks up whose mark is rewritten, to refuse one's own hours; answers no row"
-    ),
     ("services/admin_incomplete.py", "finished_paper_trainees"): (
         "leaves hidden cards off for everybody in its own query"
     ),
@@ -137,6 +134,10 @@ UNMASKED_READS = frozenset(
         "worker_payments",
     }
 )
+
+
+# What a route masks such an answer with; `authors_for` asks `stealth_mask` itself.
+MASKS = frozenset({"stealth_mask", "authors_for"})
 
 
 def _names(node: ast.AST) -> set[str]:
@@ -246,7 +247,7 @@ def test_a_route_masks_what_an_unmasked_read_answers():
             }
             if called & UNMASKED_READS:
                 calls += 1
-                if "stealth_mask" not in called:
+                if not called & MASKS:
                     bare.append(f"{path.name}: {node.name}")
     assert calls >= 4, "the scan went blind: the routes that hand these reads out are gone"
     assert bare == []

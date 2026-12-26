@@ -61,8 +61,8 @@ export interface BadgeSeat {
 interface BadgeSeatOptions {
     /** The station's workplace code: the table a badge takes. */
     code: string;
-    /** Called with the seated person's id, so the header opens their cabinet. */
-    onSeated: (workerId: number) => void;
+    /** Called with the new sitting's id, so the header opens its cabinet. */
+    onSeated: (seatId: number) => void;
 }
 
 /**
@@ -74,7 +74,7 @@ interface BadgeSeatOptions {
  * drops the same burst (`isStationGesture`), so a badge is never a malformed
  * serial. The answer is `/auth/station-badge`'s, which is the bind route's own:
  * a free table is taken and the cabinet opens on it; an occupied one names the
- * person first and «Пересісти сюди» sends the same badge with that person's id;
+ * person first and «Пересісти сюди» sends the same badge with that sitting;
  * the same badge at a table it already holds simply opens the cabinet again.
  *
  * The badge's digits live in a ref, never in state or on screen, and are
@@ -125,7 +125,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
         // later badge and took the table when the link came back, for somebody
         // who may have gone home.
         networkMode: 'always',
-        /** `displaceFor` null: take a free table. A worker id: displace that person only. */
+        /** `displaceFor` null: take a free table. A sitting's id: displace that person only. */
         mutationFn: ({
             badge,
             displaceFor,
@@ -138,9 +138,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             authApi.stationBadge({
                 code: badge,
                 workplace_code: code,
-                ...(displaceFor === null
-                    ? {}
-                    : { displace: true, expected_occupant_id: displaceFor }),
+                ...(displaceFor === null ? {} : { displace: true, expected_seat_id: displaceFor }),
                 ...(freeTable ? { release: true } : {}),
             }),
         onMutate: () => setNotice(null),
@@ -151,9 +149,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             // The occupied answer is a question on the screen, not a verdict,
             // so it plays nothing; the tone comes with the seat or the refusal.
             if (result.result === 'occupied' && result.occupant) {
-                setOccupantChanged(
-                    displaceFor !== null && result.occupant.worker_id !== displaceFor,
-                );
+                setOccupantChanged(displaceFor !== null && result.occupant.seat_id !== displaceFor);
                 setOccupant(result.occupant);
                 return;
             }
@@ -175,7 +171,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
                 return;
             }
             if (result.result === 'released') return;
-            if (result.binding) onSeatedRef.current(result.binding.worker_id);
+            if (result.binding) onSeatedRef.current(result.binding.seat_id);
         },
         onError: (refusal) => {
             openRelease(null);
@@ -255,7 +251,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
     const displace = useCallback(() => {
         const badge = heldBadge.current;
         if (badge === null || occupant === null) return;
-        mutate({ badge, displaceFor: occupant.worker_id });
+        mutate({ badge, displaceFor: occupant.seat_id });
     }, [mutate, occupant]);
 
     return {

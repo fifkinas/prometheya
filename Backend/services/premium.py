@@ -66,6 +66,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia
 from core.plural import plural
 from core.schemas import post_label
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -641,7 +642,14 @@ async def people(db: AsyncSession, end: date | None = None) -> dict[str, Any]:
 
 
 def _journal(db: AsyncSession, actor: Worker, worker_id: int | None, text: str) -> None:
-    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=text))
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=text,
+            subject_worker_id=worker_id,
+        )
+    )
     if worker_id is not None:
         worker_journal.record(
             db, worker_id=worker_id, actor_name=actor.full_name, action_type="payout", details=text
@@ -784,9 +792,11 @@ async def void(db: AsyncSession, payout_id: int, reason: str, actor: Worker) -> 
     refuse_own_hours(actor, payout.worker_id)
     if payout.voided_at is not None:
         names = await _names(db, [payout.voided_by_id])
+        mask = await stealth_mask(db, actor)
         raise ConflictError(
             ALREADY_VOID.format(
-                name=names.get(payout.voided_by_id or 0, "невідомо хто"),
+                name=mask.name(payout.voided_by_id, names.get(payout.voided_by_id or 0))
+                or "невідомо хто",
                 date=f"{to_kyiv(payout.voided_at):%d.%m.%Y}",
             )
         )

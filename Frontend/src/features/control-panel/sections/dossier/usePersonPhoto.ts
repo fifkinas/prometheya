@@ -53,10 +53,13 @@ export function usePersonPhoto({
     /** Set by an upload, cleared by «Так» - see AvatarPicker's `crop` prop. */
     const [cropUnchecked, setCropUnchecked] = useState(false);
 
-    const changed = () => {
+    const refetchLists = () => {
         void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
         // «Ж-16b»: the rows marked «лише фото» carry the version as well.
         void queryClient.invalidateQueries({ queryKey: staffKeys.photoOnly() });
+    };
+    const changed = () => {
+        refetchLists();
         onChanged();
     };
     const refused = (e: Error) => onError(e.message || "Помилка з'єднання з сервером");
@@ -105,7 +108,8 @@ export function usePersonPhoto({
     };
 
     const recrop = useMutation({
-        mutationFn: (box: PhotoCrop) => adminApi.recropWorkerPhoto(workerId, box),
+        mutationFn: ({ box, on }: { box: PhotoCrop; on: number }) =>
+            adminApi.recropWorkerPhoto(workerId, box, on),
         onSuccess: (result) => {
             setVersion(result.version);
             setCrop(result.crop);
@@ -114,7 +118,9 @@ export function usePersonPhoto({
             changed();
             toast.success('Кадр збережено');
         },
-        onError: refused,
+        // The editor stays open and prints the refusal itself. The lists read
+        // the photograph again: another one may be on the card by now («Ж-16d»).
+        onError: refetchLists,
     });
 
     return {
@@ -131,8 +137,7 @@ export function usePersonPhoto({
                 : {
                       sourceUrl: workerPhotoSourceUrl(workerId, version),
                       current: crop,
-                      isSaving: recrop.isPending,
-                      onSave: (box: PhotoCrop) => recrop.mutate(box),
+                      onSave: (box: PhotoCrop) => recrop.mutateAsync({ box, on: version }),
                   },
     };
 }

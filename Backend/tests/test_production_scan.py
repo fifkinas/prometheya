@@ -110,7 +110,7 @@ async def test_an_assembled_pack_scanned_at_welding_is_welded_and_credits_the_bo
 ):
     welder = await make_worker("worker", specialization="welder")
     table = await make_workplace(db, "welding")
-    await production.bind_worker(db, welder, table.code)
+    seat = (await production.bind_worker(db, welder, table.code))["binding"]
     unit = await make_unit(db, await make_battery(db))
 
     result = await production.record_scan(db, unit.serial, table.code)
@@ -120,7 +120,11 @@ async def test_an_assembled_pack_scanned_at_welding_is_welded_and_credits_the_bo
     assert result["event"]["pass_no"] == 1
     assert result["event"]["worker_id"] == welder.id
     assert result["event"]["workplace_code"] == table.code
-    assert result["credited"] == {"worker_id": welder.id, "full_name": welder.full_name}
+    assert result["credited"] == {
+        "seat_id": seat["seat_id"],
+        "worker_id": welder.id,
+        "full_name": welder.full_name,
+    }
     assert result["message"] == f"Зараховано: {welder.full_name}."
 
 

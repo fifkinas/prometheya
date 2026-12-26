@@ -15,6 +15,7 @@ interface SeatVars {
     code: string;
     workerId: number;
     displace?: boolean;
+    /** The sitting the question named (`seat_id`). */
     expected?: number | undefined;
 }
 
@@ -30,7 +31,7 @@ const seatedText = (person: SeatablePerson, table: WorkplaceWithBinding, answer:
  *
  * Both screens run one flow, so it lives once: pick a person → the seat
  * route answers → an occupied table asks, naming who sits there, and the
- * second call carries that person's id, exactly as the phone's own bind does.
+ * second call carries that sitting, exactly as the phone's own bind does.
  * A table that changed hands between the two calls comes back `occupied`
  * again rather than releasing a stranger, and says so.
  *
@@ -96,7 +97,7 @@ export function useSeating(setFailure: (text: string | null) => void) {
                 code: table.code,
                 workerId: person.worker_id,
                 displace: true,
-                expected: occupant?.worker_id,
+                expected: occupant?.seat_id,
             });
             if (!answer) return;
             if (answer.result === 'occupied') {

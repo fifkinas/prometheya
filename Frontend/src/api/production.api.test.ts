@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import type { BatteryOption, DefectOptions } from '@/types';
 
 import { BatteryOptionSchema, DefectOptionsSchema } from './foreman.api';
+import { PersonProfileSchema } from './people.api';
 import {
     BindResultSchema,
     CreateUnitsResultSchema,
@@ -11,6 +12,7 @@ import {
     NormDaySchema,
     NormTaskSchema,
     PhoneWorkplaceSchema,
+    PrintedByWorkerSchema,
     ProductionDashboardSchema,
     productionApi,
     ProductionSettingsSchema,
@@ -23,6 +25,7 @@ import {
     ScanEventSchema,
     ScanResultSchema,
     StationBatterySchema,
+    StationDayFeedSchema,
     StationDefectOptionsSchema,
     StationViewSchema,
     TablePrinterChoicesSchema,
@@ -71,10 +74,21 @@ const WORKPLACE = {
 };
 
 const BOUND = {
+    seat_id: 1017,
     worker_id: 17,
     full_name: 'Іваненко Петро',
     post_label: 'Зварник',
     photo_version: 2,
+    bound_at: '2026-09-11T06:02:00+00:00',
+};
+
+/** A hidden person as a reader below the gate gets him once his id is gone («Ж-15c»). */
+const MASKED = {
+    seat_id: 2001,
+    worker_id: null,
+    full_name: 'приховано',
+    post_label: null,
+    photo_version: null,
     bound_at: '2026-09-11T06:02:00+00:00',
 };
 
@@ -150,7 +164,7 @@ const STATION = {
 const SCAN_RESULT = {
     unit: UNIT,
     event: EVENT,
-    credited: { worker_id: 17, full_name: 'Іваненко Петро' },
+    credited: { seat_id: 1017, worker_id: 17, full_name: 'Іваненко Петро' },
     message: 'Зараховано: Іваненко Петро.',
     stock_shortage: [],
 };
@@ -308,6 +322,55 @@ describe('the schemas accept what the contract promises', () => {
         ['Workplace', WorkplaceSchema, WORKPLACE],
         ['a workplace that scans no stage', WorkplaceSchema, { ...WORKPLACE, station_kind: null }],
         ['BoundWorker', BoundWorkerSchema, BOUND],
+        ['a masked sitter with no id («Ж-15c»)', BoundWorkerSchema, MASKED],
+        [
+            'a station held by a masked sitter',
+            StationViewSchema,
+            {
+                ...STATION,
+                binding: MASKED,
+                last_scan: { ...EVENT, seat_id: 2001, worker_id: null, worker_name: 'приховано' },
+            },
+        ],
+        [
+            'a table the phone reads with a masked sitter',
+            PhoneWorkplaceSchema,
+            { workplace: WORKPLACE, occupant: MASKED, own_binding: null, plan: null },
+        ],
+        [
+            'a taken table with a masked sitter',
+            BindResultSchema,
+            {
+                result: 'occupied',
+                binding: null,
+                workplace: WORKPLACE,
+                occupant: MASKED,
+                moved_from: null,
+            },
+        ],
+        [
+            'the panel’s table with a masked sitter',
+            WorkplaceWithBindingSchema,
+            { ...WORKPLACE, binding: MASKED, printer_id: null, printer_label: null },
+        ],
+        [
+            'a scan credited to a masked person',
+            ScanResultSchema,
+            {
+                ...SCAN_RESULT,
+                credited: { seat_id: 2001, worker_id: null, full_name: 'приховано' },
+            },
+        ],
+        [
+            'a scan of an earlier sitting',
+            ScanResultSchema,
+            { ...SCAN_RESULT, credited: { seat_id: null, worker_id: 17, full_name: 'І' } },
+        ],
+        [
+            'a masked person’s day',
+            StationDayFeedSchema,
+            { seat_id: 2001, person_id: null, rows: [], has_more: false },
+        ],
         ['CurrentBattery', CurrentBatterySchema, BATTERY],
         ['UnitView', UnitViewSchema, UNIT],
         ['ScanEvent', ScanEventSchema, EVENT],
@@ -686,6 +749,31 @@ describe('the calls hit the contract routes with the contract bodies', () => {
         });
     });
 
+    it('names the sitting it displaces, from the phone and from the panel («Ж-15c»)', async () => {
+        const answer = envelope({
+            result: 'bound',
+            binding: BOUND,
+            workplace: WORKPLACE,
+            occupant: null,
+            moved_from: null,
+        });
+        post.mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+
+        await productionApi.bind('weld_1', true, 2001);
+        expect(post).toHaveBeenLastCalledWith('/api/v1/production/bind', {
+            workplace_code: 'weld_1',
+            displace: true,
+            expected_seat_id: 2001,
+        });
+
+        await productionApi.seat('weld_1', 7, true, 2001);
+        expect(post).toHaveBeenLastCalledWith('/api/v1/production/workplaces/weld_1/seat', {
+            worker_id: 7,
+            displace: true,
+            expected_seat_id: 2001,
+        });
+    });
+
     it('releases with no body at all', async () => {
         post.mockResolvedValueOnce(envelope({ released: true, workplace: WORKPLACE }));
 
@@ -930,5 +1018,18 @@ describe('productionKeys', () => {
         // would be swept by the foreman's invalidations and refetched
         // together with the production reads.
         expect(overviewKeys.productionToday()[0]).not.toBe(productionKeys.all[0]);
+    });
+});
+
+describe('a person hidden from the reader («Ж-15c»)', () => {
+    it('is a row with a word and no id in the printed labels', () => {
+        const hidden = { worker_id: null, worker_name: 'приховано', count: 7 };
+        expect(PrintedByWorkerSchema.parse(hidden)).toEqual(hidden);
+    });
+
+    it('is a foreman with a word and no id on a profile', () => {
+        const foreman = PersonProfileSchema.shape.person.shape.foreman;
+        const hidden = { id: null, full_name: 'приховано' };
+        expect(foreman.parse(hidden)).toEqual(hidden);
     });
 });

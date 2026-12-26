@@ -28,6 +28,7 @@ import xlsxwriter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.stealth import NO_MASK, StealthMask
 from database.models import Shift
 from services import merge_settings
 from services.admin_reports import get_daily_shift_data
@@ -77,8 +78,11 @@ def file_name(start: date, end: date) -> str:
     return f"Явка_і_виробіток_{start.isoformat()}_{end.isoformat()}.xlsx"
 
 
-async def collect(db: AsyncSession, start: date, end: date) -> DayBook:
-    """Every day of [start, end] with a handed-in statement, merged as one day is."""
+async def collect(db: AsyncSession, start: date, end: date, mask: StealthMask = NO_MASK) -> DayBook:
+    """Every day of [start, end] with a handed-in statement, merged as one day is.
+
+    `mask` hides who wrote a comment, as in the one-day files («Ж-15c»).
+    """
     worked = set(
         (
             await db.execute(
@@ -100,7 +104,7 @@ async def collect(db: AsyncSession, start: date, end: date) -> DayBook:
         if day not in worked:
             book.empty_days.append(day)
         else:
-            attendance, output = await get_daily_shift_data(db, day, rule)
+            attendance, output = await get_daily_shift_data(db, day, rule, mask)
             book.attendance.extend((day, row) for row in attendance_order(attendance, ranks))
             book.output.extend((day, row) for row in output)
         day = date.fromordinal(day.toordinal() + 1)

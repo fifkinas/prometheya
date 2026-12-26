@@ -92,11 +92,10 @@ async def get_dashboard(
     on it reads «приховано» with no id, post or photo below the stealth gate,
     as on a pack's timeline («КЯ-10», «КЯ-13»); the figures stay."""
     scope = await production_reads.person_scope(db, user)
-    board = await production_reads.dashboard(db, day or today_kyiv(), scope)
+    mask = await stealth_mask(db, user)
+    board = await production_reads.dashboard(db, day or today_kyiv(), scope, mask)
     data = await production.mark_idle(db, board)
-    data["people"] = production_reads.masked_people(
-        _own_people(data["people"], scope), await stealth_mask(db, user)
-    )
+    data["people"] = production_reads.masked_people(_own_people(data["people"], scope), mask)
     return {"status": "success", "data": data}
 
 
@@ -187,7 +186,7 @@ async def get_board_norm_balance(
     """The «Баланс» column of «Люди» («КЯ-5»): the unpaid days of the window ending on the day.
 
     The reader's people only («КЯ-16»), as the board it is a column of."""
-    data = await norm_balance.board(db, day or today_kyiv())
+    data = await norm_balance.board(db, day or today_kyiv(), await stealth_mask(db, user))
     data["people"] = _own_people(data["people"], await production_reads.person_scope(db, user))
     return {"status": "success", "data": data}
 
@@ -207,7 +206,9 @@ async def get_person_norm_balance(
     person sits on VIEW_PRODUCTION."""
     await _named_person(db, user, worker_id)
     first, last = productivity.bounded(*_period(start, end))
-    data = await norm_balance.person_balance(db, worker_id, first, last)
+    data = await norm_balance.person_balance(
+        db, worker_id, first, last, await stealth_mask(db, user)
+    )
     return {"status": "success", "data": data}
 
 
@@ -258,8 +259,14 @@ REFUSALS_OUTSIDE_SCOPE = (
 )
 
 
-async def _person_filter(db: AsyncSession, user: Worker, worker_id: int | None) -> set[int] | None:
-    """The reader's scope, refusing a `worker_id` outside it («КЯ-16»).
+# No card has this id: what a hidden person's id is asked for as («Ж-15c»).
+NOBODYS_ID = 0
+
+
+async def _person_filter(
+    db: AsyncSession, user: Worker, worker_id: int | None
+) -> tuple[set[int] | None, int | None]:
+    """(the reader's scope, the person asked for), refusing one outside the scope («КЯ-16»).
 
     Since «КЯ-16» the whole report is narrowed to the reader's people, so the
     filter needs no right of its own: a person inside the scope is one the
@@ -267,11 +274,17 @@ async def _person_filter(db: AsyncSession, user: Worker, worker_id: int | None) 
     rather than answered with an empty list that would read «no refusals».
     Until then the filter asked VIEW_ALL_LOGS while the unfiltered rows named
     everybody -- the 26.10.2026 review's MEDIUM.
+
+    An id hidden from the reader is asked for as an id nobody has, before
+    either answer («Ж-15c»): the count of one person's refusals, or a 200 where
+    a stranger's id gets the 403, would say there is such a person.
     """
+    if worker_id is not None and (await stealth_mask(db, user)).hides(worker_id):
+        worker_id = NOBODYS_ID
     scope = await production_reads.person_scope(db, user)
     if worker_id is not None and not production_reads.in_scope(scope, worker_id):
         raise HTTPException(status_code=403, detail=REFUSALS_OUTSIDE_SCOPE)
-    return scope
+    return scope, worker_id
 
 
 def _refusal_period(start: date | None, end: date | None) -> tuple[date, date]:
@@ -296,7 +309,7 @@ async def get_refusals(
     cut at `scan_refusals.ROW_CAP` and says so, the totals never are. The rows
     and the totals per person are the reader's people («КЯ-16»).
     """
-    scope = await _person_filter(db, user, worker_id)
+    scope, worker_id = await _person_filter(db, user, worker_id)
     first, last = _refusal_period(start, end)
     data = await scan_refusals.period(
         db,
@@ -324,7 +337,7 @@ async def export_refusals(
     """«Завантажити Excel»: «Відмови сканування», one sheet, one line a refusal, bounded.
 
     The reader's own rows, as on the panel («КЯ-16»)."""
-    scope = await _person_filter(db, user, worker_id)
+    scope, worker_id = await _person_filter(db, user, worker_id)
     first, last = _refusal_period(start, end)
     headers, lines = await scan_refusals.sheet(
         db,
@@ -342,13 +355,15 @@ async def export_refusals(
 
 
 @router.get("/reconcile/exit", dependencies=[_view])
-async def get_reconcile_exit(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def get_reconcile_exit(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
+) -> dict[str, Any]:
     """«Звірка»'s exit read («З-10»): the last five working days before today, each judged.
 
     No `?date=`: the question is «may the dual run end now», and it is always
     asked about the days behind today, whatever day the panel is showing.
     """
-    data = await production_reads.exit_read(db, today_kyiv())
+    data = await production_reads.exit_read(db, today_kyiv(), await stealth_mask(db, user))
     return {"status": "success", "data": data}
 
 
@@ -419,6 +434,7 @@ async def get_printed_labels(
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """How many unit labels were printed over a range, by whom, for what, run by run.
 
@@ -432,8 +448,9 @@ async def get_printed_labels(
     less than it was asked for is worse than one that says no.
     """
     today = today_kyiv()
+    mask = await stealth_mask(db, user)
     try:
-        data = await production_reads.printed_labels(db, start or today, end or today)
+        data = await production_reads.printed_labels(db, start or today, end or today, mask)
     except ValueError as too_long:
         raise HTTPException(status_code=422, detail=str(too_long)) from too_long
     return {"status": "success", "data": data}
@@ -444,6 +461,7 @@ async def get_discarded_labels(
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The bin: labels thrown away over a range, newest sweep first («П-8», 20.09.2026).
 
@@ -453,8 +471,9 @@ async def get_discarded_labels(
     is what «Повернути все зі списання 14:32» takes back in one tap.
     """
     today = today_kyiv()
+    mask = await stealth_mask(db, user)
     try:
-        data = await production_reads.discarded_labels(db, start or today, end or today)
+        data = await production_reads.discarded_labels(db, start or today, end or today, mask)
     except ValueError as too_long:
         raise HTTPException(status_code=422, detail=str(too_long)) from too_long
     return {"status": "success", "data": data}
@@ -465,6 +484,7 @@ async def get_erased_labels(
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """What was erased for good, and everything the rows still say about it.
 
@@ -473,8 +493,9 @@ async def get_erased_labels(
     «надруковано» for a past day does not move when the bin is emptied.
     """
     today = today_kyiv()
+    mask = await stealth_mask(db, user)
     try:
-        data = await production_reads.erased_labels(db, start or today, end or today)
+        data = await production_reads.erased_labels(db, start or today, end or today, mask)
     except ValueError as too_long:
         raise HTTPException(status_code=422, detail=str(too_long)) from too_long
     return {"status": "success", "data": data}

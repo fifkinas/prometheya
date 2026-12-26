@@ -556,6 +556,7 @@ async def client(db: AsyncSession) -> AsyncClient:
         finally:
             await session.close()
 
+    from core import stealth_floor
     from services import announce_service, assistant, label_run, scan_refusals
 
     app.dependency_overrides[get_db] = override_get_db
@@ -572,6 +573,12 @@ async def client(db: AsyncSession) -> AsyncClient:
     # «ОГ-1»: the journal row of a play, the same way.
     kept_play_session = announce_service.open_session
     announce_service.open_session = refusal_session  # type: ignore[assignment]
+    # «Ж-15c»: the floor on the wire reads who is hidden, and in a test somebody
+    # is hidden by the fixture and not by a write that drops the kept list.
+    kept_hidden_session, kept_for = stealth_floor.open_session, stealth_floor.KEPT_FOR
+    stealth_floor.open_session = refusal_session  # type: ignore[assignment]
+    stealth_floor.KEPT_FOR = 0.0
+    stealth_floor.forget_hidden()
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -584,6 +591,9 @@ async def client(db: AsyncSession) -> AsyncClient:
         label_run.open_session = kept_run_session  # type: ignore[assignment]
         assistant.open_session = kept_answer_session  # type: ignore[assignment]
         announce_service.open_session = kept_play_session
+        stealth_floor.open_session = kept_hidden_session
+        stealth_floor.KEPT_FOR = kept_for
+        stealth_floor.forget_hidden()
         app.dependency_overrides.pop(get_db, None)
 
 

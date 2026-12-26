@@ -492,6 +492,7 @@ describe('AssemblyStation', () => {
         const user = userEvent.setup();
         renderStation({
             binding: {
+                seat_id: 1051,
                 worker_id: 51,
                 full_name: 'Коваленко Олег',
                 post_label: 'Збирач',
@@ -508,7 +509,7 @@ describe('AssemblyStation', () => {
             workplace_code: 'asm_1',
             battery_id: 9,
             quantity: 1,
-            expected_worker_id: 51,
+            expected_seat_id: 1051,
             follow: true,
         });
     });

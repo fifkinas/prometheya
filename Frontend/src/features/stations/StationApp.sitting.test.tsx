@@ -41,6 +41,7 @@ vi.mock('@/features/catalog-media/ModelViewer', () => ({
 }));
 
 const A: BoundWorker = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Тестовенко Андрій',
     post_label: 'Збиральник',
@@ -48,6 +49,7 @@ const A: BoundWorker = {
     bound_at: '2026-11-28T15:15:19+00:00',
 };
 const B: BoundWorker = {
+    seat_id: 1052,
     worker_id: 52,
     full_name: 'Пробна Ганна',
     post_label: 'Збиральник',
@@ -83,12 +85,17 @@ function assembledBy(person: BoundWorker, serial: string): ScanResult {
         ...base,
         event: {
             ...base.event,
+            seat_id: person.seat_id,
             worker_id: person.worker_id,
             worker_name: person.full_name,
             workplace_code: 'asm_1',
             scanned_at: '2026-11-28T15:16:00+00:00',
         },
-        credited: { worker_id: person.worker_id, full_name: person.full_name },
+        credited: {
+            seat_id: person.seat_id,
+            worker_id: person.worker_id,
+            full_name: person.full_name,
+        },
         message: `Зараховано: ${person.full_name}.`,
     };
 }
@@ -231,7 +238,7 @@ describe('the station screen follows who sits («Р-27r»)', () => {
         await aSits();
         await aIsRefused();
 
-        await occupantBecomes(view({ ...A, bound_at: '2026-11-28T15:20:00+00:00' }));
+        await occupantBecomes(view({ ...A, seat_id: 1053, bound_at: '2026-11-28T15:20:00+00:00' }));
 
         await screen.findByText('Тестовенко Андрій');
         expect(refusalCard()).toBeNull();
