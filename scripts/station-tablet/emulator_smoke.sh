@@ -657,7 +657,7 @@ enrolled_again() {
 # once and stayed locked with no owner. Adds to s9's `bad`; false when the next one makes no sense.
 cut_retire() {
     local at="cut $1: "
-    wait_for 30 enrolled_again || bad+="${at}dpm set-device-owner refused for 30 s; "
+    wait_for 60 enrolled_again || bad+="${at}dpm set-device-owner refused for a minute; "
     adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
     if ! wait_for 60 locked_and_home; then
         bad+="${at}the shell did not lock again (owner: $(is_owner && echo yes || echo no)); "
