@@ -412,12 +412,15 @@ describe('«Сервісний PIN планшетів» (P-154 D5)', () => {
         expect(devicesApi.getTabletPin).not.toHaveBeenCalled();
     });
 
-    it('says the door is shut while no PIN is set, and names the older PIN’s life', async () => {
+    it('says the door is shut while no PIN is set, where the PIN is typed, and the older PIN’s life', async () => {
         renderGroup([], true);
         const block = await screen.findByRole('region', { name: 'Сервісний PIN планшетів' });
         expect(
             await within(block).findByText('Не встановлено: аварійні двері на планшетах зачинені'),
         ).toBeInTheDocument();
+        expect(block).toHaveTextContent(
+            'Цей PIN вводять на самому планшеті, у віконці «Службовий PIN»: його відкривають сім швидких дотиків у лівому верхньому куті екрана (оболонка від версії 1.1.0).',
+        );
         expect(block).toHaveTextContent(
             "Планшет, який у цей час не на зв'язку, відкриватиметься попереднім PIN, доки не вийде на зв'язок - запам'ятайте обидва.",
         );
