@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError
 
 import main
 from core.redis_client import redis_client
@@ -69,6 +69,7 @@ async def nothing_is_carried_between_tests():
         tablets.reset()
         contact_losses._ceiling_said = None
         contact_losses._owed.clear()
+        contact_losses._writing.clear()
         for pattern in ("pc:*", "rl:tablet_*", "rl:pc_beat*"):
             async for key in redis_client.scan_iter(pattern):
                 await redis_client.delete(key)
@@ -76,6 +77,29 @@ async def nothing_is_carried_between_tests():
     await wipe()
     yield
     await wipe()
+
+
+@pytest.fixture
+async def a_real_device():
+    """An id for a test that commits, and nothing of it left behind."""
+    device = f"real-{uuid.uuid4().hex[:12]}"
+    yield device
+    async with AsyncSessionLocal() as session:
+        for model in (StationContactDay, StationContactLoss):
+            await session.execute(delete(model).where(model.device_id == device))
+        await session.commit()
+
+
+@asynccontextmanager
+async def the_table_is_held(monkeypatch):
+    """A real lock on the days, against a limit of a third of a second."""
+    async with engine.connect() as holder:
+        await holder.execute(text("LOCK TABLE station_contact_days IN ACCESS EXCLUSIVE MODE"))
+        with monkeypatch.context() as patch:
+            patch.setattr(contact_losses, "WRITE_SECONDS_MAX", 0.3)
+            async with asyncio.timeout(20):
+                yield
+        await holder.rollback()
 
 
 async def a_table(db, code: str, *, active: bool = True) -> Workplace:
@@ -242,6 +266,12 @@ async def test_two_beats_that_commit_in_the_wrong_order_move_nothing_back(db):
     assert await losses_of(db, PC) == []
 
 
+async def test_the_row_names_the_address_of_its_last_beat(db):
+    for clock, address in (("10:00", "10.0.0.5"), ("10:01", "10.0.0.6")):
+        await beaten(db, PC, "cl_1", at(clock), kind="pc", address=address)
+    assert [row.last_addr for row in await days_of(db, PC)] == ["10.0.0.6"]
+
+
 # --------------------------------------------------------------------------
 # A PC page that shows no table
 # --------------------------------------------------------------------------
@@ -295,6 +325,20 @@ async def test_an_unseated_beat_is_answered_when_its_record_fails(client, db, mo
     monkeypatch.setattr(contact_losses, "update", broken)
     await unseated_beat(client)
     assert "An unseated beat of" in caplog.text
+
+
+async def test_an_unseated_beat_is_kept_when_its_request_is_over(a_real_device):
+    async with AsyncSessionLocal() as session:
+        await beaten(session, a_real_device, "real", at("10:00"), kind="pc", address="10.0.0.5")
+        await contact_losses.heard_unseated(session, a_real_device, "10.0.0.5", at("10:01"))
+    async with AsyncSessionLocal() as session:
+        assert [row.last_beat_at for row in await days_of(session, a_real_device)] == [at("10:01")]
+
+
+async def test_a_held_unseated_beat_is_given_up(monkeypatch, caplog, a_real_device):
+    async with AsyncSessionLocal() as session, the_table_is_held(monkeypatch):
+        await contact_losses.heard_unseated(session, a_real_device, None)
+    assert "was not kept: TimeoutError" in caplog.text
 
 
 # --------------------------------------------------------------------------
@@ -465,12 +509,40 @@ async def test_an_unbound_tablet_has_a_day_and_never_a_loss(client, db):
 
 
 async def test_a_silence_belongs_to_the_table_where_it_began(client, db):
-    await a_table(db, "cl_1")
+    began = await a_table(db, "cl_1")
     await a_table(db, "cl_2")
     await tablet_beat(client, "cl_1")
     await gone_quiet(db, TABLET, minutes=30)
     await tablet_beat(client, "cl_2")
-    assert [loss.workplace_code for loss in await losses_of(db, TABLET)] == ["cl_1"]
+    (loss,) = await losses_of(db, TABLET)
+    assert (loss.workplace_code, loss.workplace_id) == ("cl_1", began.id)
+
+
+@pytest.mark.parametrize(("first", "second"), [("cl_1", "cl_2"), ("cl_2", "cl_1")])
+async def test_a_tablet_carried_there_and_back_fell_silent_where_it_beat_last(db, first, second):
+    """Its two rows of the day are told apart by their last beats, not by their codes."""
+    for clock, code in (("10:00", first), ("10:01", second), ("10:02", first), ("10:30", first)):
+        await beaten(db, TABLET, code, at(clock))
+    silences = [(row.workplace_code, row.started_at) for row in await losses_of(db, TABLET)]
+    assert silences == [(first, at("10:02"))]
+
+
+@pytest.mark.parametrize("ahead", [timedelta(days=1), timedelta(days=365)])
+async def test_a_clock_ahead_for_one_beat_hides_no_silence_after_it(db, ahead):
+    await beaten(db, PC, "cl_1", at("10:00"), kind="pc")
+    await beaten(db, PC, "cl_1", at("10:01") + ahead, kind="pc")
+    await beaten(db, PC, "cl_1", at("10:02"), kind="pc")
+    await beaten(db, PC, "cl_1", at("10:30"), kind="pc")
+    silences = [(loss.started_at, loss.ended_at) for loss in await losses_of(db, PC)]
+    assert (at("10:02"), at("10:30")) in silences
+
+
+async def test_a_beat_written_late_is_not_judged_by_yesterday(db):
+    """Today's row already names a later moment; it is still the previous one."""
+    await beaten(db, PC, "cl_1", at("23:59"), kind="pc")
+    for clock in ("00:01", "00:03", "00:05", "00:04"):
+        await beaten(db, PC, "cl_1", at(clock, SATURDAY), kind="pc")
+    assert await losses_of(db, PC) == []
 
 
 async def test_forgetting_a_tablet_keeps_its_days_and_its_losses(client, db, make_worker):
@@ -501,9 +573,8 @@ async def test_a_deleted_table_leaves_its_code_on_the_rows(db):
     assert (row.workplace_id, row.workplace_code) == (None, "cl_1")
 
 
-async def test_two_beats_at_once_write_one_silence():
+async def test_two_beats_at_once_write_one_silence(a_real_device):
     """Two real transactions: both read the same previous beat, both judge the silence."""
-    device = f"race-{uuid.uuid4().hex[:12]}"
     start = now_kyiv() - timedelta(minutes=30)
     both_have_read = asyncio.Barrier(2)
 
@@ -522,40 +593,34 @@ async def test_two_beats_at_once_write_one_silence():
             return result
 
     async def one(moment: datetime, session) -> None:
-        await contact_losses._record(session, a_beat(device, "race", moment, kind="pc"))
+        await contact_losses._record(session, a_beat(a_real_device, "real", moment, kind="pc"))
 
     async def beat(moment: datetime) -> None:
         async with AsyncSessionLocal() as session:
             await one(moment, Meeting(session))
             await session.commit()
 
-    try:
-        async with AsyncSessionLocal() as session:
-            await one(start, session)
-            await session.commit()
-        back = start + timedelta(minutes=20)
-        async with asyncio.timeout(20):
-            await asyncio.gather(beat(back), beat(back + timedelta(milliseconds=40)))
-        async with AsyncSessionLocal() as session:
-            losses = await losses_of(session, device)
-            beats = sum(row.beats for row in await days_of(session, device))
-        assert [loss.started_at for loss in losses] == [start]
-        assert beats == 3
-    finally:
-        async with AsyncSessionLocal() as session:
-            for model in (StationContactDay, StationContactLoss):
-                await session.execute(delete(model).where(model.device_id == device))
-            await session.commit()
+    async with AsyncSessionLocal() as session:
+        await one(start, session)
+        await session.commit()
+    back = start + timedelta(minutes=20)
+    async with asyncio.timeout(20):
+        await asyncio.gather(beat(back), beat(back + timedelta(milliseconds=40)))
+    async with AsyncSessionLocal() as session:
+        losses = await losses_of(session, a_real_device)
+        beats = sum(row.beats for row in await days_of(session, a_real_device))
+    assert [loss.started_at for loss in losses] == [start]
+    assert beats == 3
 
 
 @pytest.fixture
 def the_database_has_no_time(monkeypatch):
     """`record` runs out of time while the switch is on."""
-    real, state = contact_losses._record, {"away": False}
+    real, state = contact_losses._record, {"away": False, "says": TimeoutError()}
 
     async def slow(db, beat):
         if state["away"]:
-            raise TimeoutError
+            raise state["says"]
         await real(db, beat)
 
     monkeypatch.setattr(contact_losses, "_record", slow)
@@ -573,6 +638,72 @@ async def test_beats_not_recorded_in_time_are_not_a_silence(db, the_database_has
     assert await losses_of(db, PC) == []
     assert [row.beats for row in await days_of(db, PC)] == [5]
     assert contact_losses._owed == {}
+
+
+@pytest.mark.parametrize("kind", [OperationalError, InterfaceError])
+async def test_a_beat_the_database_was_away_for_is_owed(db, the_database_has_no_time, kind):
+    """A lock timeout or a lost connection says nothing against the beat itself."""
+    await beaten(db, PC, "cl_1", at("10:00"), kind="pc")
+    the_database_has_no_time.update(away=True, says=kind("INSERT", {}, Exception("away")))
+    await beaten(db, PC, "cl_1", at("10:02"), kind="pc")
+    the_database_has_no_time["away"] = False
+    await beaten(db, PC, "cl_1", at("10:04"), kind="pc")
+    assert [row.beats for row in await days_of(db, PC)] == [3]
+    assert await losses_of(db, PC) == []
+
+
+async def test_two_windows_of_a_pc_that_owes_beats_write_no_silence(
+    the_database_has_no_time, a_real_device
+):
+    """Two real requests: the second must not judge its beat before the owed ones are down."""
+    async with AsyncSessionLocal() as one, AsyncSessionLocal() as other:
+        await beaten(one, a_real_device, "real", at("10:00"), kind="pc")
+        the_database_has_no_time["away"] = True
+        for clock in ("10:02", "10:04"):
+            await beaten(one, a_real_device, "real", at(clock), kind="pc")
+        the_database_has_no_time["away"] = False
+        await asyncio.gather(
+            beaten(one, a_real_device, "real", at("10:06"), kind="pc"),
+            beaten(other, a_real_device, "real", at("10:06:01"), kind="pc"),
+        )
+        assert await losses_of(one, a_real_device) == []
+        assert [row.beats for row in await days_of(one, a_real_device)] == [5]
+
+
+async def test_a_refused_beat_takes_no_good_one_with_it(db, the_database_has_no_time):
+    await beaten(db, TABLET, "cl_1", at("10:00"))
+    the_database_has_no_time["away"] = True
+    await beaten(db, TABLET, "cl_1", at("11:00"), battery=900)
+    await beaten(db, TABLET, "cl_1", at("11:01"), battery=41)
+    the_database_has_no_time["away"] = False
+    await beaten(db, TABLET, "cl_1", at("11:02"), battery=42)
+    (loss,) = await losses_of(db, TABLET)
+    assert (loss.started_at, loss.ended_at, loss.battery_after) == (at("10:00"), at("11:01"), 41)
+    assert [row.beats for row in await days_of(db, TABLET)] == [3]
+
+
+async def test_a_request_cut_off_loses_no_beat(db, monkeypatch, the_database_has_no_time):
+    await beaten(db, PC, "cl_1", at("10:00"), kind="pc")
+    the_database_has_no_time["away"] = True
+    await beaten(db, PC, "cl_1", at("10:02"), kind="pc")
+    the_database_has_no_time["away"] = False
+    asked = asyncio.Event()
+
+    async def never(*_):
+        asked.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(contact_losses, "_record", never)
+        request = asyncio.create_task(beaten(db, PC, "cl_1", at("10:04"), kind="pc"))
+        async with asyncio.timeout(20):
+            await asked.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+    await beaten(db, PC, "cl_1", at("10:06"), kind="pc")
+    assert [row.beats for row in await days_of(db, PC)] == [4]
+    assert await losses_of(db, PC) == []
 
 
 async def test_the_silence_an_unrecorded_beat_ended_is_still_written(db, the_database_has_no_time):
@@ -598,21 +729,23 @@ async def test_beats_owed_are_few(db, the_database_has_no_time, monkeypatch):
     assert kept == {TABLET: [at("10:00"), at("10:01"), at("10:02")]}
 
 
-async def test_two_beats_that_fail_side_by_side_are_both_owed(db, monkeypatch):
-    real, both = contact_losses._record, asyncio.Barrier(2)
+async def test_a_beat_beside_one_that_fails_is_owed_too(db, monkeypatch):
+    asked, beside = asyncio.Event(), asyncio.Event()
 
-    async def together(*_):
-        await both.wait()
+    async def slow(*_):
+        asked.set()
+        await beside.wait()
         raise TimeoutError
 
     await beaten(db, PC, "cl_1", at("10:00"), kind="pc")
-    monkeypatch.setattr(contact_losses, "_record", together)
-    async with AsyncSessionLocal() as other:
-        await asyncio.gather(
-            beaten(db, PC, "cl_1", at("10:02"), kind="pc"),
-            beaten(other, PC, "cl_1", at("10:01"), kind="pc"),
-        )
-    monkeypatch.setattr(contact_losses, "_record", real)
+    with monkeypatch.context() as patch:
+        patch.setattr(contact_losses, "_record", slow)
+        first = asyncio.create_task(beaten(db, PC, "cl_1", at("10:02"), kind="pc"))
+        async with asyncio.timeout(20):
+            await asked.wait()
+        await beaten(db, PC, "cl_1", at("10:01"), kind="pc")
+        beside.set()
+        await first
     await beaten(db, PC, "cl_1", at("10:03"), kind="pc")
     assert [row.beats for row in await days_of(db, PC)] == [4]
     assert await losses_of(db, PC) == []
@@ -620,7 +753,8 @@ async def test_two_beats_that_fail_side_by_side_are_both_owed(db, monkeypatch):
 
 async def test_what_was_written_of_the_owed_beats_is_not_owed_again(db, monkeypatch):
     """Time that runs out half way through an hour of beats still brings them on."""
-    contact_losses._owe([a_beat(PC, "cl_1", at(f"10:0{m}"), kind="pc") for m in range(3)])
+    for minute in range(3):
+        contact_losses._owe(a_beat(PC, "cl_1", at(f"10:0{minute}"), kind="pc"))
     real, left = contact_losses._record, [2]
 
     async def two_and_no_more(db, beat):
@@ -780,30 +914,16 @@ async def test_a_failed_contact_record_leaves_the_beat_answered(client, db, monk
     assert caplog.text.count("was not recorded") == 3
 
 
-async def test_a_held_contact_record_is_given_up(monkeypatch, caplog):
+async def test_a_held_contact_record_is_given_up(monkeypatch, caplog, a_real_device):
     """A real lock and a real session: the beat waits a moment for it, and goes on."""
-    device = f"held-{uuid.uuid4().hex[:12]}"
-    try:
-        async with AsyncSessionLocal() as session:
-            async with engine.connect() as holder:
-                await holder.execute(
-                    text("LOCK TABLE station_contact_days IN ACCESS EXCLUSIVE MODE")
-                )
-                monkeypatch.setattr(contact_losses, "WRITE_SECONDS_MAX", 0.3)
-                async with asyncio.timeout(20):
-                    await beaten(session, device, "held", at("10:00"))
-                await holder.rollback()
-            assert "was not recorded: TimeoutError" in caplog.text
-            # The request's session lives on, and the next beat brings the lost one.
-            monkeypatch.setattr(contact_losses, "WRITE_SECONDS_MAX", 20)
-            await beaten(session, device, "held", at("10:01"))
-            assert [row.beats for row in await days_of(session, device)] == [2]
-    finally:
-        async with AsyncSessionLocal() as session:
-            await session.execute(
-                delete(StationContactDay).where(StationContactDay.device_id == device)
-            )
-            await session.commit()
+    async with AsyncSessionLocal() as session:
+        async with the_table_is_held(monkeypatch):
+            await beaten(session, a_real_device, "real", at("10:00"))
+        assert "was not recorded: TimeoutError" in caplog.text
+        # The request's session lives on, and the next beat brings the lost one.
+        monkeypatch.setattr(contact_losses, "WRITE_SECONDS_MAX", 20)
+        await beaten(session, a_real_device, "real", at("10:01"))
+        assert [row.beats for row in await days_of(session, a_real_device)] == [2]
 
 
 async def test_a_refused_record_undoes_itself_alone(db, caplog):
@@ -950,10 +1070,22 @@ def test_no_person_is_on_any_row():
 
 
 async def test_the_newest_beat_is_found_through_the_key(db):
-    """The one read of every beat of 128 devices must not walk the table."""
-    await db.execute(text("SET LOCAL enable_seqscan = off"))
-    read = contact_losses._newest_row("x").compile(
+    """The one read of every beat of 128 devices must not walk the table.
+
+    Asked of a table with two months of them, measured: of an empty one the
+    planner takes whichever index comes first, once autovacuum has been there.
+    """
+    await db.execute(
+        text(
+            "INSERT INTO station_contact_days"
+            " (device_id, day, workplace_code, device_kind, beats, first_beat_at, last_beat_at)"
+            " SELECT 'device-' || d, date '2026-12-18' - n, 'cl_1', 'tablet', 1, now(), now()"
+            " FROM generate_series(1, 128) d, generate_series(0, 59) n"
+        )
+    )
+    await db.execute(text("ANALYZE station_contact_days"))
+    read = contact_losses._newest_row("device-7", FRIDAY).compile(
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
     plan = "\n".join((await db.execute(text(f"EXPLAIN {read}"))).scalars())
-    assert "station_contact_days_pkey" in plan
+    assert "using station_contact_days_pkey" in plan, plan

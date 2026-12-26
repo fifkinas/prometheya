@@ -391,7 +391,12 @@ good; no screen reads them yet («ЗС-2»).
   `[CONTACT]` warning; the page is answered as ever. A held row is given up after 3 s, and
   that beat is written before the device's next one (kept in memory, sixty beats a device), so
   up to an hour of failed records neither reads as a silence nor hides one; a restart of the
-  backend forgets them.
+  backend forgets them. A beat the schema refuses is dropped alone. One device's beats are
+  written by one request at a time: two windows of one PC share its id.
+- **The server's clock is taken at its word.** Set back, it hides a device's silences until it
+  passes that device's last beat again. Ahead by a day or more, for one beat, it leaves a day
+  row in the future and a silence that ends there. The next beat looks no further than its own
+  day, so the silences go on being written; whoever reads the two tables must stop at today too.
 - **A PC page's id is its own**, minted again by a page whose storage fails and free to any
   caller on the LAN. An id not seen for 30 days gets a row only while fewer than 300 PC ids
   have one; over that the beat is answered, nothing is written, and the log says so once a day.

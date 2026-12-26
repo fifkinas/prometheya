@@ -19,8 +19,10 @@ gives it to `record` on the request's own session, after the service committed:
 one read and one upsert on a quiet beat, bounded by `WRITE_SECONDS_MAX`, and a
 failure is a rollback and a line in the log. No second session: a hall that
 returns together would need two connections a beat from a pool of thirty. A beat
-the database could not take in time is written before the device's next one, so
-up to an hour of failed records neither reads as a silence nor hides one.
+waits in memory until it is written, and a device's beats are written one at a
+time in their order. So what the database could not take in time comes with the
+device's next beat, and up to an hour of failed records neither reads as a
+silence nor hides one.
 
 **A device, not a table.** Two PC pages at one table are two devices. A silence
 belongs to the table where it BEGAN: a tablet carried to another bench overnight
@@ -74,7 +76,7 @@ FROM_SERVER = "server"
 _ceiling_said: date | None = None
 
 # What the database had no time for, told from what it refused: a refused beat
-# would be refused again and take the device's next ones with it.
+# would be refused again.
 _NO_TIME = (TimeoutError, OperationalError, InterfaceError)
 
 
@@ -110,11 +112,14 @@ class Beat:
     now: Said = field(default_factory=Said)
 
 
-# Beats the database had no time for, by device, the earliest first: it is the
-# one that may have ended a silence. In memory, so a restart forgets them.
+# Beats not written yet, by device, the earliest first: it is the one that may
+# have ended a silence. In memory, so a restart forgets them.
 OWED_DEVICES_MAX = 500
 OWED_BEATS_MAX = 60
 _owed: dict[str, list[Beat]] = {}
+# Devices whose beats a request is writing now. Two windows of one PC may beat in
+# the same moment, and two writers would judge a beat before those owed ahead of it.
+_writing: set[str] = set()
 
 
 async def record(db: AsyncSession, beat: Beat) -> None:
@@ -124,37 +129,68 @@ async def record(db: AsyncSession, beat: Beat) -> None:
     fails here is rolled back alone. A beat whose commit went through and was
     not answered in time is counted twice; its silence is still one row.
     """
-    beats = [*_owed.pop(beat.device_id, ()), beat]
+    _owe(beat)
+    if beat.device_id in _writing:
+        # The request that writes them takes this one too.
+        return
+    _writing.add(beat.device_id)
     try:
         async with asyncio.timeout(WRITE_SECONDS_MAX):
-            while beats:
-                await _record(db, beats[0])
-                await db.commit()
-                beats.pop(0)
+            await _write_owed(db, beat.device_id)
     except Exception as exc:
-        if isinstance(exc, _NO_TIME):
-            _owe(beats)
-        logger.warning("[CONTACT] A beat of %s was not recorded: %r", beat.device_id[:12], exc)
+        _say_not_recorded(beat, exc)
         with suppress(Exception):
             await db.rollback()
+    finally:
+        _writing.discard(beat.device_id)
 
 
-def _owe(beats: list[Beat]) -> None:
-    device_id = beats[0].device_id
-    # A second beat of the device may have failed beside this one.
-    beats = sorted([*_owed.pop(device_id, ()), *beats], key=lambda one: one.at)
+async def _write_owed(db: AsyncSession, device_id: str) -> None:
+    while beats := _owed.get(device_id):
+        beat = beats[0]
+        try:
+            await _record(db, beat)
+            await db.commit()
+        except _NO_TIME:
+            raise
+        except Exception as exc:
+            # Refused: it would be refused again, so it goes, and it goes alone.
+            _say_not_recorded(beat, exc)
+            await db.rollback()
+        _settle(beat)
+
+
+def _say_not_recorded(beat: Beat, exc: Exception) -> None:
+    logger.warning("[CONTACT] A beat of %s was not recorded: %r", beat.device_id[:12], exc)
+
+
+def _owe(beat: Beat) -> None:
+    beats = [*_owed.pop(beat.device_id, ()), beat]
     if len(_owed) >= OWED_DEVICES_MAX:
         # The one that waits longest most likely never comes back.
         del _owed[next(iter(_owed))]
-    _owed[device_id] = beats[:OWED_BEATS_MAX]
+    _owed[beat.device_id] = beats[:OWED_BEATS_MAX]
 
 
-def _newest_row(device_id: str) -> Select:
-    """The device's previous beat, whichever table and day it was at."""
+def _settle(beat: Beat) -> None:
+    left = [one for one in _owed.pop(beat.device_id, ()) if one is not beat]
+    if left:
+        _owed[beat.device_id] = left
+
+
+def _newest_row(device_id: str, today: date) -> Select:
+    """The device's previous beat, whichever table and day it was at.
+
+    Of the days up to this beat's own: a clock that was ahead for one beat leaves
+    a row in the future, and no silence would be written until its date. The day
+    is asked and not the moment, because of two beats at once the later may be
+    written first, and with today's row passed over the earlier one would read as
+    silent since yesterday.
+    """
     day = StationContactDay
     return (
         select(day.day, day.workplace_id, day.workplace_code, day.last_beat_at)
-        .where(day.device_id == device_id)
+        .where(day.device_id == device_id, day.day <= today)
         .order_by(day.day.desc(), day.last_beat_at.desc())
         .limit(1)
     )
@@ -164,8 +200,8 @@ async def _record(db: AsyncSession, beat: Beat) -> None:
     # In UTC: two Kyiv moments subtract by the clock on the wall, and the night the
     # clocks change would read as an hour of silence for every device.
     now = beat.at.astimezone(UTC)
-    newest = (await db.execute(_newest_row(beat.device_id))).one_or_none()
     today = to_kyiv(now).date()
+    newest = (await db.execute(_newest_row(beat.device_id, today))).one_or_none()
     unknown = newest is None or newest.day <= today - timedelta(days=PC_IDS_DAYS)
     if beat.kind == PC and unknown and await _over_the_ceiling(db, today):
         return
