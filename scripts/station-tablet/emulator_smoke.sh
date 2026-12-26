@@ -644,12 +644,20 @@ mark_gone() {
     grep -q '<map' <<< "$kept" && ! grep -q 'name="retiring" value="true"' <<< "$kept"
 }
 
+# Android takes the admin away a moment after the ownership, and refuses a new owner until then.
+enrolled_again() {
+    local said
+    said=$(adb_sh dpm set-device-owner "$PKG/$ADMIN")
+    is_owner || return 1
+    log "dpm again: $(tail -n 1 <<< "$said")"
+}
+
 # cut_retire N: «Зняти кіоск» killed after its first step, and the next start finishes it. Several
 # times, because Android locks a fresh start and reports it a moment later: run 40 lost that race
 # once and stayed locked with no owner. Adds to s9's `bad`; false when the next one makes no sense.
 cut_retire() {
     local at="cut $1: "
-    log "dpm again: $(adb_sh dpm set-device-owner "$PKG/$ADMIN" | head -n 1)"
+    wait_for 30 enrolled_again || bad+="${at}dpm set-device-owner refused for 30 s; "
     adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
     if ! wait_for 60 locked_and_home; then
         bad+="${at}the shell did not lock again (owner: $(is_owner && echo yes || echo no)); "
@@ -670,7 +678,10 @@ cut_retire() {
     local before="$bad"
     wait_for 60 not_owner || bad+="${at}a retire cut short was not finished by the next start; "
     wait_for 20 mark_gone || bad+="${at}the mark of the retire is still there; "
-    wait_for 20 unlocked || bad+="${at}lock task $(lock_state); "
+    # A look at once would pass on a lock Android has yet to report; the shell's own two looks
+    # come a second after the retire and every 30 s.
+    sleep 3
+    wait_for 40 unlocked || bad+="${at}lock task $(lock_state); "
     wait_for 20 home_given_up || bad+="${at}HOME still ours; "
     adb_sh input keyevent KEYCODE_HOME > /dev/null
     wait_for 20 not_in_front || bad+="${at}the Home key did not leave the shell; "
