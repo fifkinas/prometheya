@@ -737,14 +737,18 @@ ten-minute window, what the location switch and «Точність геолок�
 its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
 and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
 shell inside the window and returns to it after the end; 9 restarted from the power menu inside the
-window, the tablet comes up with the shell and never shows Android's desktop; 10 with the router's Wi-Fi
-off, seven taps in the top left corner open the PIN box over the page, and the Wi-Fi card joins a network;
-11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start
-(adb over Wi-Fi, the restart cuts a cable); 12 with the scanner in the hub, the touch keyboard comes up for
-the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
+window, the tablet comes up with the shell and never shows Android's desktop; 10 carried
+to where no known Wi-Fi reaches (never the plant's own switched off, the tables work over it), seven taps in
+the top left corner open the PIN box over the page, and the Wi-Fi card joins a phone's hotspot;
+11 a restart with the scanner in the hub, and the scanner reads after it («Перезапустити USB» with the shell
+killed within its two seconds waits: the site has no such button yet and a release build closes adb);
+12 with the scanner in the hub, the touch keyboard comes up for the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
 taps over a working page, six scans, a minute without a touch: the box is gone and the next scan reaches
 the page (then the same with a scan into the Wi-Fi card, two minutes); and the PIN typed slowly on the
-touch keyboard, for longer than a minute: the box stays.
+touch keyboard, for longer than a minute: the box stays; 14 a long press on a word of the page, and each
+item of the menu that comes: does another app's screen open over the locked shell, and does «Back» return
+from it. 1.1.0 does not set `LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK`; the next APK tries it if a
+screen opens. Point 7 comes last in time: it takes the kiosk off.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -763,7 +767,7 @@ dark again by itself after the new version starts, then lit and locked at «on»
 checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, release = false)` names
 is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
-user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
+user`; S8 no `FATAL EXCEPTION` and no ANR for the package, but for the one race of Android's told below; S9 «Зняти кіоск» («Т-17a»): the order draws
 the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
@@ -787,11 +791,24 @@ found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-
 so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
 a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
 shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
-**Seen once and not explained**: run 34 (25.12.2026, API 34) had one `FATAL EXCEPTION` of the shell's
-new process in the middle of the silent update (S6); the shell came back by itself and S6 passed. The
-job's log kept only its first line, and 53 silent updates in a row on API 34 (run 36, 27 of them right
-after a reboot) did not repeat it. Since then a failing S8 prints each crash whole with what Android
-said of the package just before it: read that before anything is cured or the run is started again.
+**A crash that is Android's and not the shell's**: run 34 (25.12.2026, API 34) failed S8 with one
+`FATAL EXCEPTION` in the middle of the silent update (S6). Read from the run's logcat on 26.12.2026:
+the installer kills the shell, and because the shell is HOME, Android asks for it again at once, 26
+times in 0.7 s while the package is «currently frozen». The last of these starts got a process that
+still carried the old APK's path, already gone from the disk, so Android's own `handleBindApplication`
+fell with a `NullPointerException` on `Resources.getConfiguration()`: no class of ours was loaded, so
+no code of ours can guard against it. Android started the next process 36 ms later and the new version
+was on the glass 1.1 s after the crash. Android then also clears the package's preferred activities;
+the shell stays HOME, because the device owner's persistent preference is another list. The updater
+installs only while the screen is dark or the table is free, and `no_system_error_dialogs` hides
+Android's box, so nobody is stopped at work by it.
+53 silent updates in a row on API 34 (run 36) did not repeat it. Giving HOME away for the update is
+no cure: it shows Android's desktop, and Android 14 keeps old copies of the preference. So S8
+lets exactly this through, once a run (`replaced_home_race` in `smoke_stub.py`): the old path unknown to
+the class loader and refused as an asset path, the path the update had just replaced, that exception in
+`handleBindApplication` with none but Android's own frames; and then a new process from the new APK, on
+the glass within five seconds, with S6 green, which reads the version and HOME from the device. It prints
+«SEEN: Android's own race» and the crash whole. Anything else, or the same twice, is red and a defect to cure.
 
 ### The tablets' screens («Т-13»)
 
