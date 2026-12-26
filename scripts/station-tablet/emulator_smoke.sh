@@ -606,6 +606,19 @@ s11_left_alone() {
     type_pin || bad+="the right PIN did not open the Wi-Fi card before the dark: $(pin_tries); "
     dark_closes wifi_title 60
 }
+# Android 14 answers «is this package permitted» from one of two lists, by a flag Google turns from
+# afar. Turned under a kiosk that is on, the answer is no: the shell must set its rules again and
+# keep its lock, not take itself for a stray one.
+rules_set_again() { cat "$SMOKE_OUT"/logcat-*.txt | grep 'Android does not permit it: setting the rules again' > /dev/null; }
+s11_told_no() {
+    ((SMOKE_API == 34)) || return 0
+    adb_sh su 0 device_config put device_policy_manager enable_device_policy_engine false
+    wait_for 75 rules_set_again || bad+="told its own lock is not permitted, the shell did not set the rules again; "
+    locked_in_front || bad+="told its own lock is not permitted: lock task $(lock_state), in front: $(front_now); "
+    adb_sh su 0 device_config delete device_policy_manager enable_device_policy_engine > /dev/null
+    sleep 35
+}
+
 s11() {
     local bad="" since page_pid page_since
     since=$(device_clock)
@@ -632,6 +645,7 @@ s11() {
         else
             bad+="seven taps in the corner did not open the PIN box; "
         fi
+        s11_told_no
         locked_in_front || bad+="lock task $(lock_state), in front: $(front_now); "
         # The kiosk on, one process, past two of the shell's own looks at its lock (every 30 s).
         page_since=$((SECONDS - page_since))

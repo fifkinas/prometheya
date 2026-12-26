@@ -478,11 +478,20 @@ class KioskActivity : Activity() {
      * moment later; when a retire empties the allowlist in between, Android 14 neither lets the task
      * go nor lets anything else open, and only a restart of the tablet would end it. A page a person
      * pinned by hand is `PINNED`, not this, and stays.
+     *
+     * A kiosk that is on may hear «not permitted» too: Android 14 keeps two lists and a flag Google
+     * turns from afar says which one is read, and an enrolment over a stray lock may have set none.
+     * That lock is ours: the rules are set again and it stays.
      */
     fun leaveStrayLock() {
         val state = getSystemService(ActivityManager::class.java).lockTaskModeState
         if (state != ActivityManager.LOCK_TASK_MODE_LOCKED) return
         if (Policies.dpm(this).isLockTaskPermitted(packageName)) return
+        if (Policies.inForce(this)) {
+            Log.w(TAG, "our own lock task, and Android does not permit it: setting the rules again")
+            Policies.apply(this)
+            return
+        }
         Log.w(TAG, "in a lock task nobody permits: leaving it")
         leaveLockTask()
     }
