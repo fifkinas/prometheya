@@ -676,18 +676,6 @@ async def test_a_visible_actor_is_named_to_every_reader(db, make_worker):
 ADDRESS = f"petro@{DOMAIN}"
 
 
-@pytest.fixture
-def outbox(monkeypatch):
-    sent: list[tuple[str, str]] = []
-
-    async def record(chat_id, text, **kwargs):
-        sent.append((str(chat_id), text))
-        return True
-
-    monkeypatch.setattr(offboarding, "send_message", record)
-    return sent
-
-
 async def _an_hr_officer(make_worker, chat):
     return await make_worker("hr", tg_chat_id=chat, granted_permissions=["manage_accesses"])
 
@@ -725,7 +713,7 @@ async def test_the_morning_messages_leave_out_the_address_of_a_hidden_leaver(
 ):
     """The step's assignee and the keepers' summary, each below the gate and above it."""
     boss = await make_worker("super_admin", tg_chat_id="5100002")
-    officer = await _an_hr_officer(make_worker, "5100003")
+    await _an_hr_officer(make_worker, "5100003")
     keeper = await make_worker("sub_admin", tg_chat_id="5100004")
     _, leaver, _, _, steps = await _leaver_holding_a_mailbox(
         db, make_worker, email=ADDRESS, boss=boss
@@ -738,14 +726,14 @@ async def test_the_morning_messages_leave_out_the_address_of_a_hidden_leaver(
     counts = await offboarding.send_overdue_reminders(db, moment=now_kyiv() + timedelta(hours=36))
 
     assert (counts["assignees"], counts["summaries"]) == (2, 2), counts
-    to_keeper = [text for chat, text in outbox if chat == "5100004"]
-    to_officer = [text for chat, text in outbox if chat == "5100003"]
-    to_boss = [text for chat, text in outbox if chat == "5100002"]
+    to_keeper = [said for chat, said in outbox if chat == "5100004"]
+    to_officer = [said for chat, said in outbox if chat == "5100003"]
+    to_boss = [said for chat, said in outbox if chat == "5100002"]
     assert (len(to_keeper), len(to_officer)) == (1, 1)
-    for text in (*to_keeper, *to_officer):
-        assert "Призупинити акаунт Google" in text
-        assert (ADDRESS in text) is not hidden
-    assert any(ADDRESS in text for text in to_boss), "rank 5 reads the address as before"
+    for said in (*to_keeper, *to_officer):
+        assert "Призупинити акаунт Google" in said
+        assert (ADDRESS in said) is not hidden
+    assert any(ADDRESS in said for said in to_boss), "rank 5 reads the address as before"
 
 
 @pytest.mark.db
