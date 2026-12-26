@@ -200,6 +200,28 @@ async def test_the_similar_read_answers_while_typing(client, make_worker, auth_c
     assert itself.json()["data"]["matches"] == []
 
 
+async def test_a_hidden_card_cannot_be_asked_about_by_its_own_id(client, make_worker, auth_cookie):
+    """«Ж-15c»: the one id whose answer changes is the id of the hidden person."""
+    officer = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead")
+    surname = _surname()
+    hidden = await make_worker(full_name=f"{surname} Таємний", is_hidden=True)
+
+    async def asked(reader, exclude_id: int) -> dict:
+        res = await client.get(
+            SIMILAR,
+            params={"name": f"{surname} Таємний", "exclude_id": exclude_id},
+            headers=auth_cookie(reader),
+        )
+        assert res.status_code == 200, res.text
+        return res.json()["data"]
+
+    assert (await asked(officer, 2_000_000_001))["any"] is True
+    assert await asked(officer, hidden.id) == await asked(officer, 2_000_000_001)
+    # Whoever may open the card renames it, and it does not match itself.
+    assert (await asked(lead, hidden.id))["any"] is False
+
+
 async def test_the_similar_read_is_refused_to_somebody_who_may_not_register(
     client, make_worker, auth_cookie
 ):
