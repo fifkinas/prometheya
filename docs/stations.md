@@ -771,7 +771,10 @@ user`; S8 no `FATAL EXCEPTION` and no ANR for the package, but for the one race 
 the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
-is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
+is written, the process killed, and the next start finishes it and leaves the lock task, three times over
+(a fresh start is locked by Android and told so a moment later: a retire finished in between left the tablet
+locked with no owner in run 40, 26.12.2026; the shell looks again after a second and every 30 s,
+`leaveStrayLock`); S10 door 1's window («Т-14f»): out of
 the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
 after the end all of it back, also when the shell's process was killed inside the window; the shell killed
 after the window comes back by itself, locked; `adb reboot`
