@@ -37,6 +37,7 @@ from core.permissions import Permission
 from core.role_registry import get_role
 from core.route import FULL_ROUTE, Route, stage_word
 from core.security import permissions_for
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -1021,9 +1022,9 @@ async def archive_order(db: AsyncSession, order_id: int, actor: Worker) -> Produ
         raise ConflictError("В архів кладуть закрите або скасоване замовлення")
     if order.archived_at is not None:
         when = to_kyiv(order.archived_at).strftime("%d.%m.%Y о %H:%M")
-        raise ConflictError(
-            f"Замовлення вже в архіві: {order.archived_by_name or 'хтось інший'}, {when}"
-        )
+        mask = await stealth_mask(db, actor)
+        first = mask.author(order.archived_by_name, order.archived_by_id) or "хтось інший"
+        raise ConflictError(f"Замовлення вже в архіві: {first}, {when}")
     order.archived_at = now_kyiv()
     order.archived_by_id = actor.id
     order.archived_by_name = actor.full_name
@@ -1306,8 +1307,9 @@ async def void_shipment(
     if row is None:
         raise NotFoundError("Відправку не знайдено - оновіть сторінку замовлення")
     if row.voided_at is not None:
+        first = (await stealth_mask(db, actor)).author(row.voided_by_name, row.voided_by_id)
         raise ConflictError(
-            f"Цю відправку вже скасовано - {row.voided_by_name or 'хтось інший'}, "
+            f"Цю відправку вже скасовано - {first or 'хтось інший'}, "
             f"{day_words(to_kyiv(row.voided_at).date())}"
         )
     row.voided_at = now_kyiv()

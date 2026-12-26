@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequireAnyPermission, RequirePermission
+from core.stealth import authors_for
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
@@ -172,12 +173,10 @@ async def list_orders(
     «ЗВ-9»: `archived` is the archive of both closed statuses; the search, the
     period and the page are the three closed lists', the orders in work are
     always answered whole."""
-    return {
-        "status": "success",
-        "data": await order_reads.list_orders(
-            db, status, q=q, date_from=date_from, date_to=date_to, limit=limit, offset=offset
-        ),
-    }
+    orders = await order_reads.list_orders(
+        db, status, q=q, date_from=date_from, date_to=date_to, limit=limit, offset=offset
+    )
+    return {"status": "success", "data": await authors_for(db, current_user, orders)}
 
 
 @router.get("/counts", dependencies=[_orders_read])

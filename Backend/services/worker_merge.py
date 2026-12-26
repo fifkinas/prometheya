@@ -709,7 +709,7 @@ class RulePlan:
     clashes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     # PAIRS: (who, when) of the mark that says these two cards are two people.
-    pair_marks: list[tuple[str, str]] = field(default_factory=list)
+    pair_marks: list[tuple[str, int | None, str]] = field(default_factory=list)
     # DERIVED: the days rebuilt for the kept card after the move.
     days: list[date] = field(default_factory=list)
 
@@ -765,10 +765,10 @@ class MergePlan:
         """
         read_as = {
             PAIR_WARNING.format(who=who, when=when): PAIR_WARNING.format(
-                who=mask.author(who), when=when
+                who=mask.author(who, marker_id), when=when
             )
             for rule in self.rules
-            for who, when in rule.pair_marks
+            for who, marker_id, when in rule.pair_marks
         }
         return [read_as.get(warning, warning) for warning in self.warnings]
 
@@ -933,7 +933,13 @@ async def _plan_pairs(db: AsyncSession, plan: RulePlan, removed_id: int, kept_id
     other = pairs.worker_b_id if own is pairs.worker_a_id else pairs.worker_a_id
     rows = (
         await db.execute(
-            select(pairs.id, other.label("other"), pairs.created_by_name, pairs.created_at)
+            select(
+                pairs.id,
+                other.label("other"),
+                pairs.created_by_id,
+                pairs.created_by_name,
+                pairs.created_at,
+            )
             .where(own == removed_id)
             .order_by(pairs.id)
         )
@@ -943,7 +949,7 @@ async def _plan_pairs(db: AsyncSession, plan: RulePlan, removed_id: int, kept_id
         if row.other == kept_id:
             when = row.created_at.strftime("%d.%m.%Y") if row.created_at else "дата невідома"
             who = row.created_by_name or "хтось"
-            plan.pair_marks.append((who, when))
+            plan.pair_marks.append((who, row.created_by_id, when))
             plan.warnings.append(PAIR_WARNING.format(who=who, when=when))
             plan.aside.append((row.id,))
             continue

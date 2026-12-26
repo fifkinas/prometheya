@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.permissions import Permission
 from core.role_registry import SUPERVISOR_RANK, refresh_roles, role_rank
+from core.stealth import copied_name
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import AdminActionLog, PostDeletionRequest, Specialization, Worker
 from services.admin_posts import (
@@ -58,7 +59,7 @@ def _row(req: PostDeletionRequest) -> dict[str, Any]:
         "id": req.id,
         "spec_code": req.spec_code,
         "spec_label": req.spec_label,
-        "requested_by_name": req.requested_by_name,
+        "requested_by_name": copied_name(req.requested_by_name, req.requested_by_id),
         "reason": req.reason,
         "status": req.status,
         "created_at": to_kyiv(req.created_at).isoformat() if req.created_at else None,

@@ -39,6 +39,7 @@ from core.errors import ConflictError, DomainError, NotFoundError, ValidationErr
 from core.glb import GlbError, GlbJsonTooLargeError, read_glb_json
 from core.logger import logger
 from core.redis_client import redis_client
+from core.stealth import copied_name
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, CatalogMedia, CatalogMediaJob, Worker
 from services import catalog_media_service as media
@@ -420,7 +421,7 @@ def job_view(job: CatalogMediaJob) -> dict[str, Any]:
         "finished_at": _iso(job.finished_at),
         "attempts": job.attempts,
         "report": job.report,
-        "uploaded_by_name": job.uploaded_by_name,
+        "uploaded_by_name": copied_name(job.uploaded_by_name, job.uploaded_by_id),
         "size_out": job.byte_size,
         "sha256": job.sha256,
         # The cache key the preview appends as `?v=`, the live file's idiom.

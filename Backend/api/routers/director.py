@@ -2120,7 +2120,7 @@ async def get_battery_details(
     a string and break the zod schema on the other end (invariant 5).
     """
     data = await director_batteries.get_battery_details(db, battery_id)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.get("/batteries/{battery_id}/norms")
@@ -2137,7 +2137,7 @@ async def get_battery_norms(
     """
     await director_batteries.load_card(db, battery_id)
     data = await battery_norms.card_norms(db, battery_id)
-    return {"status": "success", "data": data}
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.get("/weight-units")

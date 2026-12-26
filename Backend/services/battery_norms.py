@@ -62,6 +62,7 @@ from core.errors import ForbiddenError, ValidationError
 from core.norms import NORM_TASKS, NormedTask
 from core.permissions import Permission
 from core.security import permissions_for
+from core.stealth import copied_name
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryNorm, Worker
 
@@ -316,7 +317,7 @@ async def history(db: AsyncSession, battery_id: int) -> list[dict[str, Any]]:
             "norm": row.norm,
             "valid_from": _from_text(row.valid_from),
             "set_at": row.set_at.isoformat(),
-            "set_by_name": row.set_by_name,
+            "set_by_name": copied_name(row.set_by_name, row.set_by_id),
             "note": row.note,
         }
         for row in rows

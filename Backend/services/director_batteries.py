@@ -38,6 +38,7 @@ from core.norms import NormedTask
 from core.permissions import Permission
 from core.printer_registry import printer_for_kind
 from core.security import permissions_for
+from core.stealth import copied_name
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -888,7 +889,7 @@ async def get_battery_details(db: AsyncSession, battery_id: int) -> dict:
                 "old_name": row.old_name,
                 "new_name": row.new_name,
                 "renamed_at": row.renamed_at,
-                "renamed_by_name": row.renamed_by_name,
+                "renamed_by_name": copied_name(row.renamed_by_name, row.renamed_by_id),
             }
             for row in renames.scalars().all()
         ],

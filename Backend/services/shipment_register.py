@@ -48,7 +48,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
-from core.stealth import NO_MASK, StealthMask
+from core.stealth import NO_MASK, StealthMask, copied_name, mask_authors
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
@@ -118,13 +118,14 @@ def _on_truck(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
-def text_word(word: str, unnamed: tuple[str, ...] = ()) -> ColumnElement[bool]:
+def text_word(word: str, mask: StealthMask = NO_MASK) -> ColumnElement[bool]:
     """Any of the truck's texts holds the word; `%` and `_` are the characters themselves.
 
-    `unnamed` are the people the reader reads as «приховано»: who shipped is not
-    searched where it was one of them, or the count under the search would
-    answer the name the row leaves out («Ж-15c»).
+    Who shipped is not searched where the reader reads «приховано» instead, by
+    the id or by the name (`StealthMask.author`): the count under the search
+    would answer the name the row leaves out («Ж-15c»).
     """
+    shipper = ProductionOrderShipment.shipped_by_id
 
     def holds(column: Any) -> ColumnElement[bool]:
         found: ColumnElement[bool] = column.icontains(word, autoescape=True)
@@ -153,7 +154,8 @@ def text_word(word: str, unnamed: tuple[str, ...] = ()) -> ColumnElement[bool]:
             or_(
                 and_(
                     holds(ProductionOrderShipment.shipped_by_name),
-                    func.btrim(ProductionOrderShipment.shipped_by_name).not_in(unnamed),
+                    func.btrim(ProductionOrderShipment.shipped_by_name).not_in(mask.names),
+                    or_(shipper.is_(None), shipper.not_in(mask.ids)),
                 ),
                 holds(ProductionOrderShipment.note),
             )
@@ -189,7 +191,7 @@ def _where(
     date_from: date | None,
     date_to: date | None,
     waybill: WaybillFilter,
-    unnamed: tuple[str, ...] = (),
+    mask: StealthMask = NO_MASK,
 ) -> list[ColumnElement[bool]]:
     """The one WHERE the page and the summary both read."""
     found: list[ColumnElement[bool]] = []
@@ -199,7 +201,7 @@ def _where(
         found.append(ProductionOrderTruck.sent_at < start_of_day_kyiv(date_to + timedelta(days=1)))
     for word in words:
         day = date_word(word)
-        found.append(day if day is not None else text_word(word, unnamed))
+        found.append(day if day is not None else text_word(word, mask))
     if waybill == "with":
         found.append(_has_paper())
     elif waybill == "without":
@@ -334,7 +336,7 @@ def _truck_row(
                 {
                     **line,
                     "voided_at": _iso(shipment.voided_at),
-                    "voided_by_name": shipment.voided_by_name,
+                    "voided_by_name": copied_name(shipment.voided_by_name, shipment.voided_by_id),
                     "void_reason": shipment.void_reason,
                 }
             )
@@ -343,7 +345,9 @@ def _truck_row(
         "id": truck.id,
         "number": truck.number,
         "sent_at": _iso(truck.sent_at),
-        "sent_by_name": first.shipped_by_name if first is not None else "",
+        "sent_by_name": (
+            copied_name(first.shipped_by_name, first.shipped_by_id) if first is not None else ""
+        ),
         "note": first.note if first is not None else None,
         "waybill_number": truck.waybill_number,
         "scans": len(scans),
@@ -383,7 +387,7 @@ async def register(
     if period_default:
         # Today and the days before it, `DEFAULT_DAYS` in all.
         date_from = today_kyiv() - timedelta(days=DEFAULT_DAYS - 1)
-    where = _where(words, date_from, date_to, waybill, mask.names)
+    where = _where(words, date_from, date_to, waybill, mask)
 
     page = (
         select(ProductionOrderTruck, ProductionOrder)
@@ -406,10 +410,13 @@ async def register(
     scans = await _scans_of(db, ids)
     last = shown[-1][0] if len(found) > size else None
     return {
-        "trucks": [
-            _truck_row(truck, order, rows.get(truck.id, []), scans.get(truck.id, []))
-            for truck, order in shown
-        ],
+        "trucks": mask_authors(
+            [
+                _truck_row(truck, order, rows.get(truck.id, []), scans.get(truck.id, []))
+                for truck, order in shown
+            ],
+            mask,
+        ),
         "summary": await _summary(db, where),
         "next_cursor": encode_cursor(last.sent_at, last.id) if last is not None else None,
         "period_default": period_default,
