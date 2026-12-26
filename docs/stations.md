@@ -737,14 +737,18 @@ ten-minute window, what the location switch and «Точність геолок�
 its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
 and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
 shell inside the window and returns to it after the end; 9 restarted from the power menu inside the
-window, the tablet comes up with the shell and never shows Android's desktop; 10 with the router's Wi-Fi
-off, seven taps in the top left corner open the PIN box over the page, and the Wi-Fi card joins a network;
-11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start
-(adb over Wi-Fi, the restart cuts a cable); 12 with the scanner in the hub, the touch keyboard comes up for
-the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
+window, the tablet comes up with the shell and never shows Android's desktop; 10 carried
+to where no known Wi-Fi reaches (never the plant's own switched off, the tables work over it), seven taps in
+the top left corner open the PIN box over the page, and the Wi-Fi card joins a phone's hotspot;
+11 a restart with the scanner in the hub, and the scanner reads after it («Перезапустити USB» with the shell
+killed within its two seconds waits: the site has no such button yet and a release build closes adb);
+12 with the scanner in the hub, the touch keyboard comes up for the PIN box and the PIN can be typed (`install.md` step 5 switches it on by hand, the shell cannot); 13 seven
 taps over a working page, six scans, a minute without a touch: the box is gone and the next scan reaches
 the page (then the same with a scan into the Wi-Fi card, two minutes); and the PIN typed slowly on the
-touch keyboard, for longer than a minute: the box stays.
+touch keyboard, for longer than a minute: the box stays; 14 a long press on a word of the page, and each
+item of the menu that comes: does another app's screen open over the locked shell, and does «Back» return
+from it. 1.1.0 does not set `LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK`; the next APK tries it if a
+screen opens. Point 7 comes last in time: it takes the kiosk off.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
