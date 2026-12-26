@@ -253,7 +253,16 @@ record() {
     RESULT[$1]=$2
     DETAIL[$1]=$3
     log "$1 $2 -- $3"
+    local now
+    now=$(stray_locks)
+    STRAY+="$1 $((now - STRAY_SEEN)), "
+    STRAY_SEEN=$now
 }
+
+# How many times so far the shell left a lock nobody permits (`leaveStrayLock`). Only a retire cut
+# short may need that: s9 fails on one before its first cut, and the summary counts them by check.
+STRAY="" STRAY_SEEN=0
+stray_locks() { cat "$SMOKE_OUT"/logcat-*.txt | grep -c 'in a lock task nobody permits: leaving it'; }
 NOT_PROVABLE=()
 
 dump() { adb_sh dumpsys "$1" > "$SMOKE_OUT/dumpsys-$1-$2.txt"; }
@@ -598,7 +607,7 @@ s11_left_alone() {
     dark_closes wifi_title 60
 }
 s11() {
-    local bad="" since
+    local bad="" since page_pid page_since
     since=$(device_clock)
     control "{\"keep_page\": true, \"pin\": \"$SMOKE_PIN\"}"
     kill_shell || bad+="the shell's process was not killed; "
@@ -614,6 +623,7 @@ s11() {
         sleep 1
         wait_for 30 started_again || bad+="the shell did not start again without the server; "
         wait_for 60 reading_quiet offline || bad+="no page from the cache without the server: $(reading offline); "
+        page_pid=$(adb_sh pidof "$PKG") page_since=$SECONDS
         wait_for 30 not_on_screen offline_title || bad+="the «no server» card is up, so this proves nothing of the corner; "
         if wait_for 60 seven_taps; then
             wait_for 10 not_on_screen offline_title || bad+="the PIN box over a loaded page speaks of a lost server; "
@@ -623,6 +633,11 @@ s11() {
             bad+="seven taps in the corner did not open the PIN box; "
         fi
         locked_in_front || bad+="lock task $(lock_state), in front: $(front_now); "
+        # The kiosk on, one process, past two of the shell's own looks at its lock (every 30 s).
+        page_since=$((SECONDS - page_since))
+        ((page_since >= 65)) || bad+="only ${page_since} s with the kiosk on; "
+        [[ -n "$page_pid" && "$(adb_sh pidof "$PKG")" == "$page_pid" ]] || bad+="not one process all along; "
+        (($(stray_locks) == 0)) || bad+="the shell left the lock of a kiosk that is on; "
         control '{"down": false}'
     else
         bad+="the shell never loaded the page to keep: $(reading kept); "
@@ -630,7 +645,7 @@ s11() {
     control '{"keep_page": false, "pin": null}'
     dump activity s11
     if [[ -z "$bad" ]]; then
-        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it; six scans into it and an empty PIN counted nothing, a wrong PIN counted; «Скасувати», a minute alone, a dark screen, and two minutes alone on the Wi-Fi card each gave the page back, and a digit typed then reached it"
+        record S11 PASS "$(reading offline); seven taps in the corner opened the service PIN over it; six scans into it and an empty PIN counted nothing, a wrong PIN counted; «Скасувати», a minute alone, a dark screen, and two minutes alone on the Wi-Fi card each gave the page back, and a digit typed then reached it; one process and locked after ${page_since} s, a stray lock let go: 0x"
     else
         record S11 FAIL "$bad"
         shell_story "$since"
@@ -693,7 +708,7 @@ cut_retire() {
 # P-234 A2: «Зняти кіоск». First by the hand on the card, whole; then with the process
 # killed right after the mark was written, and the next start must finish it.
 s9() {
-    local bad="" since stray=0
+    local bad="" since
     since=$(device_clock)
     place_granted || bad+="the location permission was not held before the retire; "
     [[ "$(location_mode)" != "0" ]] || bad+="location was off before the retire; "
@@ -718,14 +733,15 @@ s9() {
     log "after Home: the process $(adb_sh pidof "$PKG" | grep . || echo ended)"
     dump package s9
 
+    # Everything until here ran with the kiosk on, in a door, or whole in its retire.
+    (($(stray_locks) == 0)) || bad+="the shell left its lock $(stray_locks)x before any retire was cut short; "
     local cut
     for ((cut = 1; cut <= SMOKE_CUTS; cut++)); do cut_retire "$cut" || break; done
     cat "$SMOKE_OUT"/logcat-*.txt | grep 'an unfinished retire: still the owner false' > /dev/null \
         || bad+="logcat has no word of the unfinished retire; "
-    stray=$(cat "$SMOKE_OUT"/logcat-*.txt | grep -c 'in a lock task nobody permits: leaving it')
     dump activity s9
     if [[ -z "$bad" ]]; then
-        record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start, $SMOKE_CUTS of $SMOKE_CUTS, unlocked each time (a stray lock let go: ${stray}x)"
+        record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start, $SMOKE_CUTS of $SMOKE_CUTS, unlocked each time (a stray lock let go: $(stray_locks)x, before the cuts 0x)"
     else
         record S9 FAIL "$bad"
         shell_story "$since"
@@ -813,6 +829,8 @@ run() {
             echo "| $check | ${RESULT[$check]:-FAIL} | ${DETAIL[$check]:-not run} |"
         done
         echo ""
+        echo "Stray locks let go, by check: ${STRAY%, }"
+        echo ""
         for line in "${NOT_PROVABLE[@]}"; do echo "NOT PROVABLE HERE: $line"; echo ""; done
     } > "$SMOKE_OUT/summary.md"
     [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && cat "$SMOKE_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -823,6 +841,7 @@ run() {
         printf '%s %s  %s\n' "$check" "${RESULT[$check]:-FAIL}" "${DETAIL[$check]:-not run}"
         [[ "${RESULT[$check]:-FAIL}" == "PASS" ]] || failed=1
     done
+    echo "stray locks let go, by check: ${STRAY%, }"
     for line in "${NOT_PROVABLE[@]}"; do echo "NOT PROVABLE HERE: $line"; done
     exit "$failed"
 }

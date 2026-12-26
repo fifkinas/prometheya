@@ -774,7 +774,12 @@ Home has left the shell, no location permission; then the tablet is enrolled aga
 is written, the process killed, and the next start finishes it and leaves the lock task, three times over
 (a fresh start is locked by Android and told so a moment later: a retire finished in between left the tablet
 locked with no owner in run 40, 26.12.2026; the shell looks again after a second and every 30 s,
-`leaveStrayLock`); S10 door 1's window («Т-14f»): out of
+`leaveStrayLock`). **That stuck lock was never met again**, by chance or by force, so nobody has seen the
+cure work on one: the cause is read in Android 14's `LockTaskController` and fits run 40's log, and 67
+retires cut short with the cure in place (runs 41 to 48) all ended unlocked. S9 stays strict: the next stuck lock turns the
+run red. The line «in a lock task nobody permits: leaving it» is counted by check, and must be zero until
+the first cut: a kiosk that is on never leaves its lock this way (S11 holds it on for minutes, past two of
+those looks); S10 door 1's window («Т-14f»): out of
 the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
 after the end all of it back, also when the shell's process was killed inside the window; the shell killed
 after the window comes back by itself, locked; `adb reboot`
@@ -783,7 +788,7 @@ never started; S11 door 2 over a loaded page (A13-1): the stub lets the browser 
 answering, the shell started again shows the page with no server and no card, seven taps in the corner
 open the PIN box; six scans with Enter and an empty PIN count no try, a wrong PIN counts one; «Скасувати», a
 minute alone, two minutes alone on the Wi-Fi card behind the right PIN, and a dark screen over either each
-give the page back, and a digit typed then reaches it (the plant's page comes from a service worker, which
+give the page back, and a digit typed then reaches it, in one process and locked all along (the plant's page comes from a service worker, which
 `http://10.0.2.2`, no secure context, cannot have). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
