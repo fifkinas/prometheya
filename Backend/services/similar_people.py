@@ -35,7 +35,7 @@ from sqlalchemy.orm import load_only
 from core.errors import ConflictError
 from core.person_match import Similarity, similarity, surname_key, tokens
 from core.schemas import post_label
-from core.stealth import stealth_mask
+from core.stealth import is_unknown_to, stealth_mask
 from core.timeutils import to_kyiv
 from database.models import AdminActionLog, Worker, WorkerDistinctPair, WorkerJournalEntry
 from services import worker_journal
@@ -93,7 +93,8 @@ async def find_similar(
     «посада → прізвище → id» (invariant 28) — how alike a name is never
     sorts a list.
     `exclude_id` is the card being renamed, which would otherwise match
-    itself.
+    itself. The id of a card the viewer does not know excludes nobody, or one
+    id in the plant would answer otherwise than all the rest («Ж-15c»).
 
     `viewer` is who reads the answer, and it is required so that no caller
     can forget it: the «Додав(ла)» line names the registrar, and a hidden
@@ -127,7 +128,7 @@ async def find_similar(
         )
         found: list[tuple[Worker, Similarity]] = []
         for card in cards:
-            if exclude_id is not None and card.id == exclude_id:
+            if card.id == exclude_id and not is_unknown_to(viewer, card):
                 continue
             kind = similarity(full_name, str(card.full_name or ""))
             if kind is not None:

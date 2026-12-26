@@ -22,7 +22,7 @@ from core.errors import NotFoundError
 from core.permissions import Permission
 from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission
-from core.stealth import is_masked_for
+from core.stealth import authors_for, is_masked_for
 from database.config import get_db
 from database.models import PrintAgent, Worker, WorkerDevice
 from services import (
@@ -241,7 +241,10 @@ async def get_tablet_screens(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
 ) -> dict:
     """The block «Екрани планшетів»: the plan, the state in words, who can be reached."""
-    return {"status": "success", "data": await tablet_screen.read(db)}
+    return {
+        "status": "success",
+        "data": await authors_for(db, current_user, await tablet_screen.read(db)),
+    }
 
 
 @router.put("/devices/tablets/screens", dependencies=[_devices_write])

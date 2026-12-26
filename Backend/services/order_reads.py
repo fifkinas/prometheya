@@ -28,7 +28,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.route import FULL_ROUTE, KINDS, Route, stage_word
 from core.security import permissions_for
-from core.stealth import stealth_mask
+from core.stealth import copied_name, mask_authors, stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryCell,
@@ -244,7 +244,7 @@ def _order_view(
         "status": order.status,
         "customer": order.customer,
         "external_number": order.external_number,
-        "placed_by_name": order.placed_by_name,
+        "placed_by_name": copied_name(order.placed_by_name, order.placed_by_id),
         "placed_at": _iso(order.placed_at),
         "due_date": _iso(order.due_date),
         "note": order.note,
@@ -264,7 +264,7 @@ def _order_view(
             if order.closed_short and i["remaining"] > 0
         ],
         "archived_at": _iso(order.archived_at),
-        "archived_by_name": order.archived_by_name,
+        "archived_by_name": copied_name(order.archived_by_name, order.archived_by_id),
         "stock_status": order.stock_status,
         "shortage_note": order.shortage_note,
         "shortage_eta": _iso(order.shortage_eta),
@@ -488,7 +488,7 @@ def _revision_lines(changes: list[dict[str, Any]]) -> list[str]:
 def _revision_view(rev: ProductionOrderRevision) -> dict[str, Any]:
     return {
         "revision": rev.revision,
-        "changed_by_name": rev.changed_by_name,
+        "changed_by_name": copied_name(rev.changed_by_name, rev.changed_by_id),
         "changed_at": _iso(rev.changed_at),
         "changes": rev.changes or [],
         "lines": _revision_lines(rev.changes or []),
@@ -574,10 +574,10 @@ def shipment_view(
         "article": names.get(row.item_id, f"#{row.item_id}"),
         "quantity": row.quantity,
         "shipped_at": _iso(row.shipped_at),
-        "shipped_by_name": row.shipped_by_name,
+        "shipped_by_name": copied_name(row.shipped_by_name, row.shipped_by_id),
         "note": row.note,
         "voided_at": _iso(row.voided_at),
-        "voided_by_name": row.voided_by_name,
+        "voided_by_name": copied_name(row.voided_by_name, row.voided_by_id),
         "void_reason": row.void_reason,
     }
 
@@ -718,15 +718,14 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     # «Хто робив» names the plant's people and their tempo: the plant reads it
     # (VIEW_PRODUCTION), the partner in Dnipro reads the counts and the date.
     # Below the stealth gate a hidden person reads «приховано» (M2-21a, F20).
+    mask = await stealth_mask(db, viewer)
     view["people"] = (
-        masked_people(
-            await productivity.people(db, *_order_span(order), order_id=order.id),
-            await stealth_mask(db, viewer),
-        )
+        masked_people(await productivity.people(db, *_order_span(order), order_id=order.id), mask)
         if Permission.VIEW_PRODUCTION in permissions_for(viewer)
         else None
     )
-    return view
+    masked: dict[str, Any] = mask_authors(view, mask)
+    return masked
 
 
 # «ЗВ-2»: the packs behind one article line of the board, a page at a time.

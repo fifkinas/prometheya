@@ -1061,6 +1061,26 @@ class Seed:
                 note="",
             )
         )
+        await self.add(
+            "archived_order_id",
+            ProductionOrder(
+                order_number="WALK-3",
+                external_number="WALK-3",
+                customer="Замовник",
+                status="cancelled",
+                placed_by_id=scribe["id"],
+                placed_by_name=SCRIBE,
+                placed_at=self.now,
+                cancelled_at=self.now,
+                cancelled_by_name=SCRIBE,
+                cancel_reason="Помилка",
+                cancel_kind="mistake",
+                archived_at=self.now,
+                archived_by_id=scribe["id"],
+                archived_by_name=SCRIBE,
+                note="",
+            ),
+        )
         item = await self.add(
             "item_id",
             ProductionOrderItem(
@@ -1307,7 +1327,10 @@ class Seed:
         await self.db.execute(
             pg_insert(TabletScreenSettings)
             .values(id=1, updated_by_id=self.person("scribe"), updated_by_name=SCRIBE)
-            .on_conflict_do_update(index_elements=["id"], set_={"updated_by_name": SCRIBE})
+            .on_conflict_do_update(
+                index_elements=["id"],
+                set_={"updated_by_id": self.person("scribe"), "updated_by_name": SCRIBE},
+            )
         )
 
     # -- the journals -------------------------------------------------------

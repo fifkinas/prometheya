@@ -1146,7 +1146,8 @@ async def list_post_requests(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     """«Запросити видалення» («Р-16»): what is open, and what was answered lately."""
-    return {"status": "success", "data": await post_requests.list_requests(db)}
+    data = await post_requests.list_requests(db)
+    return {"status": "success", "data": await authors_for(db, current_user, data)}
 
 
 @router.post("/specializations/{spec_id}/deletion-request", status_code=201)
@@ -1162,7 +1163,7 @@ async def request_post_deletion(
         db, spec_id, reason=data.reason, actor=current_user, background_tasks=background_tasks
     )
     await manager.notify_dashboard("post_requests")
-    return {"status": "success", "data": row}
+    return {"status": "success", "data": await authors_for(db, current_user, row)}
 
 
 @router.post("/post-requests/{request_id}/decide")
@@ -1183,7 +1184,7 @@ async def decide_post_request(
         background_tasks=background_tasks,
     )
     await manager.notify_dashboard("post_requests")
-    return {"status": "success", "data": row}
+    return {"status": "success", "data": await authors_for(db, current_user, row)}
 
 
 @router.get("/specializations/{spec_id}/permissions")

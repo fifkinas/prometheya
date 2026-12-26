@@ -255,7 +255,14 @@ export function computeHall(
     items = listOf(items);
     workplaces = listOf(workplaces);
     const names = new Map(listOf(workers).map((w) => [w.id, w.full_name]));
-    const seatedIds = new Set(workplaces.flatMap((w) => (w.binding ? [w.binding.worker_id] : [])));
+    // A masked sitter has no id to match («Ж-15c»). No planned person is lost by
+    // it: the plan and the names of the hidden open at the same rank, so a
+    // reader who gets a null here has no plan to compare with.
+    const seatedIds = new Set(
+        workplaces.flatMap((w) =>
+            w.binding && w.binding.worker_id !== null ? [w.binding.worker_id] : [],
+        ),
+    );
     const doorAt = new Map(
         listOf(door?.rows).flatMap((row) =>
             row.presence ? [[row.worker_id, row.presence.first_in] as const] : [],

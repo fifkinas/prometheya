@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
 from core.logger import logger
+from core.stealth import copied_name
 from core.timeutils import KYIV_TZ, as_aware, now_kyiv
 from database.models import AdminActionLog, StationTablet, TabletScreenSettings, Worker, Workplace
 
@@ -73,6 +74,7 @@ class ScreenSettings:
     weekdays: int = DEFAULT_WEEKDAYS
     override: str | None = None
     override_until: datetime | None = None
+    updated_by_id: int | None = None
     updated_by_name: str | None = None
     updated_at: datetime | None = None
 
@@ -293,6 +295,7 @@ def _from_row(row: TabletScreenSettings | None) -> ScreenSettings:
         weekdays=row.weekdays,
         override=row.override,
         override_until=row.override_until,
+        updated_by_id=row.updated_by_id,
         updated_by_name=row.updated_by_name,
         updated_at=row.updated_at,
     )
@@ -422,7 +425,7 @@ async def read(db: AsyncSession, now: datetime | None = None) -> dict:
         "line": state_line(settings, now),
         # The question before «Вимкнути всі екрани» is asked only in working hours.
         "working_now": settings.by_schedule and scheduled == WANT_ON,
-        "updated_by_name": settings.updated_by_name,
+        "updated_by_name": copied_name(settings.updated_by_name, settings.updated_by_id),
         "updated_at": settings.updated_at,
         "reach": await reach(db, now),
     }

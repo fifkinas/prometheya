@@ -945,7 +945,8 @@ async def resolve_promotion(
             select(TraineePromotion).where(TraineePromotion.id == promotion_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if promotion is None or (await stealth_mask(db, actor)).hides(promotion.worker_id):
+    mask = await stealth_mask(db, actor)
+    if promotion is None or mask.hides(promotion.worker_id):
         raise NotFoundError("Запис про стажування не знайдено")
     # Locked above, so the second of two foremen pressing at the same moment
     # waits here and then reads the first one's answer instead of both writing.
@@ -958,7 +959,8 @@ async def resolve_promotion(
             already = _extended_label(promotion.extended_days or 0)
         else:
             already = post_label(promotion.chosen_spec or "")
-        raise ConflictError(f"Це вже вирішив(ла) {promotion.resolved_by_name}: «{already}»")
+        first = mask.author(promotion.resolved_by_name, promotion.resolved_by_id)
+        raise ConflictError(f"Це вже вирішив(ла) {first}: «{already}»")
 
     if outcome == OUTCOME_EXTENDED:
         days, reason = _clean_extension(extended_days, extension_reason)

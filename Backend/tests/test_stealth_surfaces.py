@@ -6,9 +6,11 @@ at a table: the station screen, the phone's table view, the cabinet's table
 list, the bind refusals and, since «Ж-15c» (24.12.2026), the panel's table list
 and seat answers, a scan's answer and the table's last scan name him to nobody
 but himself and a supervisor.
-`worker_id` stays on every surface, because the phone recognises its own seat
-by it («И-6h»), and no payroll number comes back anywhere. The single-table
-read is counted per person: 240 per ten minutes, the 241st is refused.
+Masked, he has no `worker_id` either (step B, 26.12.2026): the sitting is told
+apart by `seat_id`, and the phone recognises its own seat by the id because
+nobody is masked for himself («И-6h»). No payroll number comes back anywhere.
+The single-table read is counted per person: 240 per ten minutes, the 241st is
+refused.
 """
 
 import uuid
@@ -81,8 +83,10 @@ async def seated(db, make_worker, state: str, **kwargs):
     return holder, table
 
 
-def assert_masked(person: dict, holder) -> None:
-    assert person["worker_id"] == holder.id
+def assert_masked(person: dict) -> None:
+    assert person["worker_id"] is None
+    # Null is not «the table is free»: the sitting has a key of its own.
+    assert person["seat_id"] is not None
     assert person["full_name"] == HIDDEN_NAME
     assert person.get("post_label") is None
     assert person.get("photo_version") is None
@@ -113,14 +117,15 @@ async def test_the_stealth_module_masks_for_strangers_only(make_worker):
     assert not is_masked_for(stranger, plain) and not is_masked_for(None, plain)
 
     assert mask_person(stranger, hidden, photo_version=3) == {
-        "worker_id": hidden.id,
+        "worker_id": None,
         "full_name": HIDDEN_NAME,
         "post_label": None,
         "photo_version": None,
     }
     named = mask_person(lead, hidden, photo_version=3)
-    assert named["full_name"] == hidden.full_name
+    assert (named["worker_id"], named["full_name"]) == (hidden.id, hidden.full_name)
     assert named["post_label"] and named["photo_version"] == 3
+    assert mask_person(hidden, hidden)["worker_id"] == hidden.id
 
 
 def test_the_old_names_are_the_stealth_module_s():
@@ -140,11 +145,11 @@ def test_the_old_names_are_the_stealth_module_s():
 
 @pytest.mark.parametrize("state", STATES)
 async def test_the_station_screen_masks_a_concealed_occupant(db, make_worker, state):
-    holder, table = await seated(db, make_worker, state)
+    _, table = await seated(db, make_worker, state)
 
     view = await production.station_view(db, table.code)
 
-    assert_masked(view["binding"], holder)
+    assert_masked(view["binding"])
     assert view["binding"]["bound_at"]
 
 
@@ -170,7 +175,7 @@ async def test_the_phone_view_masks_for_a_stranger_only(db, make_worker, state):
     stranger = await make_worker("worker")
     lead = await make_worker("shift_lead")
 
-    assert_masked((await production.phone_workplace(db, stranger, table.code))["occupant"], holder)
+    assert_masked((await production.phone_workplace(db, stranger, table.code))["occupant"])
     assert_named((await production.phone_workplace(db, lead, table.code))["occupant"], holder)
     assert_named((await production.phone_workplace(db, holder, table.code))["occupant"], holder)
 
@@ -185,7 +190,7 @@ async def test_the_phone_route_masks_a_hidden_occupant(client, db, make_worker, 
     own_view = await client.get(PHONE.format(code=table.code), headers=await device_cookie(holder))
 
     assert stranger_view.status_code == 200, stranger_view.text
-    assert_masked(stranger_view.json()["data"]["occupant"], holder)
+    assert_masked(stranger_view.json()["data"]["occupant"])
     assert own_view.status_code == 200, own_view.text
     assert_named(own_view.json()["data"]["occupant"], holder)
 
@@ -206,14 +211,10 @@ async def test_the_table_list_masks_for_a_stranger_only(db, make_worker, state):
     lead = await make_worker("shift_lead")
 
     masked = held_entry(await production.tables_for(db, stranger, None), table)
-    assert masked["worker_id"] == holder.id
-    assert masked["full_name"] == HIDDEN_NAME
-    assert held_entry(await production.tables_for(db, lead, None), table)["full_name"] == (
-        holder.full_name
-    )
-    assert held_entry(await production.tables_for(db, holder, None), table)["full_name"] == (
-        holder.full_name
-    )
+    assert_masked(masked)
+    assert_named(held_entry(await production.tables_for(db, lead, None), table), holder)
+    # «Це мій стіл» on the phone compares this id with its own.
+    assert_named(held_entry(await production.tables_for(db, holder, None), table), holder)
 
 
 # --------------------------------------------------------------------------
@@ -229,7 +230,7 @@ async def test_the_occupied_answer_masks_for_a_stranger_only(db, make_worker, st
 
     shown = await production.bind_worker(db, stranger, table.code)
     assert shown["result"] == "occupied"
-    assert_masked(shown["occupant"], holder)
+    assert_masked(shown["occupant"])
 
     told = await production.bind_worker(db, lead, table.code)
     assert told["result"] == "occupied"
@@ -347,7 +348,7 @@ async def test_the_panel_s_table_list_masks_below_the_gate(db, make_worker, stat
     admin = await make_worker("sub_admin")
     lead = await make_worker("shift_lead")
 
-    assert_masked(binding_of(await production.list_workplaces(db, admin), table), holder)
+    assert_masked(binding_of(await production.list_workplaces(db, admin), table))
     assert_named(binding_of(await production.list_workplaces(db, lead), table), holder)
     assert_named(binding_of(await production.list_workplaces(db, holder), table), holder)
 
@@ -376,7 +377,7 @@ async def test_the_table_list_route_masks_for_whoever_asks(client, db, make_work
     named = await client.get(f"{API}/workplaces", headers=auth_cookie(lead))
 
     assert masked.status_code == 200, masked.text
-    assert_masked(binding_of(masked.json()["data"], table), holder)
+    assert_masked(binding_of(masked.json()["data"], table))
     assert named.status_code == 200, named.text
     assert_named(binding_of(named.json()["data"], table), holder)
 
@@ -397,7 +398,7 @@ async def test_the_occupied_answer_masks_for_whoever_seats(db, make_worker, stat
     named = await production.bind_worker(db, newcomer, table.code, seated_by=lead)
 
     assert masked["result"] == named["result"] == "occupied"
-    assert_masked(masked["occupant"], holder)
+    assert_masked(masked["occupant"])
     assert_named(named["occupant"], holder)
 
 
@@ -411,7 +412,7 @@ async def test_the_panel_s_seat_masks_whom_it_would_displace(db, make_worker):
     named = await production.seat_worker(db, lead, table.code, newcomer.id)
 
     assert masked["result"] == named["result"] == "occupied"
-    assert_masked(masked["occupant"], holder)
+    assert_masked(masked["occupant"])
     assert_named(named["occupant"], holder)
 
     # Whom the actor picked himself is named to him.
@@ -455,10 +456,9 @@ async def make_unit(db, stage: str = "assembled") -> BatteryUnit:
 
 
 def assert_scan_masked(result: dict, holder) -> None:
-    assert result["event"]["worker_name"] == HIDDEN_NAME
-    assert result["credited"]["full_name"] == HIDDEN_NAME
-    # Step A: the id leaves in the next deploy.
-    assert result["credited"]["worker_id"] == holder.id
+    assert (result["event"]["worker_id"], result["event"]["worker_name"]) == (None, HIDDEN_NAME)
+    credited = result["credited"]
+    assert (credited["worker_id"], credited["full_name"]) == (None, HIDDEN_NAME)
     assert holder.full_name not in str(result)
 
 
@@ -499,8 +499,9 @@ async def test_a_defect_found_is_masked_at_the_table_and_named_in_his_own_cabine
     in_his_cabinet = await production.my_table_defect(db, holder, (await make_unit(db)).serial)
 
     assert_scan_masked(at_the_table, holder)
-    assert in_his_cabinet["event"]["worker_name"] == holder.full_name
-    assert in_his_cabinet["credited"]["full_name"] == holder.full_name
+    for said, name in (("event", "worker_name"), ("credited", "full_name")):
+        own = in_his_cabinet[said]
+        assert (own["worker_id"], own[name]) == (holder.id, holder.full_name)
 
 
 async def test_a_verdict_at_the_bench_does_not_name_a_hidden_tester(db, make_worker):
@@ -526,8 +527,9 @@ async def test_the_table_s_last_scan_is_masked_and_still_his_sitting_s(db, make_
 
     view = await production.station_view(db, table.code)
 
-    assert view["last_scan"]["worker_name"] == HIDDEN_NAME
-    assert view["last_scan"]["seat_id"] == view["binding"]["seat_id"]
+    last = view["last_scan"]
+    assert (last["worker_id"], last["worker_name"]) == (None, HIDDEN_NAME)
+    assert last["seat_id"] == view["binding"]["seat_id"]
     assert holder.full_name not in str(view)
 
 

@@ -44,6 +44,7 @@ from api.routers.instructions import Reader, instruction_reader
 from core.logger import logger
 from core.ratelimit import RateLimit
 from core.security import Permission, get_current_user, permissions_for
+from core.stealth import authors_for
 from database.config import get_db
 from database.models import CatalogMedia, Worker
 from services import catalog_media_service, catalog_tuning_service, model_jobs
@@ -384,7 +385,7 @@ async def upload_pending_model(
         raise
 
     state = await model_jobs.pending_state(db, owner_kind=owner_kind, owner_id=owner_id)
-    return {"status": "success", "data": state}
+    return {"status": "success", "data": await authors_for(db, current_user, state)}
 
 
 @router.get("/{owner_kind}/{owner_id}/model3d/pending")
@@ -401,7 +402,7 @@ async def get_pending_model(
     """
     _assert_may_write(current_user, owner_kind)
     state = await model_jobs.pending_state(db, owner_kind=owner_kind, owner_id=owner_id)
-    return {"status": "success", "data": state}
+    return {"status": "success", "data": await authors_for(db, current_user, state)}
 
 
 @router.get("/{owner_kind}/{owner_id}/model3d/pending/file")

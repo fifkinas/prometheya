@@ -122,12 +122,14 @@ export type Workplace = z.infer<typeof WorkplaceSchema>;
  * Who is standing at a table now, as the station header draws them.
  *
  * Never the payroll number («И-6h»): it is half of the table-PIN login and is
- * issued in sequence. A phone recognises its own seat by `worker_id`.
+ * issued in sequence.
  *
  * `seat_id` is the sitting itself («Ж-15c»), new every time anybody sits
  * down. Every comparison, React key and cache key about a seat uses it, and a
- * displacing request names it: `worker_id` is null for a person this reader
- * sees as «приховано», so it answers only «is it me» and the photo.
+ * displacing request names it. `worker_id` is null for a person this reader
+ * sees as «приховано», and the table is held all the same: the id answers
+ * only «is it me» on a phone, where nobody is masked from himself, and the
+ * photo.
  */
 export const BoundWorkerSchema = z.object({
     seat_id: z.number().int(),
@@ -485,6 +487,7 @@ export type StationDayRow = z.infer<typeof StationDayRowSchema>;
 export const StationDayFeedSchema = z.object({
     /** The sitting the page is of: the station's own `binding.seat_id`. */
     seat_id: z.number().int().nullable(),
+    /** Null beside a `seat_id` for a person the wall calls «приховано» («Ж-15c»). */
     person_id: z.number().int().nullable(),
     rows: z.array(StationDayRowSchema),
     has_more: z.boolean(),

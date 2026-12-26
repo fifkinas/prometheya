@@ -2951,22 +2951,23 @@ Two readers below the gate: `below` holds every right of rank 4, so only the per
 to refuse; `below_plain` holds the shipped bundle, for the leak that exists only without a
 right. The verdicts are the six kinds: `PEOPLE`, `NOBODY`, `GONE`, `NAMED_PAY`,
 `NAMED_WHOLE`, `REFUSED` (a whole door from rank 5) and the few with a reason of their own.
-`UNTIL_STEP_B` names the hall routes that still carry a masked sitter's id beside
-`seat_id`; the next deploy empties it. `GET /workers/{id}/photo` stands on `OWNER`: whether
-a face may be read by a guessed number is the owner's question, open since 24.12.2026.
+`GET /workers/{id}/photo` stands on `OWNER`: whether a face may be read by a guessed number
+is the owner's question, open since 24.12.2026.
 
 ### A sitting has its own key («Ж-15c», 24.12.2026)
 
 The person's id beside a «приховано» named a hidden sitter to anybody who could read
 that id elsewhere, and nulling it alone would not do: the table's screens ran on it, and
 a null id already meant «the table is free». So a sitting is named by itself (plan
-`p237` 8.14, decision 2), and the id leaves in the deploy after this one.
+`p237` 8.14, decision 2). The key went out first and the id left in a deploy of its own
+(step B, 26.12.2026): a masked sitter is `worker_id: null` beside a `seat_id`, in every
+answer below.
 
 - **`seat_id`** is the number of the open row of `workplace_bindings`. It is new at every
   sitting and is no person's number. It stands in every answer that says who sits at a
   table: the bind answers (`binding`, `occupant`), the station's `binding`, the phone's
-  table and table list, the panel's table list, «Мій день» (beside `person_id`). A free
-  table has none.
+  table and table list, the panel's table list, «Мій день» (beside `person_id`, null for
+  whom the wall calls «приховано»). A free table has none.
 - **A scan carries it when it is of this sitting**: `last_scan.seat_id` of the station and
   `credited.seat_id` of the scan's answer are the open sitting's when the scan is its
   sitter's and not older than `bound_at`, else null (`production_service._sitting_of`).
@@ -2994,8 +2995,13 @@ a null id already meant «the table is free». So a sitting is named by itself (
   says «Зараховано: приховано.» with a masked event and `credited`, and the table's
   `last_scan` follows it; the same defect sent from the person's own cabinet names him to
   himself. The `auth_success` frame leaves `worker_id`, the payroll number, empty whenever
-  it leaves the name empty. The journal's lines keep the real name. The person's own id
-  stays beside the word until the deploy after this one.
+  it leaves the name empty. The journal's lines keep the real name. The person's own id is
+  null wherever the name is the word: `mask_person` answers both, and `event`, `credited`,
+  `last_scan` and `person_id` take theirs from it.
+- **What an old page draws.** A page loaded before the key existed compares ids, so a
+  masked sitter's table reads held by «приховано» and its cabinet opens by itself, until
+  the page reloads (plan `p237` 8.15, point 12). Nothing is lost by it: credit,
+  displacement and label runs are decided on the server.
 - A label run that meets a newcomer masked for the wall says «За столом тепер інша людина.
   Оновіть сторінку і надрукуйте знову.», without a name.
 

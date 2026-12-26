@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError, ValidationError
 from core.printer_registry import UNIT_QR_KIND
+from core.stealth import mask_person
 from core.timeutils import KYIV_TZ, now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
@@ -50,6 +51,7 @@ from database.models import (
     LabelRun,
     LabelRunItem,
     StageEvent,
+    Worker,
     Workplace,
     WorkplaceBinding,
 )
@@ -374,7 +376,9 @@ async def day_feed(
     """`{seat_id, person_id, rows, has_more}` for the person seated at this table now.
 
     `seat_id` is the sitting the page is of, the `seat_id` of the station's
-    `binding` («Ж-15c»): one sitting's page is never drawn for the next.
+    `binding` («Ж-15c»): one sitting's page is never drawn for the next. The
+    wall has no reader, so `person_id` is null for whom it calls «приховано»;
+    the rows are his day all the same.
 
     `bound_table` is the kiosk cookie's table claim («СК-28»): only a screen
     bound to THIS table reads its person's day, and a cookie with no claim
@@ -392,15 +396,19 @@ async def day_feed(
         raise NotFoundError(UNKNOWN_TABLE.format(code=(code or "").strip()))
     seat = (
         await db.execute(
-            select(WorkplaceBinding.id, WorkplaceBinding.worker_id).where(
+            select(WorkplaceBinding.id, Worker)
+            .join(Worker, Worker.id == WorkplaceBinding.worker_id)
+            .where(
                 WorkplaceBinding.workplace_id == workplace.id,
                 WorkplaceBinding.released_at.is_(None),
             )
         )
     ).one_or_none()
-    if seat is None or seat.worker_id is None:
+    # A sitting whose card was deleted (SET NULL) joins nobody: a free table.
+    if seat is None:
         return {"seat_id": None, "person_id": None, "rows": [], "has_more": False}
-    worker_id = int(seat.worker_id)
+    seat_id, person = seat
+    worker_id = int(person.id)
 
     start, end = day_bounds(today_kyiv())
     rows = [
@@ -438,8 +446,8 @@ async def day_feed(
             }
         )
     return {
-        "seat_id": int(seat.id),
-        "person_id": worker_id,
+        "seat_id": int(seat_id),
+        "person_id": mask_person(None, person)["worker_id"],
         "rows": out,
         "has_more": has_more,
     }

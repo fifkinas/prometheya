@@ -150,6 +150,28 @@ async def test_the_hook_receives_the_record_of_the_reader(
 
 
 @pytest.mark.db
+async def test_in_another_persons_eyes_the_reader_is_that_person(
+    client, make_worker, auth_cookie, routes, hidden
+):
+    """«Дивитися як»: the answer is drawn for the viewed person, and so is the floor (8.15)."""
+    await hidden()
+    director = await make_worker("super_admin")
+    admin = await make_worker("hr")
+    own = auth_cookie(director)
+    entered = await client.post(f"/api/v1/admin/view-as/{admin.id}", headers=own)
+    assert entered.status_code == 200, entered.text
+    worn = {"Cookie": f"{own['Cookie']}; view_as={entered.cookies['view_as']}"}
+    client.cookies.clear()
+
+    viewed = await client.get(SEEN, headers=worn)
+    back = await client.get(SEEN, headers=own)
+
+    assert viewed.json()["updated_by_name"] == admin.full_name, "the mode was not on"
+    assert viewed.json()["rows"][0]["paid_by"] == HIDDEN_NAME
+    assert back.json()["rows"][0]["paid_by"] == HIDDEN
+
+
+@pytest.mark.db
 @pytest.mark.parametrize("status", [403, 404, 409])
 async def test_a_refusal_after_the_session_is_gone_is_still_that_refusal(
     client, make_worker, auth_cookie, routes, hidden, db, status
