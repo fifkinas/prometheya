@@ -11,7 +11,9 @@ routes are exercised against a stub on a free local port.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
+import io
 import json
 import re
 import sys
@@ -661,6 +663,88 @@ class Readings(unittest.TestCase):
             smoke_stub.crash_story(ours, [replaced, *refused, cause, *frames, *crash]),
             [replaced, refused[-1], cause, *crash],
         )
+
+    OURS = "ua.net.svarog.kiosk"
+
+    def race_log(self) -> list[str]:
+        """The race as run 34 showed it, with made-up paths and numbers."""
+        root = "12-10 10:00:"
+        return [
+            f"{root}00.100  500  520 I PackageManager: Update package {self.OURS} code path from /data/app/old to /data/app/new; Retain data and using new",
+            f"{root}00.700  500  520 I ActivityManager: Start proc 902:{self.OURS}/u0a101 for top-activity",
+            f"{root}00.800  902  902 W System  : ClassLoader referenced unknown path: /data/app/old/base.apk",
+            f"{root}00.801  902  902 E ResourcesManager: failed to add asset path '/data/app/old/base.apk'",
+            f"{root}00.900  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            f"{root}00.900  902  902 E AndroidRuntime: Process: {self.OURS}, PID: 902",
+            f"{root}00.900  902  902 E AndroidRuntime: java.lang.NullPointerException: Attempt to invoke virtual method 'android.content.res.Configuration android.content.res.Resources.getConfiguration()' on a null object reference",
+            f"{root}00.900  902  902 E AndroidRuntime: \tat android.app.ActivityThread.handleBindApplication(ActivityThread.java:6880)",
+            f"{root}00.900  902  902 E AndroidRuntime: \tat java.lang.reflect.Method.invoke(Native Method)",
+            f"{root}00.950  500  520 I ActivityManager: Start proc 903:{self.OURS}/u0a101 for broadcast",
+            f"{root}01.000  903  903 D nativeloader: Configuring clns-6 for other apk /data/app/new/base.apk.",
+            f"{root}02.400  500  520 I ActivityTaskManager: Displayed {self.OURS}/.KioskActivity for user 0: +1s",
+        ]
+
+    def test_androids_own_race_is_let_through_and_said(self):
+        allowed, detail = smoke_stub.replaced_home_race(self.OURS, self.race_log())
+        self.assertTrue(allowed, detail)
+        self.assertIn("SEEN: Android's own race", detail)
+        self.assertIn("a new process 0.050 s later", detail)
+        self.assertIn("on the glass 1.5 s later", detail)
+        # The crash buffer repeats the same crash: it is still one.
+        log = self.race_log()
+        self.assertTrue(smoke_stub.replaced_home_race(self.OURS, log + log[4:9])[0])
+
+    def test_anything_but_the_whole_race_stays_red(self):
+        log = self.race_log()
+        # Each line of the signature and of the return is needed.
+        for i in (0, 2, 3, 6, 7, 9, 10, 11):
+            allowed, detail = smoke_stub.replaced_home_race(
+                self.OURS, log[:i] + log[i + 1 :]
+            )
+            self.assertFalse(allowed, log[i])
+            self.assertNotIn("SEEN", detail)
+        changed = {
+            "a class of ours in the stack": (
+                8,
+                "java.lang.reflect.Method.invoke",
+                f"{self.OURS}.KioskApp.onCreate",
+            ),
+            "another missing file": (3, "/data/app/old/", "/data/app/other/"),
+            "an update of another path": (
+                0,
+                "from /data/app/old ",
+                "from /data/app/elder ",
+            ),
+            "another null": (
+                6,
+                "Resources.getConfiguration()",
+                "Resources.getAssets()",
+            ),
+            "another exception": (6, "NullPointerException", "IllegalStateException"),
+            "the old version again": (10, "/data/app/new/", "/data/app/old/"),
+            "back after five seconds": (11, "10:00:02.400", "10:00:06.000"),
+        }
+        for what, (i, old, new) in changed.items():
+            self.assertIn(old, log[i], what)
+            other = [*log[:i], log[i].replace(old, new), *log[i + 1 :]]
+            self.assertFalse(smoke_stub.replaced_home_race(self.OURS, other)[0], what)
+        # Twice in a run, or beside a crash of our own, is not «once».
+        again = [line.replace("10:00:", "10:09:") for line in log]
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, log + again)[0])
+        own = "12-10 10:05:00.000  904  904 E AndroidRuntime: "
+        crash = [own + "FATAL EXCEPTION: main", f"{own}Process: {self.OURS}, PID: 904"]
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, log + crash)[0])
+        self.assertFalse(smoke_stub.replaced_home_race(self.OURS, crash)[0])
+
+    def test_the_race_command_answers_by_its_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "logcat.txt"
+            for lines, code in ((self.race_log(), 0), (self.race_log()[1:], 1)):
+                log.write_text("\n".join(lines), encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        smoke_stub.main(["race", self.OURS, str(log)]), code
+                    )
 
     def test_restrictions_are_read_where_the_platform_keeps_them(self):
         wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]

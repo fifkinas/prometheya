@@ -4,6 +4,7 @@ speaks to, shaped as the plant's server answers them, and nothing more.
     python3 scripts/station-tablet/smoke_stub.py serve --port 8765 --log smoke-stub.log
     python3 scripts/station-tablet/smoke_stub.py read table state.json
     python3 scripts/station-tablet/smoke_stub.py crashes ua.net.svarog.kiosk logcat-*.txt
+    python3 scripts/station-tablet/smoke_stub.py race ua.net.svarog.kiosk logcat-*.txt
     python3 scripts/station-tablet/smoke_stub.py centre window.xml "Не знімати"
 
 The emulator reaches the CI runner as `10.0.2.2`, so the debug shell built with
@@ -53,7 +54,7 @@ import re
 import secrets
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.etree import ElementTree
@@ -865,7 +866,9 @@ def crash_story(package: str, lines: list[str]) -> list[str]:
     Before the crash a stack's frames and a repeated line are left out: run 34 had both by
     the dozen, and they pushed out the one line that named the cause.
     """
-    system = re.compile(r" (?:Activity(?:Task)?Manager|Package(?:Manager|Installer)\w*) *:")
+    system = re.compile(
+        r" (?:Activity(?:Task)?Manager|Package(?:Manager|Installer)\w*) *:"
+    )
     frame = re.compile(r": \s+at ")
     story = []
     for header in crashes(package, lines):
@@ -883,6 +886,121 @@ def crash_story(package: str, lines: list[str]) -> list[str]:
         after = [i for i in own if i >= at and "AndroidRuntime" in lines[i]][:60]
         story += [lines[i].rstrip()[:300] for i in before + (after or [at])]
     return story
+
+
+# How soon after Android's own crash the new version must be on the glass.
+RACE_RETURN = timedelta(seconds=5)
+_SAID = re.compile(
+    r"(\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\s+(\d+)\s+\d+\s+[VDIWEF]\s+(\S.*)$"
+)
+
+
+def _said(line: str) -> tuple[datetime, str, str] | None:
+    """A logcat line as (time, pid, «Tag: text»); the year is any leap year."""
+    m = _SAID.match(line.strip())
+    if m is None:
+        return None
+    at = datetime.strptime(f"2028-{m[1]}+0000", "%Y-%m-%d %H:%M:%S.%f%z")
+    return at, m[2], m[3]
+
+
+def replaced_home_race(package: str, lines: list[str]) -> tuple[bool, str]:
+    """S8: is the run's one crash Android's own race inside a silent update, and nothing more?
+
+    The installer kills the shell, Android asks for its HOME again at once, and a process
+    started with the old APK's path falls in `handleBindApplication` before any class of ours
+    is loaded (run 34, `docs/stations.md`). Every line of that signature must be there, once in
+    a run, and the new version on the glass within RACE_RETURN. The detail names what is missing.
+    """
+    # One crash can stand in two files: the running logcat and the crash buffer.
+    found = list(dict.fromkeys(crashes(package, lines)))
+    if len(found) != 1:
+        return False, f"{len(found)} crashes or ANRs, the race is allowed once"
+    head = _said(found[0])
+    if head is None or "FATAL EXCEPTION" not in head[2]:
+        return False, "not a crash of a process"
+    fell, pid, _ = head
+    said = list(dict.fromkeys(s for s in map(_said, lines) if s is not None))
+    near = [s for s in said if abs(s[0] - fell) <= 2 * RACE_RETURN]
+    own = [text for _, p, text in near if p == pid]
+    stack = [t.split(":", 1)[1].strip() for t in own if t.startswith("AndroidRuntime:")]
+
+    unknown = [
+        m[1]
+        for t in own
+        if (m := re.search(r"ClassLoader referenced unknown path: (/\S+)/base\.apk", t))
+    ]
+    if not unknown:
+        return False, "no «ClassLoader referenced unknown path» from the process"
+    old = unknown[0]
+    if not any(f"failed to add asset path '{old}/base.apk'" in t for t in own):
+        return False, "no «failed to add asset path» of the same path"
+    replaced = re.compile(
+        rf"PackageManager\s*: Update package {re.escape(package)} code path from "
+        rf"{re.escape(old)} to ([^\s;]+)"
+    )
+    new = next(
+        (m[1] for at, _, t in near if at <= fell and (m := replaced.match(t))), None
+    )
+    if new is None:
+        return False, "the path was not the one an update had just replaced"
+    causes = [
+        t for t in stack if re.match(r"(?:Caused by: )?[\w.$]+(?:Exception|Error)\b", t)
+    ]
+    if len(causes) != 1 or not (
+        causes[0].startswith("java.lang.NullPointerException: ")
+        and "android.content.res.Resources.getConfiguration()" in causes[0]
+    ):
+        return False, "another exception"
+    frames = [t.removeprefix("at ") for t in stack if t.startswith("at ")]
+    if not any(
+        f.startswith("android.app.ActivityThread.handleBindApplication(")
+        for f in frames
+    ):
+        return False, "not in handleBindApplication"
+    if not all(re.match(r"(?:android|java|com\.android)\.", f) for f in frames):
+        return False, "a frame that is not Android's own"
+
+    after = [s for s in near if fell <= s[0] <= fell + RACE_RETURN]
+    started = next(
+        (
+            (at, m[1])
+            for at, _, t in after
+            if (
+                m := re.match(
+                    rf"ActivityManager\s*: Start proc (\d+):{re.escape(package)}/", t
+                )
+            )
+            and m[1] != pid
+        ),
+        None,
+    )
+    if started is None:
+        return False, "it was the race, but no new process came"
+    if not any(p == started[1] and f"{new}/base.apk" in t for _, p, t in after):
+        return (
+            False,
+            "it was the race, but the next process did not load the new version",
+        )
+    shown = next(
+        (
+            at
+            for at, _, t in after
+            if at >= started[0]
+            and re.match(rf"ActivityTaskManager\s*: Displayed {re.escape(package)}/", t)
+        ),
+        None,
+    )
+    if shown is None:
+        return (
+            False,
+            f"it was the race, but nothing on the glass within {RACE_RETURN.seconds} s",
+        )
+    return True, (
+        "SEEN: Android's own race, once: the update replaced the shell while Android started its HOME "
+        f"with the old APK's path; a new process {(started[0] - fell).total_seconds():.3f} s later, "
+        f"the new version on the glass {(shown - fell).total_seconds():.1f} s later"
+    )
 
 
 def _blocks(text: str, headers: tuple[str, ...]) -> set[str]:
@@ -991,6 +1109,11 @@ def main(argv: list[str] | None = None) -> int:
     crash.add_argument("--story", action="store_true", help="each crash whole")
     crash.add_argument("package")
     crash.add_argument("files", nargs="+", type=Path)
+    race = sub.add_parser(
+        "race", help="is the run's one crash Android's race of a silent update"
+    )
+    race.add_argument("package")
+    race.add_argument("files", nargs="+", type=Path)
     rule = sub.add_parser(
         "restrictions", help="the restriction list against the two dumps"
     )
@@ -1015,10 +1138,14 @@ def main(argv: list[str] | None = None) -> int:
         if found_at is not None:
             print(*found_at)
         return 0 if found_at is not None else 1
-    if args.command == "crashes":
+    if args.command in ("crashes", "race"):
         lines: list[str] = []
         for path in args.files:
             lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if args.command == "race":
+            allowed, detail = replaced_home_race(args.package, lines)
+            print(detail)
+            return 0 if allowed else 1
         found = (crash_story if args.story else crashes)(args.package, lines)
         for line in found:
             print(line)

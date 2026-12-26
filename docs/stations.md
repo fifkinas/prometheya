@@ -763,7 +763,7 @@ dark again by itself after the new version starts, then lit and locked at «on»
 checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, release = false)` names
 is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
-user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
+user`; S8 no `FATAL EXCEPTION` and no ANR for the package, but for the one race of Android's told below; S9 «Зняти кіоск» («Т-17a»): the order draws
 the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
@@ -799,9 +799,12 @@ the shell stays HOME, because the device owner's persistent preference is anothe
 installs only while the screen is dark or the table is free, and `no_system_error_dialogs` hides
 Android's box, so nobody is stopped at work by it.
 53 silent updates in a row on API 34 (run 36) did not repeat it. Giving HOME away for the update is
-no cure: it shows Android's desktop, and Android 14 keeps old copies of the preference. A failing S8
-prints the crash with the lines that name its cause: `failed to add asset path` with the old path and
-a stack without `ua.net.svarog.kiosk` is this race, anything else is a defect to cure.
+no cure: it shows Android's desktop, and Android 14 keeps old copies of the preference. So S8
+lets exactly this through, once a run (`replaced_home_race` in `smoke_stub.py`): the old path unknown to
+the class loader and refused as an asset path, the path the update had just replaced, that exception in
+`handleBindApplication` with none but Android's own frames; and then a new process from the new APK, on
+the glass within five seconds, with S6 green, which reads the version and HOME from the device. It prints
+«SEEN: Android's own race» and the crash whole. Anything else, or the same twice, is red and a defect to cure.
 
 ### The tablets' screens («Т-13»)
 
