@@ -64,6 +64,7 @@ PEOPLE = {
     "/admin/workers/duplicates": "both cards of a pair, and who called them different",
     "/admin/workers/failed-trainees": "the archive of the trainees",
     "/admin/workers/removals": "the removed card, the kept one, whoever removed it",
+    "/auth/profile/tables": "who sits at each table",
     "/catalog/layer-labels": "the last editor",
     "/catalog/part-rules": "the author of the rule",
     "/catalog/{owner_kind}/{owner_id}/model3d/pending": "whoever uploaded the model",
@@ -101,6 +102,8 @@ PEOPLE = {
     "/production/refusals": "the person, and the name inside the sentence",
     "/production/refusals.xlsx": "the same in a workbook",
     "/production/units/{serial}/timeline": "whoever made, corrected or wrote off",
+    "/production/workplace/{code}": "who sits at the table",
+    "/production/workplaces": "who sits at each table",
     "/shipments": "whoever shipped",
 }
 
@@ -231,6 +234,7 @@ NOBODY = {
     "/production/runs/{run_id}": "the labels of a run, no person",
     "/production/seatable": NEVER_LISTED,
     "/production/settings": SETTING,
+    "/production/station/{code}": "the wall has no reader: its sitter is masked for everybody",
     "/production/station/{code}/orders": "orders, no doer",
     "/production/table-labels": "the labels of a table, no person",
     "/production/table-run": "the run of a table, no person",
@@ -363,15 +367,6 @@ UNREACHED = {
     "/hik/events/webhook": "answers Hik by a secret no test holds",
 }
 
-# Until «Ж-15c» step B nulls it, the id of a masked sitter still travels here,
-# and nothing else of him does. The list can only shrink.
-UNTIL_STEP_B = {
-    "/auth/profile/tables": "the table's occupant",
-    "/production/station/{code}": "the binding",
-    "/production/workplace/{code}": "the occupant",
-    "/production/workplaces": "the binding",
-}
-
 GROUPS: dict[str, dict[str, Any]] = {
     "PEOPLE": PEOPLE,
     "NOBODY": NOBODY,
@@ -384,7 +379,6 @@ GROUPS: dict[str, dict[str, Any]] = {
     "PHOTO_ONLY": PHOTO_ONLY,
     "OWNER": OWNER,
     "UNREACHED": UNREACHED,
-    "UNTIL_STEP_B": UNTIL_STEP_B,
 }
 
 # A route that answers something else than 200 when it is well.
@@ -619,9 +613,6 @@ async def test_what_a_reader_below_the_gate_gets(walker):
         judge(is_binary(res) == (verdict in ("BINARY", "OWNER")), "read as the wrong kind of file")
         if verdict in ("PEOPLE", "NOBODY", "BINARY", "OWNER"):
             judge(not subject | doer, f"names {sorted(subject | doer)}")
-        elif verdict == "UNTIL_STEP_B":
-            judge(subject == {"id"}, f"a masked sitter is his id alone, not {sorted(subject)}")
-            judge(not doer, f"names {sorted(doer)}")
         elif verdict in ("NAMED_PAY", "NAMED_WHOLE"):
             judge(bool(subject), "the person it is about is missing")
             judge(not doer, f"names the hidden doer: {sorted(doer)}")
@@ -707,8 +698,6 @@ async def test_a_reader_with_nothing_granted_gets_no_more(walker):
         found = finds(readable(res), SUBJECT | DOER)
         if verdict == "NAMED_WHOLE" and res.status_code == 200:
             found -= set(SUBJECT)
-        elif verdict == "UNTIL_STEP_B":
-            found -= {"id"}
         walker.judge(path, "below_plain", not found, f"{res.status_code} names {sorted(found)}")
         # Nobody seated him at a table, and another reader's draft is not his.
         fine = {200, 403} if verdict == "PEOPLE" else {200, 401, 403, 404, 409, STATUS.get(path)}
@@ -743,13 +732,11 @@ OWN_DOORS = {
 async def test_the_doors_of_one_visitor(walker):
     """An agent, a partner, a phone at home, a table's screen: `below` is refused there."""
     assert set(OWN_DOORS) <= set(REFUSED)
-    # The day of a table is keyed by its sitter until step B.
-    held = {"/production/station/{code}/day": {"id"}}
     for path, (visitor, _) in OWN_DOORS.items():
         res = await walker.get(path, visitor)
         walker.judge(path, visitor, res.status_code == 200, f"{res.status_code}: {res.text[:200]}")
         found = finds(readable(res), SUBJECT | DOER)
-        walker.judge(path, visitor, found == held.get(path, set()), f"names {sorted(found)}")
+        walker.judge(path, visitor, not found, f"names {sorted(found)}")
 
     await unhide(walker.db, walker.plant, "marker", "scribe")
     for path, (visitor, named) in OWN_DOORS.items():
@@ -763,11 +750,9 @@ async def test_the_doors_of_one_visitor(walker):
 @pytest.mark.asyncio
 async def test_a_table_s_screen_names_no_hidden_person(walker):
     """The kiosk cookie over every route: most are closed, and the open ones say nothing."""
-    for path, verdict in lines():
+    for path, _ in lines():
         res = await walker.get(path, "kiosk")
         found = finds(readable(res), SUBJECT | DOER)
-        if verdict == "UNTIL_STEP_B" or path == "/production/station/{code}/day":
-            found -= {"id"}
         walker.judge(path, "kiosk", not found, f"{res.status_code} names {sorted(found)}")
 
     photo = "/production/station/{code}/people/{worker_id}/photo"

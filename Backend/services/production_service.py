@@ -1259,7 +1259,8 @@ def _sitter_for(
     """The BoundWorker as `viewer` reads him -- None for a station screen, which has no person.
 
     A hidden or archived holder reaches him through `core.stealth.mask_person`
-    («И-6j»): «приховано», no post, no photo, `worker_id` kept.
+    («И-6j»): «приховано» with no id, no post and no photo. `seat_id` stays, so
+    the table reads as taken («Ж-15c»).
     """
     if is_masked_for(viewer, worker):
         return {
@@ -3347,7 +3348,8 @@ async def _scan_result(
     has no reader and a hidden person is credited as «приховано»; in his own
     cabinet he reads his own name.
     """
-    name = mask_person(reader, worker)["full_name"] if worker is not None else None
+    who = mask_person(reader, worker) if worker is not None else None
+    name = who["full_name"] if who is not None else None
     battery = await db.get(BatteryConfig, unit.battery_id)
     assert battery is not None  # noqa: S101 — the unit's FK is RESTRICT
     battery_name = battery.name
@@ -3360,14 +3362,17 @@ async def _scan_result(
         # model of what was just scanned, so a pack of another article on the
         # rack is seen at the scan rather than at testing.
         "battery": (await battery_cards(db, [battery]))[battery.id],
-        "event": _event_dict(event, unit.serial, battery_name, name, code),
+        "event": {
+            **_event_dict(event, unit.serial, battery_name, name, code),
+            "worker_id": who["worker_id"] if who is not None else None,
+        },
         "credited": (
             {
                 "seat_id": _sitting_of(seat, worker.id, event.scanned_at),
-                "worker_id": worker.id,
+                "worker_id": who["worker_id"],
                 "full_name": name,
             }
-            if worker is not None
+            if worker is not None and who is not None
             else None
         ),
         "message": f"Зараховано: {name}." if worker is not None else UNATTRIBUTED_MESSAGE,
@@ -5200,13 +5205,15 @@ def _last_scan_view(
 ) -> dict[str, Any]:
     """The table's last scan as its own screen reads it, with the sitting it is of.
 
-    The wall has no person behind it, so a hidden scanner is «приховано» here
-    as he is in the scan's own answer («Ж-15c»).
+    The wall has no person behind it, so a hidden scanner is «приховано» with no
+    id here as he is in the scan's own answer («Ж-15c»).
     """
     at = datetime.fromisoformat(scan["scanned_at"])
+    who = mask_person(None, scanner) if scanner is not None else None
     return {
         **scan,
-        "worker_name": mask_person(None, scanner)["full_name"] if scanner is not None else None,
+        "worker_id": who["worker_id"] if who is not None else None,
+        "worker_name": who["full_name"] if who is not None else None,
         "seat_id": _sitting_of(binding, scan["worker_id"], at),
     }
 
@@ -5752,11 +5759,12 @@ async def tables_for(
     held = {
         binding.workplace_id: {
             "seat_id": binding.id,
-            "worker_id": holder.id,
-            "full_name": mask_person(worker, holder)["full_name"],
+            "worker_id": who["worker_id"],
+            "full_name": who["full_name"],
             "bound_at": _iso(binding.bound_at),
         }
         for binding, holder in rows
+        for who in (mask_person(worker, holder),)
     }
 
     post = worker.specialization

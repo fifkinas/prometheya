@@ -8,7 +8,8 @@ person, so the rules of the take-over («Р-18», 11.09.2026) and of a label run
 («О-9») are the ones they were: a page that still sends the person's id is
 answered as before, and the same person who sat down again is not somebody else.
 
-Nothing nulls a person's id yet: that is the next deploy (step B).
+Masked for whoever reads, the sitter has no id beside the key (step B, 26.12.2026),
+and the station's screen, the phone and the panel go on by the sitting alone.
 """
 
 import uuid
@@ -164,8 +165,8 @@ async def test_the_station_the_phone_and_the_lists_carry_the_sitting(db, make_wo
 
     assert (wall["seat_id"], phone["seat_id"], held["seat_id"]) == (seat, seat, seat)
     assert panel["binding"]["seat_id"] == seat
-    # Step A: the person's id is still there.
-    assert wall["worker_id"] == phone["worker_id"] == held["worker_id"] == holder.id
+    shown = None if hidden else holder.id
+    assert {row["worker_id"] for row in (wall, phone, held, panel["binding"])} == {shown}
 
 
 async def test_a_free_table_carries_no_sitting(db, make_worker):
@@ -191,7 +192,8 @@ async def test_every_sitting_is_a_new_key(db, make_worker):
     assert second != first
 
 
-async def test_the_day_feed_names_the_sitting_it_is_of(client, db, make_worker, monkeypatch):
+@pytest.mark.parametrize("state", ["plain", "hidden", "archived"])
+async def test_the_day_feed_names_the_sitting_it_is_of(client, db, make_worker, monkeypatch, state):
     monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "ключ-тест")
     worker = await make_worker("worker")
     table = await make_table(db, "assembly")
@@ -203,10 +205,15 @@ async def test_the_day_feed_names_the_sitting_it_is_of(client, db, make_worker, 
 
     assert (await read())["seat_id"] is None
     seat = await sit(db, worker, table)
+    worker.is_hidden = state == "hidden"
+    worker.archived_at = now_kyiv() if state == "archived" else None
+    await db.commit()
 
     day = await read()
 
-    assert (day["seat_id"], day["person_id"]) == (seat, worker.id)
+    # The wall has no reader: whom it calls «приховано» has no id here either.
+    assert (day["seat_id"], day["person_id"]) == (seat, worker.id if state == "plain" else None)
+    assert [row["kind"] for row in day["rows"]] == ["seat_in"]
 
 
 # --------------------------------------------------------------------------

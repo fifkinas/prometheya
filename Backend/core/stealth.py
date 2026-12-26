@@ -8,10 +8,11 @@ and `offboarding`); they now import these, so a fourth surface cannot drift.
 `mask_person` is the hall screens' half (the station, the phone's table view,
 the cabinet's table list and the bind refusals): a person who sits at a table
 while hidden -- or while archived, which the 23:50 close has not caught up
-with yet -- reads as «приховано» with no post and no photo to everybody but
-himself and a supervisor. `worker_id` is always kept: the phone recognises its
-own seat by it («И-6h»), and the id names nobody without a read the stranger
-is not allowed.
+with yet -- reads as «приховано» with no id, no post and no photo to everybody
+but himself and a supervisor. The table is still taken: what says so is the
+sitting's own key, `seat_id`, which every such answer carries beside the mask
+(«Ж-15c»). A phone recognises its own seat by `worker_id` («И-6h»), and nobody
+is masked from himself.
 
 `stealth_mask` is the reports' half (the scan refusals and a pack's timeline,
 «КЯ-10»): a read that lists who did what drops the id and the name of every
@@ -98,11 +99,12 @@ def mask_person(
 
     `worker_id`, `full_name`, `post_label` and `photo_version` -- the shape
     `production_service.bound_worker_dict` draws. Masked, the name is
-    «приховано» and the post and the photo are gone; the id stays.
+    «приховано» and the other three are null: an id beside the word would name
+    him to whoever reads that id somewhere else.
     """
     if is_masked_for(viewer, worker):
         return {
-            "worker_id": worker.id,
+            "worker_id": None,
             "full_name": HIDDEN_NAME,
             "post_label": None,
             "photo_version": None,
